@@ -55,7 +55,14 @@
     <input id="f-position_new" name="position_new" value="{{ values.get('position_new') or '' }}" placeholder="или напишете нова длъжност" aria-label="Нова длъжност">
     {% if errors.get('position_id') %}<p class="err">{{ errors.position_id }}</p>{% else %}<p class="help">Изберете от длъжностите на работодателя или напишете нова: тя се добавя към работодателя при запис</p>{% endif %}
   </div>
-  {% for f in fields if not f.required %}{{ field(f, values, errors, countries) }}{% endfor %}
+  {% set extra_names = ('birth_country_id', 'passport_issued_by', 'phone', 'marital_status', 'education', 'specialty', 'qualification') %}
+  {% for f in fields if not f.required and f.name not in extra_names %}{{ field(f, values, errors, countries) }}{% endfor %}
+  <details class="field wide extra-fields">
+    <summary>Още полета за Заявлението <span class="muted">(държава на раждане, издаден от, телефон, семейно положение, образование, специалност, квалификация)</span></summary>
+    <div class="grid-form inner">
+      {% for f in fields if f.name in extra_names %}{{ field(f, values, errors, countries) }}{% endfor %}
+    </div>
+  </details>
   <div class="field wide">
     <label for="f-scan">Скан на паспорта (за разчитане и справка)</label>
     <input type="file" id="f-scan" name="passport_scan" accept="image/*,.pdf">

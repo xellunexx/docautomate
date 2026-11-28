@@ -17,7 +17,7 @@ from flask import (Flask, abort, flash, jsonify, redirect, render_template, requ
 from werkzeug.utils import secure_filename
 
 from . import db as dbm
-from . import ai_text, auth, dashboard, forms, mailer, mrz, pipeline, portal, render
+from . import ai_text, airtable_sync, auth, dashboard, forms, mailer, mrz, pipeline, portal, render
 from . import schedule as sched
 from .grammar import parse_date
 from .context import LIST_FIELDS, PLACEHOLDERS, build_context, flatten, missing_fields
@@ -66,6 +66,8 @@ def create_app(data_dir: Path | None = None, testing: bool = False) -> Flask:
     _register(app)
     if not testing and not os.environ.get("DOCAUTOMATE_NO_MAILER"):
         mailer.start_scheduler(app, lambda: dbm.connect(Path(app.config["DATABASE"])))
+    if not testing:
+        airtable_sync.start(app)  # no-op without AIRTABLE_TOKEN
     return app
 
 
@@ -313,6 +315,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 scan = request.files.get("passport_scan")
                 if scan and scan.filename:
                     _save_scan(cid, scan)
+                airtable_sync.enqueue(cid)
                 flash("Работникът е записан.", "ok")
                 return redirect(url_for("candidate", cid=cid))
             except forms.FormError as exc:
@@ -338,10 +341,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
     # ------------------------------------------------------------ Справки (График)
     sort_fields = {k for k, _ in sched.DATE_FIELDS} | {"created_at"}
 
-    @app.get("/schedule")
-    def schedule():
-        """The working table: worker and employer columns, editable dates and status, delay colours."""
-        d = get_db()
+    def _schedule_rows(d):
+        """Filtered, sorted, grouped rows for the grid and its exports."""
         f_emps = [int(x) for x in request.args.getlist("employer") if x.isdigit()]
         f_visa = request.args.get("visa", "").strip()
         f_status = request.args.get("status", "").strip()
@@ -350,9 +351,10 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         group = request.args.get("group", "")
         sort = request.args.get("sort", "")
         desc = request.args.get("dir") == "desc"
-        sql = ("SELECT ca.*, co.name AS citizenship, e.name AS employer,"
+        sql = ("SELECT ca.*, co.name AS citizenship, e.name AS employer, p.title AS position,"
                " coalesce(nullif(u.full_name, ''), u.username, 'Без отговорник') AS assigned FROM candidate ca"
                " LEFT JOIN country co ON co.id=ca.citizenship_id LEFT JOIN employer e ON e.id=ca.employer_id"
+               " LEFT JOIN position p ON p.id=ca.position_id"
                " LEFT JOIN app_user u ON u.id=ca.assigned_user_id")
         where, args = [], []
         if f_assigned == "-":
@@ -394,12 +396,167 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 if not groups or groups[-1][0] != label:
                     groups.append((label, []))
                 groups[-1][1].append(x)
+        return (rows, groups), (f_emps, f_visa, f_status, f_delay, f_assigned, group, sort, desc)
+
+    def _worker_files(d):
+        """Attachment chips for the grid: {worker_id: {category: [original_name]}}."""
+        out = {}
+        for a in d.execute("SELECT owner_id, category, original_name FROM attachment"
+                           " WHERE owner_type='worker' ORDER BY uploaded_at, id"):
+            out.setdefault(a["owner_id"], {}).setdefault(a["category"], []).append(a["original_name"])
+        return out
+
+    @app.get("/schedule")
+    def schedule():
+        """The Airtable-style working grid: the same columns as the client's base, editable."""
+        d = get_db()
+        (rows, groups), (f_emps, f_visa, f_status, f_delay, f_assigned, group, sort, desc) = _schedule_rows(d)
         return render_template(
             "schedule.html", rows=rows, groups=groups, group=group, sort=sort, desc=desc,
             f_emps=f_emps, f_visa=f_visa, f_status=f_status, f_delay=f_delay, f_assigned=f_assigned,
             users=auth.active_users(),
             employers=d.execute("SELECT id, name FROM employer ORDER BY name").fetchall(),
-            statuses=sched.ALL_STATUSES, main_statuses=sched.STATUSES, date_fields=sched.DATE_FIELDS)
+            statuses=sched.ALL_STATUSES, main_statuses=sched.STATUSES, date_fields=sched.DATE_FIELDS,
+            attach_groups=dbm.WORKER_ATTACHMENTS, files=_worker_files(d),
+            visa_types=dbm.VISA_TYPES,
+            extras={x["r"]["id"]: json.loads(x["r"]["airtable_extra"] or "{}") for x in rows},
+            sync_on=airtable_sync.enabled(), sync_conflicts=airtable_sync.pending_conflicts(d),
+            last_sync=airtable_sync.last_sync(d))
+
+    @app.post("/schedule/sync")
+    def schedule_sync_now():
+        """Manual two-way sync: pull Airtable changes, then push every dirty local row."""
+        if not airtable_sync.enabled():
+            flash("Няма AIRTABLE_TOKEN – синхронизацията не е включена.", "error")
+            return redirect(url_for("schedule", **request.args.to_dict()))
+        d = get_db()
+        stats = airtable_sync.pull(d)
+        pushed = 0
+        if airtable_sync.AIRTABLE_WRITES_ALLOWED:
+            for (cid,) in d.execute("SELECT id FROM candidate").fetchall():
+                pushed += airtable_sync.push_record(d, cid)
+        sent = (f"изпратени записи: {pushed}" if airtable_sync.AIRTABLE_WRITES_ALLOWED
+                else "към Airtable не се изпраща нищо (само четене)")
+        flash(f"Airtable синхронизация: {stats['applied']} нови стойности, {stats['created']} нови работници,"
+              f" {stats['conflicts']} конфликта, {stats['errors']} грешки; {sent}.", "ok")
+        return redirect(url_for("schedule"))
+
+    @app.post("/schedule/sync/ack")
+    def schedule_sync_ack():
+        airtable_sync.ack_conflicts(get_db())
+        return redirect(url_for("schedule"))
+
+    # ------------------------------------------------------------ Консултант (agency constants)
+    AGENCY_KEYS = [
+        ("agency.rep_name", "Упълномощено лице", "Представляващо или упълномощено лице в Заявлението"),
+        ("agency.phone", "Телефон", "„contact phone“ и „Телефон и електронна поща“ в Заявлението"),
+        ("agency.email", "Електронна поща", "„Телефон и електронна поща“ в Заявлението"),
+        ("agency.notification_email", "Е-поща за съобщения",
+         "Раздел „връчване на съобщенията“ – ползва се, когато на случая не е избрана друга"),
+    ]
+
+    @app.route("/agency", methods=["GET", "POST"])
+    def agency():
+        """The consulting firm's constants: values that are always the same in the documents."""
+        d = get_db()
+        if request.method == "POST":
+            for k, _, _ in AGENCY_KEYS:
+                d.execute("INSERT INTO settings (key, value) VALUES (?,?)"
+                          " ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                          (k, request.form.get(k, "").strip()))
+            d.commit()
+            flash("Данните на консултанта са записани. Влизат в документите от следващото генериране.", "ok")
+            return redirect(url_for("agency"))
+        vals = {r["key"]: r["value"] for r in
+                d.execute("SELECT key, value FROM settings WHERE key LIKE 'agency.%'")}
+        return render_template("agency.html", keys=AGENCY_KEYS, vals=vals)
+
+    # ------------------------------------------------------------ grid exports
+    def _grid_cols():
+        """The export columns, mirroring the Airtable grid order."""
+        return [("ref_no", "№"), ("name_cyr", "Име"), ("name_lat", "Име лат"),
+                ("employer", "Фирма"), ("citizenship", "Държава"), ("position", "Позиция"),
+                ("status", "Статус"), ("visa_type", "Тип виза"), ("contact", "Контакт"),
+                ("assigned", "Assigned"), ("in_no", "Вх.номер"), ("filed_date", "Дата на входиране"),
+                ("permit_date", "Получено разрешение на"), ("visa_interview_date", "Интервю"),
+                ("ticket_date", "Билет"), ("residence_until", "Срок"),
+                ("birth_date", "Дата на раждане"), ("passport_no", "Номер паспорт")]
+
+    @app.get("/schedule.xlsx")
+    def schedule_xlsx():
+        """Excel export of the currently filtered grid (xlsxwriter)."""
+        import xlsxwriter
+        d = get_db()
+        (rows, _g), _f = _schedule_rows(d)
+        cols = _grid_cols()
+        out = io.BytesIO()
+        wb = xlsxwriter.Workbook(out, {"default_date_format": "dd.mm.yyyy"})
+        ws = wb.add_worksheet("Справки")
+        head = wb.add_format({"bold": True, "bg_color": "#F0F1F5", "border": 1, "valign": "vcenter"})
+        cell = wb.add_format({"border": 1, "valign": "top", "text_wrap": True})
+        for j, (_, label) in enumerate(cols):
+            ws.write(0, j, label, head)
+            ws.set_column(j, j, 4 if label == "№" else 16)
+        for i, x in enumerate(rows, 1):
+            r = x["r"]
+            for j, (key, _) in enumerate(cols):
+                v = r[key] if r[key] is not None else ""
+                if key in EDITABLE_DATES or key in ("birth_date",):
+                    v = _iso_to_bg(v) if v else ""
+                ws.write(i, j, v, cell)
+        ws.freeze_panes(1, 2)
+        wb.close()
+        out.seek(0)
+        return send_file(out, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                         as_attachment=True, download_name="spravki-grafik.xlsx")
+
+    @app.get("/schedule.pdf")
+    def schedule_pdf():
+        """PDF export of the grid (reportlab, landscape)."""
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import A3, landscape
+        from reportlab.lib.styles import ParagraphStyle
+        from reportlab.lib.units import mm
+        from reportlab.pdfbase import pdfmetrics
+        from reportlab.pdfbase.ttfonts import TTFont
+        from reportlab.platypus import Paragraph, SimpleDocTemplate, Table, TableStyle
+        font = "Helvetica"
+        for cand_font in ("C:/Windows/Fonts/calibri.ttf", "C:/Windows/Fonts/arial.ttf",
+                          "C:/Windows/Fonts/segoeui.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"):
+            if Path(cand_font).exists():
+                pdfmetrics.registerFont(TTFont("GridFont", cand_font))
+                font = "GridFont"
+                break
+        d = get_db()
+        (rows, _g), _f = _schedule_rows(d)
+        cols = _grid_cols()
+        st = ParagraphStyle("cell", fontName=font, fontSize=7, leading=8.5)
+        sty = ParagraphStyle("head", parent=st, fontSize=7.5, textColor=colors.HexColor("#333333"))
+        data = [[Paragraph(c[1], sty) for c in cols]]
+        for x in rows:
+            r = x["r"]
+            line = []
+            for key, _ in cols:
+                v = r[key] if r[key] is not None else ""
+                if key in EDITABLE_DATES or key in ("birth_date",):
+                    v = _iso_to_bg(v) if v else ""
+                line.append(Paragraph(str(v), st))
+            data.append(line)
+        buf = io.BytesIO()
+        doc = SimpleDocTemplate(buf, pagesize=landscape(A3), leftMargin=8 * mm, rightMargin=8 * mm,
+                                topMargin=8 * mm, bottomMargin=8 * mm, title="Справки (График)")
+        t = Table(data, repeatRows=1)
+        t.setStyle(TableStyle([
+            ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#C9CDD8")),
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#F0F1F5")),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+            ("LEFTPADDING", (0, 0), (-1, -1), 3), ("RIGHTPADDING", (0, 0), (-1, -1), 3),
+        ]))
+        doc.build([t])
+        buf.seek(0)
+        return send_file(buf, mimetype="application/pdf", as_attachment=True,
+                         download_name="spravki-grafik.pdf")
 
     def set_status(cid, new_status, by=None):
         """Manual status change: the only way a status moves. Writes the history row."""
@@ -436,6 +593,11 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         for k, v in data.items():
             if k in EDITABLE_TEXT:
                 values[k] = str(v).strip()
+            elif k == "visa_type":
+                if str(v).strip() in ("",) + dbm.VISA_TYPES:
+                    values["visa_type"] = str(v).strip()
+                else:
+                    errors["visa_type"] = "Тип виза: невалиден избор"
             elif k in EDITABLE_DATES:
                 try:
                     values[k] = parse_date(str(v).strip())
@@ -448,6 +610,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 errors["status"] = f"Статус: {exc}"
         if values and not errors:
             _update("candidate", cid, values)
+        if not errors:
+            airtable_sync.enqueue(cid)
         row = get_db().execute("SELECT * FROM candidate WHERE id=?", (cid,)).fetchone()
         info = sched.addition_info(row)
         if request.is_json:
@@ -827,6 +991,9 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 else:
                     eid = _insert("employer", data)
                 _save_addresses(eid, new_addresses)
+                new_files = [f for f in request.files.getlist("company_files") if f and f.filename]
+                if new_files:
+                    _save_uploads("employer", eid, "company", new_files)
                 flash("Работодателят е записан.", "ok")
                 return redirect(url_for("employer", eid=eid))
             except forms.FormError as exc:
@@ -859,6 +1026,24 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
     attach_categories = {"worker": dict(dbm.WORKER_ATTACHMENTS), "employer": dict(dbm.EMPLOYER_ATTACHMENTS)}
     owner_page = {"worker": ("candidate", "cid", "candidate"), "employer": ("employer", "eid", "employer")}
 
+    def _save_uploads(owner_type, owner_id, category, files):
+        """Store uploaded files under data/attachments and write the attachment rows."""
+        d = get_db()
+        folder = Path(dbm.data_dir()) / "attachments"
+        n = 0
+        for f in files:
+            original = Path(f.filename.replace("\\", "/")).name[:200] or "файл"
+            ext = re.sub(r"[^a-z0-9.]", "", Path(original).suffix.lower())[:10]
+            stored = f"{owner_type}-{owner_id}-{datetime.now():%Y%m%d%H%M%S}-{secrets.token_hex(4)}{ext}"
+            f.save(folder / stored)
+            aid = d.execute("INSERT INTO attachment (owner_type, owner_id, category, stored_name, original_name)"
+                            " VALUES (?,?,?,?,?)", (owner_type, owner_id, category, stored, original)).lastrowid
+            auth.log("create", "attachment", aid, _owner_label(owner_type, owner_id),
+                     attach_categories[owner_type][category], "", original)
+            n += 1
+        d.commit()
+        return n
+
     @app.post("/attachments/<owner_type>/<int:owner_id>/<category>")
     def attachment_upload(owner_type, owner_id, category):
         if category not in attach_categories.get(owner_type, {}):
@@ -870,19 +1055,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         if not files:
             flash("Изберете поне един файл.", "error")
             return redirect(back)
-        d = get_db()
-        folder = Path(dbm.data_dir()) / "attachments"
-        for f in files:
-            original = Path(f.filename.replace("\\", "/")).name[:200] or "файл"
-            ext = re.sub(r"[^a-z0-9.]", "", Path(original).suffix.lower())[:10]
-            stored = f"{owner_type}-{owner_id}-{datetime.now():%Y%m%d%H%M%S}-{secrets.token_hex(4)}{ext}"
-            f.save(folder / stored)
-            aid = d.execute("INSERT INTO attachment (owner_type, owner_id, category, stored_name, original_name)"
-                            " VALUES (?,?,?,?,?)", (owner_type, owner_id, category, stored, original)).lastrowid
-            auth.log("create", "attachment", aid, _owner_label(owner_type, owner_id),
-                     attach_categories[owner_type][category], "", original)
-        d.commit()
-        flash(f"Качени файлове: {len(files)} в „{attach_categories[owner_type][category]}“.", "ok")
+        n = _save_uploads(owner_type, owner_id, category, files)
+        flash(f"Качени файлове: {n} в „{attach_categories[owner_type][category]}“.", "ok")
         return redirect(back)
 
     def _owner_label(owner_type, owner_id):

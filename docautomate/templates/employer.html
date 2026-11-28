@@ -9,7 +9,7 @@
 </div>
 <p class="intro">{{ 'Промените влизат във всички документи, генерирани след запис.' if row else 'Профилът се създава, когато са попълнени шестте задължителни полета (със звездичка).' }}</p>
 {{ error_box(errors) }}
-<form method="post" class="grid-form">
+<form method="post" class="grid-form" enctype="multipart/form-data">
   {% for f in fields %}{{ field(f, values, errors) }}{% if f.name == 'address' %}
   <div class="field wide" id="addr-field">
     <label>Адрес на месторабота (ако е различен от седалището)</label>
@@ -20,6 +20,13 @@
     <button type="button" class="btn" id="addr-add" title="Добавя още един ред за адрес на месторабота">+ Още адрес</button>
     <p class="help">Къде се работи реално. Ако е празно, в документите влиза седалището. Може няколко обекта; при работника се избира един.</p>
   </div>{% endif %}{% endfor %}
+  {% if not row %}
+  <div class="field wide" id="new-attach">
+    <label>Фирмени документи</label>
+    <input type="file" name="company_files" multiple>
+    <p class="help">Регистрация, удостоверения, договори. Може няколко файла наведнъж — качват се при записването. След записа още файлове се добавят от блока по-долу.</p>
+  </div>
+  {% endif %}
   <div class="form-actions"><button class="btn primary" title="Записва данните на фирмата и адресите">Запиши работодателя</button></div>
 </form>
 {% if row %}

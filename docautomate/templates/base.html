@@ -30,6 +30,8 @@
     <a href="{{ url_for('templates') }}" class="{{ 'on' if ep.startswith('template') or ep == 'placeholders' }}"
        title="Бланки: Word файловете, от които се правят документите. Качване и избор за всеки вид случай.">Бланки</a>
     <span class="sep">Настройки</span>
+    <a href="{{ url_for('agency') }}" class="minor {{ 'on' if ep == 'agency' }}"
+       title="Консултант: вашите данни (упълномощено лице, телефон, е-поща), които винаги са едни и същи в документите.">Консултант</a>
     <a href="{{ url_for('case_types') }}" class="minor {{ 'on' if ep == 'case_types' }}"
        title="Видове случаи: например 3 години, 3 месеца, удължаване. Видът избира кои бланки се генерират.">Видове случаи</a>
     <a href="{{ url_for('countries') }}" class="minor {{ 'on' if ep == 'countries' }}"

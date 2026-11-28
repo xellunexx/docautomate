@@ -262,6 +262,39 @@ CREATE TABLE IF NOT EXISTS applied_step (
 );
 """
 
+# Two-way Airtable sync (Справки) and the agency constants used by the Заявление.
+STAGE2_SCHEMA = """
+-- Agency profile: values that are always the same in the generated documents
+-- (the consulting firm's representative, phone, e-mail, notification e-mail).
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL DEFAULT ''
+);
+
+-- Last-synced snapshot per Airtable record: the third point of the three-way
+-- merge (remote now vs snapshot vs local now).
+CREATE TABLE IF NOT EXISTS sync_state (
+    airtable_id TEXT PRIMARY KEY,
+    candidate_id INTEGER NOT NULL,
+    snapshot TEXT NOT NULL DEFAULT '{}',
+    synced_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS ix_sync_state_candidate ON sync_state(candidate_id);
+
+CREATE TABLE IF NOT EXISTS sync_log (
+    id INTEGER PRIMARY KEY,
+    ts TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    direction TEXT NOT NULL,             -- pull | push | create | conflict | error
+    candidate_id INTEGER,
+    airtable_id TEXT,
+    field TEXT NOT NULL DEFAULT '',
+    local_val TEXT NOT NULL DEFAULT '',
+    remote_val TEXT NOT NULL DEFAULT '',
+    message TEXT NOT NULL DEFAULT '',
+    seen INTEGER NOT NULL DEFAULT 0       -- conflict banner: cleared by „Разбрано“
+);
+"""
+
 # Columns added after v1. ALTER TABLE keeps existing databases and their data.
 _ADDED_COLUMNS = {
     "candidate": [
@@ -285,6 +318,8 @@ _ADDED_COLUMNS = {
         ("lk_pickup_date", "TEXT"),
         ("residence_until", "TEXT"),
         ("status_changed_at", "TEXT"),
+        # Airtable read-only mirror (aiText/attachment fields kept for display, not editable)
+        ("airtable_extra", "TEXT NOT NULL DEFAULT '{}'"),
     ],
     "employer": [
         ("ref_no", "INTEGER"),
@@ -343,6 +378,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
         # existing master rows get their key in app.install_masters (matched by file or name)
 
     conn.executescript(STAGE1_SCHEMA)
+    conn.executescript(STAGE2_SCHEMA)
     added = set()
     for table, columns in _ADDED_COLUMNS.items():
         have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}

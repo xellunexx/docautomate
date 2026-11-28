@@ -10,12 +10,21 @@ Two sources:
 Re-running is safe: records are matched by Airtable id (API) or by passport number /
 name + date of birth (CSV), and only *empty* fields are filled, so edits made in the
 app are never overwritten.
+
+Each record fills the worker's profile (employer, position, visa type, contact) and the
+Справки columns (Вх.номер and the dates). Employer and position names are matched ignoring
+capitals, punctuation and the alphabet (ALFA OOD = АЛФА ООД). An employer name that only
+*resembles* an existing one is never merged by guessing: the import stops before writing
+anything and lists the pairs; the operator decides each one in a mapping file (``--map``).
+``--dry-run`` runs everything and rolls back, printing the same report.
 """
 from __future__ import annotations
 
 import argparse
 import csv
 import datetime as _dt
+import difflib
+import json
 import os
 import re
 import sqlite3
@@ -37,9 +46,21 @@ F_EMPLOYER = "Фирма"
 F_POSITION = "Позиция"
 F_VISA = "Тип виза"
 F_STATUS = "Статус"
-F_PHONE = "Контакт"
+F_CONTACT = "Контакт"           # free text in Airtable (usually a person), not a phone number
 F_REGNO = "Вх.номер"
 F_REGDATE = "Дата на входиране"
+# Airtable date column -> candidate column (Справки)
+SCHEDULE_DATES = {
+    F_REGDATE: "filed_date",
+    "Получено разрешение на": "permit_date",
+    "Интервю": "visa_interview_date",
+    "Билет": "ticket_date",
+    "Срок": "residence_until",
+}
+KNOWN_FIELDS = (F_NAME_CYR, F_NAME_LAT, F_DOB, F_PASSPORT, F_COUNTRY, F_EMPLOYER, F_POSITION, F_VISA,
+                F_STATUS, F_CONTACT, F_REGNO, *SCHEDULE_DATES)
+IMPORT_USER = "импорт Airtable"     # who the history and status rows name
+NEAR_MATCH = 0.85                  # similarity above which an employer name needs an operator decision
 
 # Airtable "Тип виза" -> our case type name
 VISA_TYPE_MAP = {
@@ -59,6 +80,13 @@ class ImportStats:
     cases_new: int = 0
     countries_unmatched: dict = field(default_factory=dict)
     skipped: list = field(default_factory=list)
+    # data report (nothing here is corrected automatically)
+    latin_with_cyrillic: list = field(default_factory=list)
+    passport_with_cyrillic: list = field(default_factory=list)
+    visa_unknown: dict = field(default_factory=dict)
+    status_unknown: dict = field(default_factory=dict)
+    employers_incomplete: list = field(default_factory=list)
+    dry_run: bool = False
 
     def summary(self) -> str:
         lines = [
@@ -73,7 +101,36 @@ class ImportStats:
         if self.skipped:
             lines.append(f"Пропуснати записи: {len(self.skipped)}")
             lines += [f"  - {s}" for s in self.skipped[:20]]
+        if self.visa_unknown:
+            lines.append("Тип виза, който го няма в заданието (профилът остава без тип виза,"
+                         " текстът е в „Бележки“): " +
+                         ", ".join(f"{k} ({v})" for k, v in self.visa_unknown.items()))
+        if self.status_unknown:
+            lines.append("Статус, който го няма в програмата (записан е „Нов“, текстът е в „Бележки“): " +
+                         ", ".join(f"{k} ({v})" for k, v in self.status_unknown.items()))
+        if self.latin_with_cyrillic:
+            lines.append(f"Име на латиница с букви на кирилица: {len(self.latin_with_cyrillic)}")
+            lines += [f"  - {x}" for x in self.latin_with_cyrillic]
+        if self.passport_with_cyrillic:
+            lines.append(f"Номер на паспорт с букви на кирилица: {len(self.passport_with_cyrillic)}")
+            lines += [f"  - {x}" for x in self.passport_with_cyrillic]
+        if self.employers_incomplete:
+            lines.append("Нови работодатели само с име (попълнете ЕИК, седалище, МОЛ, телефон, имейл): "
+                         f"{len(self.employers_incomplete)}")
+        if self.dry_run:
+            lines.append("ПРОБА: нищо не е записано.")
         return "\n".join(lines)
+
+
+class ImportNeedsMapping(Exception):
+    """Employer names that only resemble existing employers. Nothing was written."""
+
+    def __init__(self, suggestions: dict):
+        self.suggestions = suggestions
+        pairs = "; ".join(f"„{k}“ ~ " + " / ".join(f"„{n}“ (№ {i})" for i, n in v)
+                          for k, v in suggestions.items())
+        super().__init__("Имена на работодатели, които приличат на съществуващи – решете за всяко"
+                         " (същата фирма или нова) във файл за съответствие и пуснете отново: " + pairs)
 
 
 # ---------------------------------------------------------------- sources
@@ -208,14 +265,109 @@ def _find_candidate(conn, rec_id, passport, name, dob, name_lat=""):
     return None
 
 
-def import_records(conn: sqlite3.Connection, records: list[dict], day_first: bool | None = None) -> ImportStats:
-    from .db import find_country
+# Bulgarian streamlined transliteration, used here ONLY to build comparison keys for names
+# (so a name typed in Latin finds the same name typed in Cyrillic); nothing is stored in this form.
+_TRANSLIT = dict(zip("абвгдежзийклмнопрстуфхцчшщъьюя",
+                     ["a", "b", "v", "g", "d", "e", "zh", "z", "i", "y", "k", "l", "m", "n", "o", "p", "r", "s",
+                      "t", "u", "f", "h", "ts", "ch", "sh", "sht", "a", "y", "yu", "ya"]))
 
-    stats = ImportStats()
+
+def name_key(name: str) -> str:
+    """Comparison key: lower case, Latin letters, no spaces or punctuation."""
+    s = "".join(_TRANSLIT.get(ch, ch) for ch in (name or "").lower())
+    return re.sub(r"[^a-z0-9]", "", s)
+
+
+def _col_key(name: str) -> str:
+    """Column-name key: lower case, letters and digits only ('Име лат.' == 'Име лат' == ' име лат ')."""
+    return re.sub(r"[\W_]", "", (name or "").lower())
+
+
+_KNOWN_BY_KEY = {_col_key(f): f for f in KNOWN_FIELDS}
+
+
+def _canon(rec: dict) -> tuple[dict, list[str]]:
+    """Rename columns to the importer's field names; also return 'Колона: стойност' lines for the
+    columns the importer has no place for (plain text only; file links and empty cells are left out)."""
+    out, extra = {}, []
+    for k, v in rec.items():
+        known = _KNOWN_BY_KEY.get(_col_key(k))
+        if known:
+            out[known] = v
+            continue
+        out[k] = v
+        if k != "_id" and isinstance(v, str) and v.strip() and "http" not in v:
+            extra.append(f"{k.strip()}: {v.strip()}")
+    return out, extra
+
+
+def _has_cyrillic(s: str) -> bool:
+    return any("Ѐ" <= ch <= "ӿ" for ch in s or "")
+
+
+def _resolve_employers(conn, names: set, mapping: dict) -> tuple[dict, dict]:
+    """Airtable employer name -> existing employer id, or None (= create on first use).
+    Returns (resolved, suggestions); suggestions lists names that only resemble an existing employer."""
+    existing = conn.execute("SELECT id, name FROM employer").fetchall()
+    by_key: dict = {}
+    for e in existing:
+        by_key.setdefault(name_key(e["name"]), e["id"])
+    decided = mapping.get("employers", {})
+    resolved, suggestions = {}, {}
+    for n in sorted(names):
+        if n in decided:
+            v = decided[n]
+            resolved[n] = None if v == "new" else int(v)
+            continue
+        k = name_key(n)
+        if k in by_key:
+            resolved[n] = by_key[k]
+            continue
+        near = [(e["id"], e["name"]) for e in existing
+                if difflib.SequenceMatcher(None, k, name_key(e["name"])).ratio() >= NEAR_MATCH]
+        if near:
+            suggestions[n] = near
+        resolved[n] = None
+    return resolved, suggestions
+
+
+def _position_for(conn, employer_id, title, stats):
+    """Existing position of this employer with the same name key, else a new one."""
+    k = name_key(title)
+    for r in conn.execute("SELECT id, title FROM position WHERE employer_id=?", (employer_id,)):
+        if name_key(r["title"]) == k:
+            return r["id"]
+    stats.positions_new += 1
+    return conn.execute("INSERT INTO position (employer_id, title) VALUES (?,?)", (employer_id, title)).lastrowid
+
+
+def _history(conn, action, entity, entity_id, label, field="", new=""):
+    conn.execute("INSERT INTO audit_log (user_id, username, action, entity, entity_id, label, field, old_value,"
+                 " new_value) VALUES (NULL,?,?,?,?,?,?,'',?)",
+                 (IMPORT_USER, action, entity, entity_id, label, field, new or ""))
+
+
+def import_records(conn: sqlite3.Connection, records: list[dict], day_first: bool | None = None,
+                   mapping: dict | None = None, dry_run: bool = False, cases: bool = True) -> ImportStats:
+    """cases=False: fill the profile and Справки only; a case is made later, when documents are generated."""
+    from . import auth
+    from .db import VISA_TYPES, find_country
+    from .schedule import ALL_STATUSES
+
+    auth.init(conn)  # the history table lives with the users; a database made by the CLI may not have it yet
+    stats = ImportStats(dry_run=dry_run)
+    canon = [_canon(r) for r in records]
+    records = [r for r, _ in canon]
+    extras = [x for _, x in canon]
     if day_first is None:
         day_first = _detect_day_first([_text(r.get(F_DOB)) for r in records] +
-                                      [_text(r.get(F_REGDATE)) for r in records])
-    for rec in records:
+                                      [_text(r.get(c)) for r in records for c in SCHEDULE_DATES])
+    emp_names = {_text(r.get(F_EMPLOYER)) for r in records} - {""}
+    emp_ids, suggestions = _resolve_employers(conn, emp_names, mapping or {})
+    if suggestions:
+        raise ImportNeedsMapping(suggestions)   # before any write
+    visa_by_lower = {v.lower(): v for v in VISA_TYPES}
+    for line_no, rec in enumerate(records, start=2):
         rec_id = rec.get("_id") or None
         name = _text(rec.get(F_NAME_CYR))
         name_lat = _text(rec.get(F_NAME_LAT))
@@ -229,25 +381,81 @@ def import_records(conn: sqlite3.Connection, records: list[dict], day_first: boo
         if country_txt and not country:
             stats.countries_unmatched[country_txt] = stats.countries_unmatched.get(country_txt, 0) + 1
 
+        who = f"ред {line_no}: {name or name_lat or passport}"
+        if _has_cyrillic(name_lat):
+            stats.latin_with_cyrillic.append(f"{who} – „{name_lat}“")
+        if _has_cyrillic(passport):
+            stats.passport_with_cyrillic.append(f"{who} – „{passport}“")
+        visa_txt = _text(rec.get(F_VISA))
+        visa = visa_by_lower.get(visa_txt.lower(), "")
+        if visa_txt and not visa:
+            stats.visa_unknown[visa_txt] = stats.visa_unknown.get(visa_txt, 0) + 1
+        status_txt = _text(rec.get(F_STATUS))
+        status = status_txt if status_txt in ALL_STATUSES else ("Нов" if status_txt else "")
+        if status_txt and status_txt not in ALL_STATUSES:
+            stats.status_unknown[status_txt] = stats.status_unknown.get(status_txt, 0) + 1
+        # values the program has no field for are not guessed and not dropped: they go to the notes
+        notes = []
+        if visa_txt and not visa:
+            notes.append(f"Тип виза в Airtable: {visa_txt}")
+        if status_txt and status_txt not in ALL_STATUSES:
+            notes.append(f"Статус в Airtable: {status_txt}")
+        notes += extras[line_no - 2]
+
+        # employer and position of the profile (names resolved before the loop; created on first use)
+        emp_name = _text(rec.get(F_EMPLOYER))
+        emp_id = None
+        if emp_name:
+            emp_id = emp_ids.get(emp_name)
+            if emp_id is None:
+                emp_id = conn.execute("INSERT INTO employer (name) VALUES (?)", (emp_name,)).lastrowid
+                emp_ids[emp_name] = emp_id
+                stats.employers_new += 1
+                stats.employers_incomplete.append(emp_name)
+                _history(conn, "create", "employer", emp_id, emp_name)
+        pos_title = _text(rec.get(F_POSITION))
+        pos_id = None
+        if emp_id and pos_title:
+            before = stats.positions_new
+            pos_id = _position_for(conn, emp_id, pos_title, stats)
+            if stats.positions_new > before:
+                _history(conn, "create", "position", pos_id, pos_title)
+
         values = {
             "name_cyr": name, "name_lat": name_lat, "birth_date": dob, "passport_no": passport,
             "citizenship_id": country["id"] if country else None,
-            "phone": _text(rec.get(F_PHONE)), "status": _text(rec.get(F_STATUS)),
+            "contact": _text(rec.get(F_CONTACT)), "status": status,
+            "employer_id": emp_id, "visa_type": visa, "in_no": _text(rec.get(F_REGNO)),
+            "notes": "\n".join(notes),
         }
+        for col_name, col in SCHEDULE_DATES.items():
+            values[col] = to_iso(_text(rec.get(col_name)), day_first)
         existing = _find_candidate(conn, rec_id, passport, name, dob, name_lat)
         if existing is None:
             cols = {k: v for k, v in values.items() if v not in (None, "")}
             if rec_id:
                 cols["airtable_id"] = rec_id
+            if pos_id:
+                cols["position_id"] = pos_id
             cid = conn.execute(
                 f"INSERT INTO candidate ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
                 list(cols.values()),
             ).lastrowid
             stats.candidates_new += 1
+            _history(conn, "create", "candidate", cid, name or name_lat)
+            if values["status"]:
+                conn.execute("INSERT INTO status_history (candidate_id, old_status, new_status, changed_by)"
+                             " VALUES (?,'',?,?)", (cid, values["status"], IMPORT_USER))
         else:
             cid = existing["id"]
             # fill only empty fields; never overwrite what staff edited in the app
             updates = {k: v for k, v in values.items() if v not in (None, "") and not existing[k]}
+            # a position belongs to an employer: attach it only when the profile's employer is that one
+            prof_emp = updates.get("employer_id") or existing["employer_id"]
+            if pos_id and not existing["position_id"] and prof_emp == emp_id:
+                updates["position_id"] = pos_id
+            for k, v in updates.items():
+                _history(conn, "update", "candidate", cid, existing["name_cyr"] or existing["name_lat"], k, str(v))
             if rec_id and not existing["airtable_id"]:
                 updates["airtable_id"] = rec_id
             if updates:
@@ -258,12 +466,8 @@ def import_records(conn: sqlite3.Connection, records: list[dict], day_first: boo
             else:
                 stats.candidates_unchanged += 1
 
-        emp_name = _text(rec.get(F_EMPLOYER))
-        if not emp_name:
+        if not emp_id or not cases:
             continue
-        emp_id = _get_or_create_employer(conn, emp_name, stats)
-        pos_title = _text(rec.get(F_POSITION))
-        pos_id = _get_or_create_position(conn, emp_id, pos_title, stats) if pos_title else None
         ctype = _case_type_id(conn, _text(rec.get(F_VISA)))
         if rec_id:
             dup = conn.execute('SELECT id FROM "case" WHERE airtable_id=?', (rec_id,)).fetchone()
@@ -280,7 +484,7 @@ def import_records(conn: sqlite3.Connection, records: list[dict], day_first: boo
                     case_id = unlinked[0]["id"]
                     conn.execute('UPDATE "case" SET airtable_id=? WHERE id=?', (rec_id, case_id))
                     # also fill case fields that are still empty; never overwrite what staff entered
-                    fill = {"status": _text(rec.get(F_STATUS)), "reg_no": reg_no,
+                    fill = {"status": status, "reg_no": reg_no,
                             "reg_date": to_iso(_text(rec.get(F_REGDATE)), day_first)}
                     for col, val in fill.items():
                         if val:
@@ -296,12 +500,15 @@ def import_records(conn: sqlite3.Connection, records: list[dict], day_first: boo
             'INSERT INTO "case" (candidate_id, employer_id, position_id, case_type_id, status, reg_no, reg_date,'
             ' contract_months, probation_months, leave_days, extra_leave_days, notice_months, working_time, airtable_id)'
             " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (cid, emp_id, pos_id, ctype, _text(rec.get(F_STATUS)), _text(rec.get(F_REGNO)),
+            (cid, emp_id, pos_id, ctype, status, _text(rec.get(F_REGNO)),
              to_iso(_text(rec.get(F_REGDATE)), day_first), 36, 6, 20, 0, 3,
              "пълно работно време", rec_id),
         )
         stats.cases_new += 1
-    conn.commit()
+    if dry_run:
+        conn.rollback()
+    else:
+        conn.commit()
     return stats
 
 
@@ -316,6 +523,11 @@ def main(argv=None) -> int:
     p.add_argument("--base", default=os.environ.get("AIRTABLE_BASE", DEFAULT_BASE))
     p.add_argument("--table", default=os.environ.get("AIRTABLE_TABLE", DEFAULT_TABLE))
     p.add_argument("--data-dir", type=Path, default=None)
+    p.add_argument("--dry-run", action="store_true", help="проба: показва какво ще стане, без да записва")
+    p.add_argument("--profile-only", action="store_true",
+                   help="без стари „случаи“: само профил и Справки (случай се прави при генериране)")
+    p.add_argument("--map", type=Path, default=None,
+                   help='JSON: {"employers": {"Име от Airtable": <id на работодател> или "new"}}')
     args = p.parse_args(argv)
 
     if args.airtable:
@@ -331,7 +543,16 @@ def main(argv=None) -> int:
     data_dir.mkdir(parents=True, exist_ok=True)
     conn = connect(data_dir / "docautomate.db")
     init_db(conn)
-    stats = import_records(conn, records)
+    mapping = json.loads(args.map.read_text(encoding="utf-8")) if args.map else None
+    try:
+        stats = import_records(conn, records, mapping=mapping, dry_run=args.dry_run,
+                               cases=not args.profile_only)
+    except ImportNeedsMapping as exc:
+        print(exc, file=sys.stderr)
+        example = {"employers": {k: v[0][0] for k, v in exc.suggestions.items()}}
+        print("Пример за файл (id = същата фирма, \"new\" = нова): " + json.dumps(example, ensure_ascii=False),
+              file=sys.stderr)
+        return 3
     print(stats.summary())
     return 0
 

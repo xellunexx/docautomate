@@ -16,7 +16,7 @@ from docxtpl import DocxTemplate
 
 from .context import PLACEHOLDERS, sample_context
 
-TOP_LEVEL = {"candidate", "employer", "position", "case", "today"}
+TOP_LEVEL = {"candidate", "employer", "position", "case", "today", "agency"}
 _XML_PARTS = ("word/document.xml", "word/header", "word/footer")
 
 

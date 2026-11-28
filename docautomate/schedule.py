@@ -26,7 +26,7 @@ THRESHOLDS = {
 }
 
 # Columns of the График that the team edits (задание раздел 03), in display order.
-TEXT_FIELDS = (("in_no", "Входящ номер"),)
+TEXT_FIELDS = (("in_no", "Входящ номер"), ("contact", "Контакт"),)
 DATE_FIELDS = (
     ("filed_date", "Дата на входиране"),
     ("permit_date", "Получено разрешение Миграция"),
