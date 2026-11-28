@@ -96,7 +96,11 @@ def proxy() -> Response:
             upstream = e
         data = upstream.read()
     except (urllib.error.URLError, http.client.HTTPException, OSError):  # incl. a cut-off body or a read timeout
-        return make_response(render_template("portal_down.html", url=synchro_url()), 502)
+        # 503, not 502: Cloudflare replaces an origin's 502 with its own "Bad gateway / Host Error" page,
+        # so the visitor would never see this page or its way back to Docautomate.
+        resp = make_response(render_template("portal_down.html", url=synchro_url()), 503)
+        resp.headers["Retry-After"] = "60"
+        return resp
     finally:
         if upstream is not None:
             upstream.close()

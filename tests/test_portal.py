@@ -109,7 +109,7 @@ def test_synchro_down_shows_a_way_back(app, monkeypatch):
     assert "не работи" in c.get("/portal").get_data(as_text=True)
     c.get("/portal/go/synchro")
     r = c.get("/")
-    assert r.status_code == 502 and "/portal/go/docautomate" in r.get_data(as_text=True)
+    assert r.status_code == 503 and "/portal/go/docautomate" in r.get_data(as_text=True)
 
 
 def test_unknown_choice_and_spoofed_tunnel_header(app, synchro):
@@ -129,7 +129,7 @@ def test_proxy_keeps_the_address_and_follows_http_rules(app, synchro):
     assert r.get_json() == {"x_hop": None, "enc": "gzip"}, "a header named by Connection stays on this hop"
     assert "X-Up" not in r.headers and r.headers["Content-Encoding"] == "identity"
     r = c.get("/api/cut")
-    assert r.status_code == 502 and "/portal/go/docautomate" in r.get_data(as_text=True)
+    assert r.status_code == 503 and "/portal/go/docautomate" in r.get_data(as_text=True)
 
 
 def test_each_program_keeps_its_own_cookies_and_trusted_headers(app, synchro):
