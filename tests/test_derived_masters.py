@@ -125,3 +125,14 @@ def test_leak_gate_sees_a_value_split_over_runs(tmp_path):
     d.save(str(out))
     assert "Ivan Petrov" not in dm._package_text(out)        # the raw XML hides it between run tags
     assert "Ivan Petrov" in dm._package_paragraph_text(out)  # the gate's joined text finds it
+
+
+def test_leak_gate_reads_any_namespace_prefix(tmp_path):
+    import zipfile
+    ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    xml = (f'<x:document xmlns:x="{ns}"><x:body><x:p><x:r><x:t xml:space="preserve">Ivan </x:t></x:r>'
+           '<x:r><x:t>Petrov</x:t></x:r></x:p></x:body></x:document>')
+    out = tmp_path / "prefix.docx"
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("word/document.xml", xml)
+    assert "Ivan Petrov" in dm._package_paragraph_text(out)

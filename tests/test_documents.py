@@ -234,6 +234,14 @@ def _pdf(path, pages):
             c.drawString(72, 40, "Last line of the contract")
         elif kind == "high":                  # one body line inside the top band
             c.drawString(72, 800, "Signature: ________")
+        elif kind == "year":                  # a number in the body is content, not a page number
+            c.drawString(72, 400, "2026")
+        elif kind == "stamp":                 # a drawing in the footer band on this page only (a signature)
+            c.line(72, 40, 200, 40)
+        elif kind in ("text+rule", "rule"):   # a footer rule on every page (letterhead furniture)
+            c.line(72, 50, 520, 50)
+            if kind == "text+rule":
+                c.drawString(72, 720, "Page with text")
         c.showPage()
     c.save()
     return path
@@ -252,6 +260,11 @@ def test_blank_pages_at_the_end_are_removed_but_not_inside(tmp_path):
     for kind in ("low", "high"):                                     # text other than a page number stays
         edge = _pdf(tmp_path / f"{kind}.pdf", ["text", kind])
         assert render.trim_trailing_blank_pages(edge) == 0 and len(pdfium.PdfDocument(str(edge))) == 2
+    for kind in ("year", "stamp"):                                  # not positively furniture: kept
+        kept = _pdf(tmp_path / f"{kind}.pdf", ["text", kind])
+        assert render.trim_trailing_blank_pages(kept) == 0 and len(pdfium.PdfDocument(str(kept))) == 2
+    ruled = _pdf(tmp_path / "ruled.pdf", ["text+rule", "rule"])     # only the repeated footer rule: removed
+    assert render.trim_trailing_blank_pages(ruled) == 1 and len(pdfium.PdfDocument(str(ruled))) == 1
     only = _pdf(tmp_path / "only.pdf", ["blank"])                    # the first page is never removed
     assert render.trim_trailing_blank_pages(only) == 0 and len(pdfium.PdfDocument(str(only))) == 1
 
@@ -270,6 +283,17 @@ def test_failed_trim_keeps_the_pdf(tmp_path, monkeypatch):
         raise OSError("disk full")
     monkeypatch.setattr(render, "trim_trailing_blank_pages", boom)
     assert REAL_TO_PDF([tmp_path / "a.docx"], tmp_path) == {tmp_path / "a.docx": pdf} and pdf.exists()
+
+
+def test_failed_cleanup_after_failed_trim_keeps_every_pdf(tmp_path, monkeypatch):
+    a, b = _pdf(tmp_path / "a.pdf", ["text"]), _pdf(tmp_path / "b.pdf", ["text"])
+    monkeypatch.setattr(render, "_convert", lambda files, out: {files[0]: a, files[1]: b})
+    def boom(_p):
+        raise OSError("locked")
+    monkeypatch.setattr(render, "trim_trailing_blank_pages", boom)
+    monkeypatch.setattr(render.Path, "unlink", lambda self, missing_ok=False: boom(self))
+    docs = [tmp_path / "a.docx", tmp_path / "b.docx"]
+    assert REAL_TO_PDF(docs, tmp_path) == {docs[0]: a, docs[1]: b}
 
 
 def test_nothing_generated_is_not_reported_as_success(client, app):

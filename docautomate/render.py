@@ -172,12 +172,26 @@ PAGE_NUMBER_ONLY = re.compile(r"^\s*(?:(?:стр\.?|страница|page)\s*)?[
                               re.IGNORECASE)
 
 
-def _page_is_blank(page) -> bool:
-    """Nothing but page furniture. Text decides first: any text other than a page number keeps the page,
-    wherever it sits, so a last body line near the top or bottom margin is never mistaken for a footer.
-    Drawings and images count as furniture only inside the header or footer band."""
+def _objects(page):
+    """(is_text, (left, bottom, right, top)) for every object on the page; bounds None when unknown."""
     import ctypes
     import pypdfium2.raw as raw
+    out = []
+    for i in range(raw.FPDFPage_CountObjects(page.raw)):
+        obj = raw.FPDFPage_GetObject(page.raw, i)
+        lo, b, r, t = (ctypes.c_float() for _ in range(4))
+        ok = raw.FPDFPageObj_GetBounds(obj, lo, b, r, t)
+        out.append((raw.FPDFPageObj_GetType(obj) == raw.FPDF_PAGEOBJ_TEXT,
+                    (lo.value, b.value, r.value, t.value) if ok else None))
+    return out
+
+
+def _page_is_blank(page, previous=None) -> bool:
+    """Nothing but page furniture, positively identified:
+    - text: at most a page number, and only inside the header or footer band;
+    - a drawing or image: inside the band AND repeated at the same place on the previous page (a letterhead
+      logo or footer line is on every page; a signature or a stamp is not).
+    Anything else keeps the page."""
     textpage = page.get_textpage()
     try:
         text = textpage.get_text_range()
@@ -187,15 +201,13 @@ def _page_is_blank(page) -> bool:
         return False
     _, height = page.get_size()
     top, bottom = height * (1 - FURNITURE_BAND), height * FURNITURE_BAND
-    for i in range(raw.FPDFPage_CountObjects(page.raw)):
-        obj = raw.FPDFPage_GetObject(page.raw, i)
-        if raw.FPDFPageObj_GetType(obj) == raw.FPDF_PAGEOBJ_TEXT:
-            continue                          # text was checked above: at most a page number
-        lo, b, r, t = (ctypes.c_float() for _ in range(4))
-        if not raw.FPDFPageObj_GetBounds(obj, lo, b, r, t):
-            return False                      # cannot place it: treat as content
-        if b.value < top and t.value > bottom:
-            return False                      # a drawing or image in the body of the page
+    in_band = lambda bx: bx[1] >= top or bx[3] <= bottom
+    before = [bx for is_text, bx in (_objects(previous) if previous is not None else []) if not is_text and bx]
+    for is_text, bx in _objects(page):
+        if bx is None or not in_band(bx):
+            return False                      # cannot place it, or it sits in the body of the page
+        if not is_text and not any(all(abs(a - c) <= 1 for a, c in zip(bx, o)) for o in before):
+            return False                      # a drawing/image that the page before does not repeat
     return True
 
 
@@ -211,7 +223,7 @@ def trim_trailing_blank_pages(pdf: Path) -> int:
     doc = pdfium.PdfDocument(str(pdf))
     removed = 0
     try:
-        while len(doc) > 1 and _page_is_blank(doc[len(doc) - 1]):
+        while len(doc) > 1 and _page_is_blank(doc[len(doc) - 1], doc[len(doc) - 2]):
             doc.del_page(len(doc) - 1)
             removed += 1
         if removed:
@@ -232,7 +244,10 @@ def to_pdf(docx_files: list[Path], outdir: Path) -> dict[Path, Path]:
             trim_trailing_blank_pages(pdf)
         except Exception as exc:  # noqa: BLE001 - trimming is cosmetic: keep the converted PDF as it is
             log.warning("could not trim blank pages of %s: %s", pdf.name, exc)
-            pdf.with_suffix(".trim.pdf").unlink(missing_ok=True)
+            try:
+                pdf.with_suffix(".trim.pdf").unlink(missing_ok=True)
+            except OSError as exc2:   # e.g. still locked: a stray temp file must not lose the PDFs
+                log.warning("could not remove %s: %s", pdf.with_suffix(".trim.pdf").name, exc2)
     return result
 
 

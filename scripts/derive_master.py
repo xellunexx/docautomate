@@ -182,17 +182,22 @@ def _package_text(path: Path) -> str:
 
 def _package_paragraph_text(path: Path) -> str:
     """Every paragraph of every XML part as the reader sees it: the text of its runs joined, so a value
-    split over runs ("Ivan " + "Petrov") is found as one string. One paragraph per line."""
-    import html
+    split over runs ("Ivan " + "Petrov") is found as one string. Parsed by namespace, not by the "w:"
+    prefix, so a part that names the WordprocessingML namespace differently is read too."""
     import zipfile
+    import xml.etree.ElementTree as ET
+    W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
     paras = []
     with zipfile.ZipFile(path) as z:
         for n in z.namelist():
             if not n.endswith(".xml"):
                 continue
-            xml = z.read(n).decode("utf-8", "ignore")
-            for body in re.findall(r"<w:p[ >].*?</w:p>", xml, flags=re.S):
-                paras.append(html.unescape("".join(re.findall(r"<w:t(?:\s[^>]*)?>([^<]*)</w:t>", body))))
+            try:
+                root = ET.fromstring(z.read(n))
+            except ET.ParseError:
+                raise SystemExit(f"{n}: not readable XML - the leak gate cannot check it, nothing saved")
+            for p in root.iter(W + "p"):
+                paras.append("".join(t.text or "" for t in p.iter(W + "t")))
     return "\n".join(paras)
 
 
