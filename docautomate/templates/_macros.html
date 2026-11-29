@@ -32,7 +32,7 @@
 </div>
 {%- endmacro %}
 
-{% macro attachments(groups, files, owner_type, owner_id, title='Прикачени документи', help='Всяко поле е по желание. Може да изберете няколко файла наведнъж (до 30 MB общо). Файловете се пазят на сървъра.') -%}
+{% macro attachments(groups, files, owner_type, owner_id, mrz=False, title='Прикачени документи', help='Всяко поле е по желание. Може да изберете няколко файла наведнъж (до 30 MB общо). Файловете се пазят на сървъра.') -%}
 {# One upload field per category; files listed under it with download and delete. #}
 <section class="panel attach">
   <h2>{{ title }}</h2>
@@ -45,6 +45,7 @@
       {% if mine %}<ul class="files">
         {% for a in mine %}<li><a href="{{ url_for('attachment_get', aid=a.id) }}" target="_blank" data-help="att-open" title="Отваря файла в нов раздел">{{ a.original_name }}</a>
           <span class="muted small">{{ a.uploaded_at[:10]|bgdate }}</span>
+          {% if mrz and key == 'passport' and a.original_name.lower().rsplit('.', 1)[-1] in ('jpg', 'jpeg', 'png', 'pdf', 'tif', 'tiff', 'bmp', 'webp') %}<button type="button" class="btn link mrz-att" data-att="{{ a.id }}" data-help="att-mrz" title="Чете двата реда с <<< от този файл и попълва полетата на работника горе. Нищо не се записва, докато не натиснете „Запиши работника“">попълни данните от този паспорт</button>{% endif %}
           <form method="post" action="{{ url_for('attachment_delete', aid=a.id) }}" class="inline" onsubmit="return confirm('Да изтрия ли този файл? Не може да се върне.')">
             <button class="btn link danger" data-help="att-delete" title="Изтрива този файл завинаги (пита преди това)">изтрий</button></form></li>{% endfor %}
       </ul>{% else %}<p class="muted small">Няма файлове.</p>{% endif %}

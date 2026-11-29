@@ -18,9 +18,9 @@
   {"file": "dlazhnostna-harakteristika.docx", "name": "Длъжностна характеристика",
    "case_types": ["Единно разрешение – 3 години (чл. 24и)", "Виза 3 месеца", "Удължаване"]},
   {"file": "deklaracia-zhilishte.docx", "name": "Декларация за жилище",
-   "case_types": ["Единно разрешение – 3 години (чл. 24и)", "Удължаване"]},
+   "case_types": ["Единно разрешение – 3 години (чл. 24и)", "Удължаване"], "for_interview": true},
   {"file": "deklaracia-zhilishte-chl28.docx", "name": "Декларация за жилище по чл. 28 ЗТМТМ (сезонни)",
    "case_types": ["Виза 3 месеца"]},
   {"file": "invitation-letter.docx", "name": "Invitation Letter",
-   "case_types": ["Единно разрешение – 3 години (чл. 24и)"], "countries": "IND,NPL"}
+   "case_types": ["Единно разрешение – 3 години (чл. 24и)"], "countries": "IND,NPL", "for_interview": true}
 ]

@@ -31,7 +31,8 @@ def test_the_employer_page_shows_the_workplace_next_to_the_seat_and_the_company_
     seat, workplace = page.index("Седалище"), page.index("Адрес на месторабота (ако е различен от седалището)")
     assert seat < workplace < page.index("МОЛ – три имена"), "the workplace sits right under the seat"
     assert 'value="гр. Пловдив, цех 2"' in page
-    assert "<h2>Фирмени документи</h2>" in page and f"/attachments/employer/{eid}/company" in page
+    assert "<h3>Фирмени документи</h3>" in page and f"/attachments/employer/{eid}/company" in page
+    assert "<h3>Заявки</h3>" in page and f"/attachments/employer/{eid}/requests" in page   # request files
 
 
 def test_a_case_document_gets_the_employer_workplace(client, app):

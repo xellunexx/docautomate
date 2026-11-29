@@ -155,7 +155,8 @@ def fetch_airtable(token: str, base: str = DEFAULT_BASE, table: str = DEFAULT_TA
         r.raise_for_status()
         data = r.json()
         for rec in data.get("records", []):
-            out.append({"_id": rec["id"], **rec.get("fields", {})})
+            # createdTime: the day the person was entered in Airtable (the „Нов“ clock starts there)
+            out.append({"_id": rec["id"], "_createdTime": rec.get("createdTime", ""), **rec.get("fields", {})})
         if not data.get("offset"):
             return out
         params["offset"] = data["offset"]
@@ -297,7 +298,8 @@ def _canon(rec: dict) -> tuple[dict, list[str]]:
             out[known] = v
             continue
         out[k] = v
-        if k != "_id" and isinstance(v, str) and v.strip() and "http" not in v:
+        # "_id", "_createdTime": the record's own data from the API, not a column of the table
+        if not k.startswith("_") and isinstance(v, str) and v.strip() and "http" not in v:
             extra.append(f"{k.strip()}: {v.strip()}")
     return out, extra
 

@@ -374,6 +374,13 @@ select.multi { min-height: 2.2em; }
 dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 10px 0; }
 dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; }
 .multi-pick { position: relative; }
+/* Справки: the employer filter button and its list */
+.at-pop .emp-filter { flex-direction: column; flex-wrap: nowrap; align-items: stretch; min-width: 300px; }
+.emp-filter .emp-list { max-height: 320px; overflow: auto; display: flex; flex-direction: column; gap: 3px;
+  font-size: .9rem; }
+.emp-filter .emp-list label[hidden] { display: none; }
+.emp-filter .emp-actions { display: flex; gap: 8px; align-items: center; }
+#emp-pop > summary { white-space: nowrap; }
 .multi-pick summary { cursor: pointer; border: 1px solid var(--line); border-radius: var(--r-sm); padding: 6px 10px; background: var(--surface); list-style: none; font-size: .92rem; }
 .multi-pick .multi-list { position: absolute; z-index: 5; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-sm);
   box-shadow: var(--shadow); padding: 8px 10px; max-height: 300px; overflow: auto; min-width: 240px; display: flex; flex-direction: column; gap: 4px; }
@@ -473,10 +480,23 @@ td.run-cell { white-space: nowrap; } td.run-cell form { display: block; margin-t
 .at-pop .filters { position: absolute; z-index: 6; top: calc(100% + 4px); left: 0; background: var(--surface);
   border: 1px solid var(--line); border-radius: var(--r-sm); box-shadow: var(--shadow);
   padding: 10px; display: flex; gap: 8px; flex-wrap: wrap; max-width: 560px; }
-.at-pop .col-list { position: absolute; z-index: 6; top: calc(100% + 4px); left: 0; background: var(--surface);
+.at-pop .col-pop { position: absolute; z-index: 6; top: calc(100% + 4px); left: 0; background: var(--surface);
   border: 1px solid var(--line); border-radius: var(--r-sm); box-shadow: var(--shadow);
-  padding: 8px 10px; max-height: 320px; overflow: auto; min-width: 210px;
-  display: flex; flex-direction: column; gap: 3px; font-size: .9rem; }
+  padding: 8px 10px; min-width: 230px; font-size: .9rem; }
+.col-pop .col-tools { padding-bottom: 6px; margin-bottom: 6px; border-bottom: 1px solid var(--line-soft); }
+.col-pop .col-list { max-height: 320px; overflow: auto; display: flex; flex-direction: column; gap: 3px; }
+#col-hidden-n { color: var(--accent); font-weight: 600; }
+/* × in a column header: hides the column (faint, full on hover / keyboard focus and on touch screens) */
+.agrid th .th-in { display: flex; align-items: center; gap: 4px; justify-content: space-between; }
+.agrid th .col-hide { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0 3px;
+  font-size: .95rem; line-height: 1; opacity: .4; border-radius: 4px; }
+.agrid th:hover .col-hide, .agrid th .col-hide:focus-visible { opacity: 1; }
+.agrid th .col-hide:hover { background: var(--line-soft); color: var(--ink); }
+@media (hover: none) { .agrid th .col-hide { opacity: .8; } }
+/* „Генерирай“ in the „Интервю виза“ cell */
+.agrid td .gen-cell { display: inline; margin-left: 6px; }
+.btn.tiny { min-height: 22px; padding: 1px 7px; font-size: .78rem; }
+.interview-docs { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line-soft); }
 .sync-box { display: flex; align-items: center; gap: 10px; }
 .sync-banner { display: flex; align-items: flex-start; gap: 14px; justify-content: space-between;
   background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: var(--r-sm);

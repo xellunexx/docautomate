@@ -40,3 +40,20 @@ def test_grid_search_finds_what_the_user_sees():
 @needs_node
 def test_help_panel_tour_and_what_is_this():
     assert "all passed" in run_js("help.mjs")
+
+
+@needs_node
+def test_grid_columns_hide_show_and_export(client, app, tmp_path):
+    """The real rendered График: × in a header, „Колони“, „Покажи всички“, Addition info and the export links."""
+    from pathlib import Path as P
+    from docautomate.db import connect
+    c = connect(P(app.config["DATABASE"]))
+    c.execute("INSERT INTO candidate (name_cyr, name_lat, status) VALUES ('Колона Тест', 'Kolona Test', 'Нов')")
+    c.commit()
+    page = tmp_path / "grid.html"
+    page.write_text(client.get("/schedule?group=none").get_data(as_text=True), encoding="utf-8")
+    os.environ["GRID_HTML"] = str(page)
+    try:
+        assert "all passed" in run_js("grid_columns.mjs")
+    finally:
+        os.environ.pop("GRID_HTML", None)

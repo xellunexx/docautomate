@@ -12,10 +12,11 @@ import json
 _MANIFEST = json.loads((Path(__file__).resolve().parent.parent / "masters" / "manifest.json").read_text("utf-8"))
 N_MASTERS = len(_MANIFEST)
 N_LINKS = sum(len(m["case_types"]) for m in _MANIFEST)
-# the test case is a 3-year case for an Uzbek worker: every 3-year master except the English contract
-# and the Invitation Letter (India and Nepal only)
+# the test case is a 3-year case for an Uzbek worker: every 3-year master except the English contract,
+# the Invitation Letter (India and Nepal only) and the visa-interview documents (their own button)
 N_3Y_UZB = sum(1 for m in _MANIFEST if "Единно разрешение – 3 години (чл. 24и)" in m["case_types"]
-               and "UZB" not in m.get("exclude_countries", "") and m.get("countries", "UZB").count("UZB"))
+               and "UZB" not in m.get("exclude_countries", "") and m.get("countries", "UZB").count("UZB")
+               and not m.get("for_interview"))
 
 
 def _id_from(resp):
@@ -305,3 +306,44 @@ def test_error_pages_are_in_bulgarian(app):
     assert r.status_code == 413 and "30 MB" in r.data.decode() and "Too Large" not in r.data.decode()
     r = client.get("/boom-test")
     assert r.status_code == 500 and "Нещо се обърка" in r.data.decode()
+
+
+def test_files_are_uploaded_only_at_the_bottom_and_the_passport_is_read_from_there(client, app, monkeypatch):
+    """Client, 29.11.2026: no upload fields above; reading the passport uses the file uploaded at the bottom."""
+    import io
+    from docautomate import mrz
+    from test_mrz import make_mrz
+    monkeypatch.setattr(mrz, "ocr_available", lambda: True)
+    *_, cid, case_id = _setup_case(client, app)
+    client.post(f"/attachments/worker/{cid}/passport", data={"files": [(io.BytesIO(b"x"), "pasport.jpg")]},
+                content_type="multipart/form-data")
+    page = client.get(f"/candidates/{cid}").get_data(as_text=True)
+    top = page[:page.index('id="attachments"')]
+    assert 'type="file"' not in top and "passport_scan" not in page and 'id="mrz-file"' not in page
+    assert page.count('type="file"') == 7                      # one per attachment group, all at the bottom
+    assert "попълни данните от този паспорт" in page
+    conn = connect(Path(app.config["DATABASE"]))
+    aid, stored = conn.execute("SELECT id, stored_name FROM attachment WHERE owner_id=?", (cid,)).fetchone()
+    seen = []
+
+    def fake_read(path):
+        seen.append(path)
+        return mrz.parse_mrz(make_mrz(surname="IVANOV", given="PETR"))
+    monkeypatch.setattr(mrz, "read_mrz_from_file", fake_read)
+    j = client.post("/mrz", data={"attachment_id": aid}).get_json()
+    assert j["fields"]["name_lat"] == "Ivanov Petr" and seen[0].name == stored
+    # a new worker: the passport is chosen once, above „Запиши работника“, and becomes an attachment
+    new = client.get("/candidates/new").get_data(as_text=True)
+    assert new.count('type="file"') == 1 and 'name="passport_files"' in new
+    eid = conn.execute("SELECT employer_id FROM candidate WHERE id=?", (cid,)).fetchone()[0]
+    uzb = conn.execute("SELECT id FROM country WHERE iso3='UZB'").fetchone()[0]
+    r = client.post("/candidates/new", data={
+        "name_cyr": "Нов Паспорт", "name_lat": "Nov Pasport", "gender": "M", "birth_date": "05.06.1990",
+        "birth_place": "Tashkent", "citizenship_id": str(uzb), "passport_no": "XX7654321",
+        "passport_issue_date": "01.02.2020", "passport_expiry": "31.01.2030", "employer_id": str(eid),
+        "passport_files": [(io.BytesIO(b"p"), "pasport.pdf"), (io.BytesIO(b"s"), "svidetelstvo.pdf")]},
+        content_type="multipart/form-data")
+    assert r.status_code == 302, r.data.decode()[:300]
+    new_id = _id_from(r)
+    assert [x[0] for x in conn.execute("SELECT original_name FROM attachment WHERE owner_id=? AND category='passport'"
+                                      " ORDER BY id", (new_id,))] == ["pasport.pdf", "svidetelstvo.pdf"]

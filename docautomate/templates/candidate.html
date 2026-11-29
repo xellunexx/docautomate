@@ -12,14 +12,11 @@
 
 <section class="panel mrz" id="mrz-panel">
   <h2>Попълни от паспорта (по желание)</h2>
-  <p class="help">Изберете снимка или PDF на страницата със снимката и натиснете „Разчети скана“. Програмата чете двата реда с <code>&lt;&lt;&lt;</code> най-долу и попълва: име на латиница, номер на паспорт, пол, дата на раждане, валидност на паспорта, страна на произход, издаден от. Вече попълнени полета се сменят с прочетеното. Попълнените полета светват в жълто. От PDF се чете само първата страница. <b>Нищо не се записва, докато не натиснете „Запиши работника“.</b> Датата на издаване, мястото на раждане и имената на кирилица въведете ръчно.</p>
+  <p class="help">Файловете се качват само най-долу на страницата. {% if row %}Качете паспорта в „Паспорт и свидетелство за съдимост“ (в „Прикачени документи“) и натиснете „попълни данните от този паспорт“ до файла.{% else %}Изберете паспорта в „Паспорт и свидетелство за съдимост“ над бутона „Запиши работника“ и натиснете „Разчети паспорта“; при запис файлът се прикачва към работника.{% endif %} Програмата чете двата реда с <code>&lt;&lt;&lt;</code> и попълва: име на латиница, номер на паспорт, пол, дата на раждане, валидност на паспорта, страна на произход, издаден от. Вече попълнени полета се сменят с прочетеното и светват в жълто. От PDF се чете само първата страница. <b>Нищо не се записва, докато не натиснете „Запиши работника“.</b> Датата на издаване, мястото на раждане и имената на кирилица въведете ръчно.</p>
   <div class="mrz-row">
-    <input type="file" id="mrz-file" accept="image/*,.pdf" aria-label="Изберете скан на паспорта за разчитане" data-help="mrz-file" title="Снимка (JPG, PNG) или PDF на страницата със снимката">
-    <button type="button" class="btn" id="mrz-read" data-help="mrz-read" {{ 'disabled' if not ocr }} title="Чете избрания скан и попълва полетата отдолу (сменя и вече попълнените). Не записва нищо.">Разчети скана</button>
-    <span class="muted">или</span>
-    <button type="button" class="btn link" id="mrz-toggle" data-help="mrz-toggle" title="Отваря поле, в което да поставите двата реда с <<< (копирани или преписани)">поставете двата реда ръчно</button>
+    <button type="button" class="btn link" id="mrz-toggle" data-help="mrz-toggle" title="Отваря поле, в което да поставите двата реда с <<< (копирани или преписани), ако нямате файл">или поставете двата реда с &lt;&lt;&lt; ръчно</button>
   </div>
-  {% if not ocr %}<p class="help">Разчитането от скан не е инсталирано на сървъра. Може да поставите двата реда ръчно или да попълните полетата.</p>{% endif %}
+  {% if not ocr %}<p class="help">Разчитането от файл не е инсталирано на сървъра. Може да поставите двата реда ръчно или да попълните полетата.</p>{% endif %}
   <div id="mrz-text-box" hidden>
     <textarea id="mrz-text" rows="2" class="mono" data-help="mrz-text" title="Двата реда с <<< от долната част на страницата със снимката" placeholder="P&lt;UZBIVANOV&lt;&lt;PETR&lt;&lt;&lt;&lt;&lt;…&#10;AB1234567…"></textarea>
     <button type="button" class="btn" id="mrz-parse" data-help="mrz-parse" title="Чете поставените два реда и попълва полетата отдолу (сменя и вече попълнените). Не записва нищо.">Разчети поставените редове</button>
@@ -67,11 +64,16 @@
       {% for f in fields if f.name in extra_names %}{{ field(f, values, errors, countries) }}{% endfor %}
     </div>
   </details>
+  {% if not row %}
   <div class="field wide">
-    <label for="f-scan">Скан на паспорта (само за справка)</label>
-    <input type="file" id="f-scan" name="passport_scan" accept="image/*,.pdf" data-help="scan" title="Пази се само последният файл. Не замества „Паспорт и свидетелство за съдимост“ в „Прикачени документи“">
-    <p class="help">По желание. Записва се при „Запиши работника“ и се пази на сървъра; пази се само последният файл. Не се брои за „Паспорт и свидетелство за съдимост“ – за процеса качете паспорта в „Прикачени документи“ долу.{% if row and row.passport_scan %} <a href="{{ url_for('candidate_scan', cid=row.id) }}" target="_blank" title="Отваря записания скан в нов раздел">Отвори записания скан</a>{% endif %}</p>
+    <label for="f-passport-files">Паспорт и свидетелство за съдимост</label>
+    <div class="mrz-row">
+      <input type="file" id="f-passport-files" name="passport_files" multiple accept="image/*,.pdf" data-help="new-passport" title="Паспорт (снимка или PDF) и свидетелство за съдимост. При „Запиши работника“ се прикачват в „Паспорт и свидетелство за съдимост“">
+      <button type="button" class="btn" id="mrz-read" data-help="mrz-read" {{ 'disabled' if not ocr }} title="Чете първия избран паспорт (снимка или PDF) и попълва полетата горе. Не записва нищо">Разчети паспорта</button>
+    </div>
+    <p class="help">По желание. Файловете се прикачват към работника при „Запиши работника“. Другите документи се качват в профила след записа.</p>
   </div>
+  {% endif %}
   <div class="form-actions"><button class="btn primary" data-help="save" title="Записва всички полета на работника. Ако има грешка, нищо не се записва">Запиши работника</button></div>
 </form>
 
@@ -158,6 +160,7 @@
       <dt>Създаден</dt><dd>{{ info.created|bgdate if info.created }}</dd>
       <dt>Последна смяна на статус</dt><dd>{{ info.status_changed|bgdate if info.status_changed }}</dd>
       <dt>Дни в текущ статус</dt><dd>{{ info.days_in_status if info.days_in_status is not none }}</dd>
+      <dt>Дните се броят от</dt><dd>{% if info.status_start %}{{ info.status_start|bgdate }} – {% if info.clock %}датата в „{{ dict(sched_dates).get(info.clock) }}“{% elif row.status == 'Нов' %}създаването на записа{% else %}смяната на статуса в програмата{% endif %}{% endif %}</dd>
       <dt>Индикация за забавяне</dt><dd>{{ {'red': 'червено', 'orange': 'оранжево'}.get(info.delay, 'няма') }}</dd>
       <dt>Дни до изтичане на пребиваването</dt><dd>{{ info.residence_days if info.residence_days is not none else 'няма въведена дата' }}</dd>
     </dl>
@@ -192,6 +195,23 @@
       {% else %}<span class="tag ok" title="Всички полета на тази бланка имат стойност">всичко е попълнено</span>{% endif %}</li>
   {% endfor %}
   </ul>
+  {% if iplan and iplan.has_interview and not iplan.error %}
+  <div class="interview-docs">
+    <div class="head-row"><h3>Документи за интервю за виза</h3>
+      <form method="post" action="{{ url_for('worker_interview_docs', cid=row.id) }}">
+        <button class="btn" data-help="interview-docs" {{ 'disabled' if not iplan.templates }} title="Попълва бланките за интервю за виза (меню Бланки, колона „За интервю“) и прикачва готовите файлове в „Интервю виза“ най-долу. Те се виждат и в колона „Интервю виза“ на Справки (График). Всеки път прави нов комплект; старите файлове остават">Генерирай документи интервю за виза{% if iplan.templates %} ({{ iplan.templates|length }}){% endif %}</button>
+      </form></div>
+    {% if iplan.templates %}<ul class="tpl-list">
+    {% for item in iplan.templates %}
+      <li><b>{{ item.t.name }}</b>
+        {% if item.missing %}<span class="tag warn" title="Тези полета ще излязат като празен ред „……“">липсват {{ item.missing|length }}</span>
+          <details><summary data-help="missing" title="Показва кои данни липсват">Кои?</summary><p class="small">{% for k, label in item.missing %}{{ label }}{{ ', ' if not loop.last }}{% endfor %}</p></details>
+        {% else %}<span class="tag ok" title="Всички полета на тази бланка имат стойност">всичко е попълнено</span>{% endif %}</li>
+    {% endfor %}
+    </ul>
+    {% else %}<p class="help">За този работник няма бланки за интервю за виза. Кои бланки са за интервюто, се отбелязва в меню Бланки, колона „За интервю“. Invitation Letter е само за Индия и Непал.</p>{% endif %}
+  </div>
+  {% endif %}
   {% endif %}
   {% set g_list, g_files = gens %}
   {% if g_list %}
@@ -213,7 +233,7 @@
   {% endfor %}
   {% endif %}
 </section>
-<div id="attachments">{{ attachments(attach_groups, files, 'worker', row.id) }}</div>
+<div id="attachments">{{ attachments(attach_groups, files, 'worker', row.id, mrz=ocr) }}</div>
 {% if current_user.is_super %}
 <form method="post" action="{{ url_for('candidate_delete', cid=row.id) }}" class="danger-zone" onsubmit="return confirm('Да изтрия ли работника, неговите случаи, генерирани документи и прикачени файлове? Не може да се върне.')">
   <button class="btn danger" data-help="delete" title="Изтрива работника, случаите му, генерираните документи и файловете. Само за супер юзър. Изтриването се записва в историята; четенето от Airtable няма да го върне.">Изтрий работника</button>
@@ -268,11 +288,18 @@
       apply(data);
     } catch (e) { if (id === latest) show('Няма връзка със сървъра. Проверете интернета и опитайте пак.', 'error'); }
   }
-  document.getElementById('mrz-read').addEventListener('click', () => {
-    const f = document.getElementById('mrz-file').files[0];
-    if (!f) return show('Изберете файл.', 'error');
+  const panel = document.getElementById('mrz-panel');
+  const readBtn = document.getElementById('mrz-read');
+  if (readBtn) readBtn.addEventListener('click', () => {
+    const f = [...document.getElementById('f-passport-files').files].find(x => /\.(jpe?g|png|pdf|tiff?|bmp|webp)$/i.test(x.name));
+    if (!f) return show('Изберете снимка или PDF на паспорта.', 'error');
     const fd = new FormData(); fd.append('scan', f); send(fd);
+    panel.scrollIntoView({behavior: 'smooth'});
   });
+  document.querySelectorAll('.mrz-att').forEach(b => b.addEventListener('click', () => {
+    const fd = new FormData(); fd.append('attachment_id', b.dataset.att); send(fd);
+    panel.scrollIntoView({behavior: 'smooth'});
+  }));
   document.getElementById('mrz-toggle').addEventListener('click', () => {
     const b = document.getElementById('mrz-text-box'); b.hidden = !b.hidden;
   });

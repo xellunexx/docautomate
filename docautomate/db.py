@@ -214,7 +214,8 @@ WORKER_ATTACHMENTS = (
     ("insurance", "Медицинска застраховка"),
     ("invitation", "Invitation Letter"),
 )
-EMPLOYER_ATTACHMENTS = (("company", "Фирмени документи"),)
+# „Заявки“: the employer's request files (copied from Airtable's requests table or uploaded here)
+EMPLOYER_ATTACHMENTS = (("company", "Фирмени документи"), ("requests", "Заявки"))
 
 # Unique record numbers start here and never go back, even after a delete.
 REF_START = {"worker": 1001, "employer": 101}
@@ -348,6 +349,9 @@ _ADDED_COLUMNS = {
     "doc_template": [
         ("countries", "TEXT NOT NULL DEFAULT ''"),
         ("exclude_countries", "TEXT NOT NULL DEFAULT ''"),
+        # 1 = a document for the visa interview: made by „Генерирай документи интервю за виза“ and attached
+        # to the worker's „Интервю виза“ files, not part of the main set (on paths that have the interview)
+        ("for_interview", "INTEGER NOT NULL DEFAULT 0"),
     ],
     "position": [
         ("obosnovka_ext", "TEXT NOT NULL DEFAULT ''"),

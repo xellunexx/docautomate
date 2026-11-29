@@ -24,7 +24,7 @@ PATHS = {
     # The worker is already in Bulgaria: no legalisation, visa or arrival.
     "Удължаване": ("Нов", "Готови документи", "Подаден Миграция", "Подаден АЗ", "Получено разрешение", "Работещ"),
 }
-FILING_STATUSES = ("Подаден Миграция", "Подаден АЗ")
+FILING_STATUSES = sched.FILING_STATUSES
 
 # DEFAULT: upcoming dates shown as deadlines, and how far ahead.
 UPCOMING_DAYS = 14

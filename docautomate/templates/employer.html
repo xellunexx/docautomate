@@ -30,7 +30,7 @@
   <div class="form-actions"><button class="btn primary" data-help="save" title="Записва данните на фирмата и адресите. Влизат в документите, генерирани след това">Запиши работодателя</button></div>
 </form>
 {% if row %}
-<div id="attachments">{{ attachments(attach_groups, files, 'employer', row.id, title='Фирмени документи', help='Регистрация, удостоверения, договори и др. Може да изберете няколко файла наведнъж (до 30 MB общо). Файловете се пазят на сървъра.') }}</div>
+<div id="attachments">{{ attachments(attach_groups, files, 'employer', row.id, title='Прикачени документи', help='Фирмени документи (регистрация, удостоверения, договори) и заявките на работодателя. Заявките от Airtable се копират тук сами. Може да изберете няколко файла наведнъж (до 30 MB общо). Файловете се пазят на сървъра.') }}</div>
 
 <div class="head-row"><h2>Работници при фирмата ({{ workers|length }})</h2></div>
 {% if workers %}

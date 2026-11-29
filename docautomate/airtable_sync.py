@@ -224,6 +224,21 @@ def forget_deleted(conn, cid, label=""):
     return len(aids)
 
 
+def _keep_creation_day(conn, cid, created_time):
+    """The worker was entered in Airtable before reaching this program: their creation day is Airtable's
+    (createdTime, UTC), not the import day. Only moves the day back; „Нов“ counts its delay from it."""
+    if not created_time:
+        return
+    from datetime import datetime
+    try:
+        local = datetime.fromisoformat(str(created_time).replace("Z", "+00:00")).astimezone()
+    except ValueError:
+        return
+    day = local.strftime("%Y-%m-%d %H:%M:%S")
+    conn.execute("UPDATE candidate SET created_at=? WHERE id=? AND (created_at IS NULL OR created_at > ?)",
+                 (day, cid, day))
+
+
 def _pull_record(conn, rec, stats):
     """Merge one Airtable record into the local database."""
     aid = rec["_id"]
@@ -266,6 +281,7 @@ def _pull_record(conn, rec, stats):
             _log(conn, "pull", cand["id"], aid, message="Свързан със съществуващ запис")
 
     cid = cand["id"]
+    _keep_creation_day(conn, cid, rec.get("_createdTime"))
     snap = _snapshot(conn, aid)
     local = local_fields(conn, cand)
     dirty_remote = False
@@ -356,8 +372,10 @@ class _NullStats:
     employers_new = positions_new = 0
 
 
-def pull(conn) -> dict:
-    """One full Airtable -> app merge. Returns small stats."""
+def pull(conn, files=True) -> dict:
+    """One full Airtable -> app merge. Returns small stats. files=True (the 5-minute background read) also
+    copies the files added in Airtable since the last read: workers' attachment cells and the employers'
+    request files (airtable_files; read only, each file once)."""
     stats = {"applied": 0, "conflicts": 0, "created": 0, "errors": 0}
     try:
         load_employer_aliases(conn)
@@ -379,7 +397,29 @@ def pull(conn) -> dict:
             _log(conn, "error", None, rec.get("_id"), message=f"pull запис: {exc}")
             conn.commit()
             stats["errors"] += 1
+    if files:
+        _pull_files(conn, records, stats)
     return stats
+
+
+def _pull_files(conn, records, stats):
+    """New Airtable files for workers and employers. A failure is logged and never stops the read."""
+    import requests
+    from . import airtable_files
+    session = requests.Session()
+    data_dir = airtable_files.data_dir_of(conn)
+    try:
+        st = airtable_files.copy_worker_files(conn, records, data_dir, session)
+        rq = airtable_files.copy_requests(conn, airtable_files.fetch_requests(_token(), session), data_dir, session)
+        stats["files"] = st["copied"] + rq["copied"]
+        for e in (st.get("errors", []) + rq.get("errors", []))[:20]:
+            _log(conn, "error", None, None, message=f"файл от Airtable: {e}")
+        conn.commit()
+    except Exception as exc:  # noqa: BLE001 – logged, the banner shows it
+        conn.rollback()
+        _log(conn, "error", None, None, message=f"файлове от Airtable: {exc}")
+        conn.commit()
+        stats["errors"] += 1
 
 
 def push_record(conn, cid, session=None) -> bool:

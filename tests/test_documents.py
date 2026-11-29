@@ -48,21 +48,34 @@ def _set_names(client, app, cid):
     return sec[sec.index('class="tpl-list"'):sec.index('</ul>', sec.index('class="tpl-list"'))]  # the set only
 
 
-@pytest.mark.parametrize("iso3,visa,present,absent", [
-    ("UZB", "3 години", ["Трудов договор (BG/RU)", "Декларация за жилище", "Заявление", "Контролен лист", "Обосновка"],
-     ["BG/EN", "Invitation Letter", "по чл. 28"]),
+def _interview_names(client, app, cid):
+    """The visa-interview documents block of the worker page ('' when the path has no interview)."""
+    html = client.get(f"/candidates/{cid}").data.decode()
+    if 'class="interview-docs"' not in html:
+        return ""
+    sec = html[html.index('class="interview-docs"'):html.index('id="attachments"')]
+    return sec.split("<h3>Генерирани документи</h3>")[0]
+
+
+# the housing declaration and the Invitation Letter are visa-interview documents (client, 29.11.2026): on a path
+# with the interview they are made by their own button; Удължаване has no interview and keeps them in its set
+@pytest.mark.parametrize("iso3,visa,present,absent,interview", [
+    ("UZB", "3 години", ["Трудов договор (BG/RU)", "Заявление", "Контролен лист", "Обосновка"],
+     ["BG/EN", "Invitation Letter", "Декларация за жилище"], ["Декларация за жилище"]),
     ("KGZ", "Удължаване", ["Трудов договор (BG/RU)", "Декларация за жилище", "Заявление", "Обосновка"],
-     ["BG/EN", "Invitation Letter", "90 дни"]),
-    ("IND", "3 години", ["Трудов договор (BG/EN)", "Invitation Letter"], ["BG/RU", "по чл. 28"]),
-    ("NPL", "3 години", ["Трудов договор (BG/EN)", "Invitation Letter"], ["BG/RU"]),
-    ("PHL", "3 години", ["Трудов договор (BG/EN)"], ["BG/RU", "Invitation Letter"]),
-    ("IND", "Удължаване", ["Трудов договор (BG/EN)"], ["Invitation Letter", "BG/RU"]),
+     ["BG/EN", "Invitation Letter", "90 дни"], None),
+    ("IND", "3 години", ["Трудов договор (BG/EN)"], ["BG/RU", "по чл. 28", "Invitation Letter", "Декларация за жилище"],
+     ["Invitation Letter", "Декларация за жилище"]),
+    ("NPL", "3 години", ["Трудов договор (BG/EN)"], ["BG/RU", "Invitation Letter"],
+     ["Invitation Letter", "Декларация за жилище"]),
+    ("PHL", "3 години", ["Трудов договор (BG/EN)"], ["BG/RU", "Invitation Letter"], ["Декларация за жилище"]),
+    ("IND", "Удължаване", ["Трудов договор (BG/EN)"], ["Invitation Letter", "BG/RU"], None),
     ("IND", "3 месеца", ["Трудов договор 90 дни (BG/EN)", "по чл. 28", "Условия на труд".replace("Условия на труд", "условия на труд"),
                          "Длъжностна характеристика"],
-     ["Заявление", "Контролен лист", "Обосновка", "Invitation Letter", "(BG/RU)"]),
-    ("UZB", "3 месеца", ["Трудов договор 90 дни (BG/RU)", "по чл. 28"], ["BG/EN", "Заявление"]),
+     ["Заявление", "Контролен лист", "Обосновка", "Invitation Letter", "(BG/RU)"], []),
+    ("UZB", "3 месеца", ["Трудов договор 90 дни (BG/RU)", "по чл. 28"], ["BG/EN", "Заявление"], []),
 ])
-def test_set_follows_visa_type_and_country(client, app, iso3, visa, present, absent):
+def test_set_follows_visa_type_and_country(client, app, iso3, visa, present, absent, interview):
     eid = _id_from(client.post("/employers/new", data=_employer("ФИРМА ООД")))
     cid = _worker(client, app, eid, iso3, visa)
     sec = _set_names(client, app, cid)
@@ -70,6 +83,14 @@ def test_set_follows_visa_type_and_country(client, app, iso3, visa, present, abs
         assert name in sec, (iso3, visa, name)
     for name in absent:
         assert name not in sec, (iso3, visa, name)
+    block = _interview_names(client, app, cid)
+    if interview is None:
+        assert block == "", (iso3, visa, "no interview on this path")
+    else:
+        for name in interview:
+            assert f"<b>{name}</b>" in block, (iso3, visa, name)
+        for name in {"Invitation Letter", "Декларация за жилище"} - set(interview):
+            assert f"<b>{name}</b>" not in block, (iso3, visa, name)
 
 
 def test_generate_needs_visa_type_and_then_fills_the_set(client, app):
@@ -88,7 +109,7 @@ def test_generate_needs_visa_type_and_then_fills_the_set(client, app):
     case = c.execute('SELECT * FROM "case" WHERE candidate_id=?', (cid,)).fetchone()
     assert case["employer_id"] == eid and case["contract_months"] == 36
     files = [f["template_name"] for f in c.execute("SELECT * FROM generated_file")]
-    assert "Invitation Letter" in files and "Трудов договор (BG/EN) – чернова" in files
+    assert "Трудов договор (BG/EN) – чернова" in files and "Invitation Letter" not in files   # interview set
     assert not any("BG/RU" in f for f in files)
     assert "Всички Word (zip)" in html
     # a second run reuses the case (no duplicate) and adds a new set
@@ -105,11 +126,13 @@ def test_generated_documents_carry_the_worker_data(client, app):
     cid = _worker(client, app, eid, "NPL", "3 години", workplace_address="гр. Варна, обект 7",
                   residence_address="гр. Варна, ж.к. Тест, бл. 2", gender="F")
     client.post(f"/candidates/{cid}/generate")
+    client.post(f"/candidates/{cid}/interview-docs")       # Invitation Letter and housing declaration
     c = _db(app)
-    gen = c.execute("SELECT * FROM generation").fetchone()
-    folder = Path(app.config["DATA_DIR"]) / "generated" / gen["folder"]
     texts, skipped = {}, {}
-    for f in c.execute("SELECT * FROM generated_file WHERE generation_id=?", (gen["id"],)):
+    files = c.execute("SELECT f.*, g.folder FROM generated_file f JOIN generation g ON g.id=f.generation_id"
+                      " ORDER BY f.id").fetchall()
+    for f in files:
+        folder = Path(app.config["DATA_DIR"]) / "generated" / f["folder"]
         if not f["docx_name"]:            # not generated (e.g. Обосновка/ДХ without text at the position)
             skipped[f["template_name"]] = f["error"]
             continue
@@ -120,6 +143,10 @@ def test_generated_documents_carry_the_worker_data(client, app):
                 for cell in row.cells:
                     parts += [p.text for p in cell.paragraphs]
         texts[f["template_name"]] = "\n".join(parts)
+    # the interview documents are also attached to the worker, in „Интервю виза“
+    att = [r[0].split(" - ")[0] for r in c.execute(
+        "SELECT original_name FROM attachment WHERE owner_id=? AND category='visa_interview'", (cid,))]
+    assert sorted(att) == ["Invitation Letter", "Декларация за жилище"]
     inv = texts["Invitation Letter"]
     assert "Federal Democratic Republic of Nepal" in inv and "New Delhi, India" in inv
     assert "Ms Worker NPL" in inv and "enabling her" in inv

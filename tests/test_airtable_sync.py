@@ -67,7 +67,7 @@ def test_enqueue_and_pull_do_not_queue_pushes(tmp_path, monkeypatch):
 
 def test_manual_sync_button_sends_nothing(client, monkeypatch):
     monkeypatch.setenv("AIRTABLE_TOKEN", "fake-token")
-    monkeypatch.setattr(airtable_sync, "pull", lambda d: {"applied": 0, "conflicts": 0, "created": 0, "errors": 0})
+    monkeypatch.setattr(airtable_sync, "pull", lambda d, **k: {"applied": 0, "conflicts": 0, "created": 0, "errors": 0})
     sent = []
     monkeypatch.setattr(airtable_sync, "push_record", lambda *a, **k: sent.append(a) or True)
     r = client.post("/schedule/sync", follow_redirects=True)
@@ -160,7 +160,7 @@ def test_cyrillic_lookalike_in_a_latin_name_is_not_a_difference(tmp_path):
 def test_only_the_super_user_reads_airtable_and_sees_the_differences(app, client, monkeypatch):
     from conftest import make_user
     monkeypatch.setenv("AIRTABLE_TOKEN", "fake-token")
-    monkeypatch.setattr(airtable_sync, "pull", lambda d: {"applied": 0, "conflicts": 0, "created": 0, "errors": 0})
+    monkeypatch.setattr(airtable_sync, "pull", lambda d, **k: {"applied": 0, "conflicts": 0, "created": 0, "errors": 0})
     make_user(app, "plain", is_super=False)
     plain = app.test_client()
     plain.post("/login", data={"username": "plain", "password": "parola-123"})
@@ -320,3 +320,131 @@ def test_a_worker_deleted_here_does_not_come_back_from_airtable(app, client):
     conn.commit()
     assert conn.execute("SELECT count(*) FROM candidate").fetchone()[0] == 0
     assert conn.execute("SELECT count(*) FROM sync_state").fetchone()[0] == 0
+
+
+def test_worker_from_airtable_keeps_the_day_the_record_was_created_there(tmp_path):
+    # the status clock of „Нов“ starts at creation: the import day is not the creation day
+    conn = _db(tmp_path)
+    airtable_sync._pull_record(conn, {"_id": "recT", "_createdTime": "2026-03-10T11:00:00.000Z",
+                                      "Име": "Стар Запис", "Статус": "Нов"}, _stats())
+    w = conn.execute("SELECT created_at FROM candidate WHERE airtable_id='recT'").fetchone()
+    assert w["created_at"].startswith("2026-03-10")
+    # an existing worker imported earlier is moved back on the next read; a later Airtable date never moves it
+    conn.execute("UPDATE candidate SET created_at='2026-11-29 01:29:09' WHERE airtable_id='recT'")
+    airtable_sync._pull_record(conn, {"_id": "recT", "_createdTime": "2026-03-10T11:00:00.000Z",
+                                      "Име": "Стар Запис", "Статус": "Нов"}, _stats())
+    assert conn.execute("SELECT created_at FROM candidate WHERE airtable_id='recT'").fetchone()[0].startswith("2026-03-10")
+    airtable_sync._pull_record(conn, {"_id": "recT", "_createdTime": "2026-12-01T11:00:00.000Z",
+                                      "Име": "Стар Запис", "Статус": "Нов"}, _stats())
+    assert conn.execute("SELECT created_at FROM candidate WHERE airtable_id='recT'").fetchone()[0].startswith("2026-03-10")
+
+
+def test_fetch_keeps_the_airtable_creation_time():
+    from docautomate import importer
+
+    class S:
+        def get(self, url, headers=None, params=None, timeout=None):
+            class R:
+                status_code = 200
+                def raise_for_status(self): pass
+                def json(self): return {"records": [{"id": "rec1", "createdTime": "2026-03-10T11:00:00.000Z",
+                                                     "fields": {"Име": "А"}}]}
+            return R()
+    assert importer.fetch_airtable("t", session=S())[0]["_createdTime"] == "2026-03-10T11:00:00.000Z"
+
+
+# ---------------------------------------------------------------- files from Airtable (client, 29.11.2026)
+class _Resp:
+    content = b"%PDF-1.4 test"
+
+    def raise_for_status(self):
+        pass
+
+
+class _ReadOnly:
+    def __init__(self):
+        self.methods = []
+
+    def get(self, url, **k):
+        self.methods.append("GET")
+        return _Resp()
+
+    def post(self, *a, **k):
+        raise AssertionError("write attempted")
+    patch = put = delete = request = post
+
+
+def _files_db(tmp_path):
+    import sqlite3
+    from docautomate import airtable_files, auth
+    conn = _db(tmp_path)
+    conn.row_factory = sqlite3.Row
+    auth.init(conn)
+    airtable_files.init(conn)
+    return conn
+
+
+def test_every_airtable_file_is_copied_once_even_after_a_delete_here(tmp_path):
+    from docautomate import airtable_files
+    conn = _files_db(tmp_path)
+    cid = conn.execute("INSERT INTO candidate (name_cyr, airtable_id) VALUES ('Файлов', 'recF')").lastrowid
+    conn.commit()
+    recs = [{"_id": "recF", "Application form": [{"id": "attA", "url": "https://example/a", "filename": "form.pdf"}],
+             "НАП": [{"id": "attN", "url": "https://example/n", "filename": "nap.pdf"}]}]
+    s = _ReadOnly()
+    st = airtable_files.copy_worker_files(conn, recs, tmp_path, s)
+    assert st["copied"] == 2 and s.methods == ["GET", "GET"]
+    cats = {r["original_name"]: r["category"] for r in conn.execute("SELECT * FROM attachment")}
+    assert cats == {"form.pdf": "documents", "nap.pdf": "nap"}       # Application form goes to Документи
+    conn.execute("DELETE FROM attachment WHERE original_name='nap.pdf'")   # staff delete a file here
+    conn.commit()
+    st = airtable_files.copy_worker_files(conn, recs, tmp_path, s)
+    assert st["copied"] == 0 and st["skipped_existing"] == 2 and len(s.methods) == 2   # not copied back
+
+
+def test_files_copied_before_are_known_by_their_stored_name(tmp_path):
+    from docautomate import airtable_files
+    conn = _files_db(tmp_path)
+    cid = conn.execute("INSERT INTO candidate (name_cyr, airtable_id) VALUES ('Стар', 'recO')").lastrowid
+    conn.execute("INSERT INTO attachment (owner_type, owner_id, category, stored_name, original_name)"
+                 " VALUES ('worker', ?, 'passport', ?, 'p.pdf')", (cid, f"worker-{cid}-at-attOld.pdf"))
+    conn.commit()
+    airtable_files.init(conn)
+    s = _ReadOnly()
+    recs = [{"_id": "recO", "Паспорт и свидетелство": [{"id": "attOld", "url": "https://example/o", "filename": "p.pdf"}]}]
+    assert airtable_files.copy_worker_files(conn, recs, tmp_path, s)["copied"] == 0 and s.methods == []
+
+
+def test_employer_requests_bring_the_request_file_and_the_missing_position(tmp_path):
+    from docautomate import airtable_files
+    conn = _files_db(tmp_path)
+    eid = conn.execute("INSERT INTO employer (name) VALUES ('АЛФА ООД')").lastrowid
+    conn.execute("INSERT INTO position (employer_id, title) VALUES (?, 'Готвач')", (eid,))
+    conn.commit()
+    reqs = [{"_id": "rec1", "Job Title": "Алфа ООД", "Department": "ГОТВАЧ",
+             "ЗАЯВКА": [{"id": "attQ", "url": "https://example/q", "filename": "zayavka.pdf"}]},
+            {"_id": "rec2", "Job Title": "Алфа ООД", "Department": "Общ работник"},
+            {"_id": "rec3", "Job Title": "Непозната ЕООД", "Department": "Шофьор",
+             "ЗАЯВКА": [{"id": "attU", "url": "https://example/u", "filename": "u.pdf"}]}]
+    s = _ReadOnly()
+    st = airtable_files.copy_requests(conn, reqs, tmp_path, s)
+    assert st["copied"] == 1 and st["positions_new"] == 1 and st["unmatched"] == ["Непозната ЕООД"]
+    a = conn.execute("SELECT * FROM attachment").fetchone()
+    assert (a["owner_type"], a["owner_id"], a["category"]) == ("employer", eid, "requests")
+    titles = sorted(r[0] for r in conn.execute("SELECT title FROM position WHERE employer_id=?", (eid,)))
+    assert titles == ["Готвач", "Общ работник"]                       # ГОТВАЧ = Готвач, not a second one
+    assert conn.execute("SELECT count(*) FROM employer").fetchone()[0] == 1   # no employer made from a request
+    assert s.methods == ["GET"]
+
+
+def test_background_read_copies_new_files_but_the_button_does_not(tmp_path, monkeypatch):
+    from docautomate import airtable_files, importer
+    conn = _files_db(tmp_path)
+    monkeypatch.setattr(importer, "fetch_airtable", lambda *a, **k: [])
+    calls = []
+    monkeypatch.setattr(airtable_files, "copy_worker_files", lambda *a, **k: calls.append("w") or {"copied": 0})
+    monkeypatch.setattr(airtable_files, "copy_requests", lambda *a, **k: calls.append("r") or {"copied": 0})
+    airtable_sync.pull(conn, files=False)
+    assert calls == []
+    airtable_sync.pull(conn)
+    assert calls == ["w", "r"]

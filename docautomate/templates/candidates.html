@@ -4,14 +4,15 @@
 <tr class="row-link" data-href="{{ url_for('candidate', cid=r.id) }}">
   <td class="num muted">{{ r.ref_no }}</td>
   <td><a href="{{ url_for('candidate', cid=r.id) }}" data-help="row" title="Отваря профила на работника">{{ r.name_cyr or '(без име)' }}</a></td>
+  <td>{{ r.employer or '' }}</td>
   <td class="run-cell"><span class="small">{{ r.status }}</span><form method="post" action="{{ url_for('worker_run', cid=r.id) }}" class="inline-run" onsubmit="return confirm('Да пусна ли процеса за този работник? Може да смени статуса няколко етапа напред, да запише текстове в длъжността и да генерира документи.')"><button class="btn small" data-help="run" title="Пуска процеса: минава етапите, докъдето стигат данните (може да смени статуса няколко пъти, да запише текстове в длъжността и да генерира документи), и отваря профила с резултата">▶ Пусни</button></form></td>
-  <td>{{ r.name_lat }}</td><td>{{ r.passport_no }}</td><td>{{ r.citizenship or '' }}</td>
-  <td>{{ r.birth_date|bgdate }}</td><td>{{ r.employer or '' }}</td><td>{{ r.position or '' }}</td><td>{{ r.visa_type }}</td><td>{{ r.contact }}</td>
+  <td>{{ r.citizenship or '' }}</td><td>{{ r.position or '' }}</td><td>{{ r.visa_type }}</td><td>{{ r.contact }}</td>
+  <td>{{ r.name_lat }}</td><td>{{ r.birth_date|bgdate }}</td><td>{{ r.passport_no }}</td>
 </tr>
 {%- endmacro %}
 {% macro head() -%}
-<thead><tr><th class="num">№</th><th>Име на кирилица</th><th>Статус</th><th>Име на латиница</th><th>Паспорт №</th><th>Страна на произход</th>
-<th>Дата на раждане</th><th>Работодател</th><th>Длъжност</th><th>Тип виза</th><th>Контакт</th></tr></thead>
+<thead><tr><th class="num">№</th><th>Име на кирилица</th><th>Работодател</th><th>Статус</th><th>Страна на произход</th>
+<th>Длъжност</th><th>Тип виза</th><th>Контакт</th><th>Име на латиница</th><th>Дата на раждане</th><th>Паспорт №</th></tr></thead>
 {%- endmacro %}
 {% block body %}
 <div class="head-row">

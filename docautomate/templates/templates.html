@@ -5,7 +5,7 @@
 <p class="intro">Word файловете, от които се правят документите. Отметката в колона на вид случай значи: тази бланка се генерира за този вид. „Държави“ избира бланката по страната на произход (кодът от паспорта): например трудовият договор на руски е само за UZB, KGZ, а на английски – за всички без UZB, KGZ. След промяна натиснете „Запиши реда“ на същия ред. Вече генерираните документи не се променят.</p>
 {% if rows %}
 <table class="list tpl-table">
-  <thead><tr><th>Бланка (името излиза във файла)</th>{% for t in types %}<th class="center" title="Отметнато = генерира се за „{{ t.name }}“">{{ t.name }}</th>{% endfor %}<th title="За кои държави на произход (кодове от паспорта, напр. UZB,KGZ). „само“ = само за тях; „без“ = за всички освен тях. Празно = за всички.">Държави</th><th class="center" title="Неактивна бланка не се генерира никъде, но не се изтрива">Активна</th><th class="num" title="Подредба в списъците: по-малкото число е по-горе">Ред</th><th>Действие</th></tr></thead>
+  <thead><tr><th>Бланка (името излиза във файла)</th>{% for t in types %}<th class="center" title="Отметнато = генерира се за „{{ t.name }}“">{{ t.name }}</th>{% endfor %}<th title="За кои държави на произход (кодове от паспорта, напр. UZB,KGZ). „само“ = само за тях; „без“ = за всички освен тях. Празно = за всички.">Държави</th><th class="center" title="Отметнато = бланката е документ за интервю за виза: прави се с бутона „Генерирай документи интервю за виза“ и се прикачва в „Интервю виза“, а не с основния комплект. При „Удължаване“ (без интервю) остава в основния комплект">За интервю</th><th class="center" title="Неактивна бланка не се генерира никъде, но не се изтрива">Активна</th><th class="num" title="Подредба в списъците: по-малкото число е по-горе">Ред</th><th>Действие</th></tr></thead>
   <tbody>
   {% for r in rows %}
   <tr class="{{ 'inactive' if not r.is_active }}">
@@ -18,9 +18,10 @@
     {% for t in types %}<td class="center"><input form="tf-{{ r.id }}" type="checkbox" name="case_types" value="{{ t.id }}" {{ 'checked' if (t.id, r.id) in links }} aria-label="{{ t.name }}" data-help="t-type" title="Отметнато = бланката се генерира за „{{ t.name }}“"></td>{% endfor %}
     <td class="countries-cell"><label class="small">само <input form="tf-{{ r.id }}" name="countries" value="{{ r.countries }}" size="9" placeholder="всички" aria-label="Само за тези държави" data-help="t-only" title="Кодове от паспорта със запетая, напр. UZB, KGZ – бланката е само за тях"></label>
       <label class="small">без <input form="tf-{{ r.id }}" name="exclude_countries" value="{{ r.exclude_countries }}" size="9" aria-label="За всички освен тези държави" data-help="t-except" title="Кодове от паспорта – бланката е за всички освен тях"></label></td>
+    <td class="center"><input form="tf-{{ r.id }}" type="checkbox" name="for_interview" value="1" {{ 'checked' if r.for_interview }} aria-label="За интервю за виза" data-help="t-interview" title="Отметнато = документ за интервю за виза: прави се с отделния бутон и се прикачва в „Интервю виза“"></td>
     <td class="center"><input form="tf-{{ r.id }}" type="checkbox" name="is_active" value="1" {{ 'checked' if r.is_active }} aria-label="Активна" data-help="t-active" title="Без отметка бланката не се генерира никъде, но не се изтрива"></td>
     <td class="num"><input form="tf-{{ r.id }}" name="sort_order" value="{{ r.sort_order }}" size="3" aria-label="Подредба" data-help="t-order" title="Подредба в списъците: по-малкото число е по-горе"></td>
-    <td><button form="tf-{{ r.id }}" class="btn small" data-help="t-save" title="Записва името, отметките, държавите, активността и подредбата на този ред">Запиши реда</button></td>
+    <td><button form="tf-{{ r.id }}" class="btn small" data-help="t-save" title="Записва името, отметките, държавите, „За интервю“, активността и подредбата на този ред">Запиши реда</button></td>
   </tr>
   {% endfor %}
   </tbody>
