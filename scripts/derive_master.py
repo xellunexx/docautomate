@@ -1,0 +1,177 @@
+"""Make a master template FROM the client's own filled Word file, keeping all of its formatting.
+
+    python scripts/derive_master.py masters/derive/invitation-letter.json "<path to her filled .docx>"
+
+Why: masters re-typed in code (build_masters.py) lose the client's page setup, alignment, bullets,
+bold and exact wording. Here her file is the master: only the variable data is replaced by
+{{ placeholders }}, inside the runs that held it, so every placeholder inherits the formatting of
+the data it replaces. Her red marker colour (variable data) is printed black.
+
+The spec (JSON, committed) holds no personal data: per paragraph a regular expression whose named
+groups mark the data spots by their position in the sentence, and the placeholder for each group.
+Her filled file holds real personal data, so it is read from where it lies and never copied into the
+repository. The derive step checks that none of her data values survive in the master, and writes a
+layout signature (no text) next to the master so a test can prove the formatting stayed hers.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import re
+import sys
+from pathlib import Path
+
+from docx import Document
+from docx.oxml.ns import qn
+
+ROOT = Path(__file__).resolve().parent.parent
+MARKER_COLOURS = {"EE0000", "FF0000"}
+
+
+def _runs(p):
+    return [r for r in p._p.iter(qn("w:r"))]
+
+
+def _run_text(r) -> str:
+    out = []
+    for el in r:
+        if el.tag == qn("w:t"):
+            out.append(el.text or "")
+        elif el.tag == qn("w:tab"):
+            out.append("\t")
+        elif el.tag in (qn("w:br"), qn("w:cr")):
+            out.append("\n")
+    return "".join(out)
+
+
+def _set_run_text(r, text: str) -> None:
+    """Replace a run's text content (keeps rPr), turning \\n and \\t back into Word elements."""
+    for el in list(r):
+        if el.tag in (qn("w:t"), qn("w:tab"), qn("w:br"), qn("w:cr")):
+            r.remove(el)
+    for i, part in enumerate(re.split(r"(\n|\t)", text)):
+        if part == "\n":
+            r.append(r.makeelement(qn("w:br"), {}))
+        elif part == "\t":
+            r.append(r.makeelement(qn("w:tab"), {}))
+        elif part:
+            t = r.makeelement(qn("w:t"), {})
+            t.text = part
+            t.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+            r.append(t)
+
+
+def replace_span(p, start: int, end: int, new: str) -> None:
+    """Replace paragraph characters [start, end) with `new`. The new text goes into the run that holds
+    the value's first letter or digit (so it takes the formatting of the data itself, not of a quote
+    mark sitting in its own run); covered characters are removed from the other runs."""
+    full = "".join(_run_text(r) for r in _runs(p))
+    anchor = next((i for i in range(start, end) if full[i].isalnum()), start)
+    pos = 0
+    placed = False
+    for r in _runs(p):
+        t = _run_text(r)
+        a, b = pos, pos + len(t)
+        pos = b
+        if b <= start or a >= end:
+            continue
+        lo, hi = max(start, a) - a, min(end, b) - a
+        if not placed and a <= anchor < b:
+            _set_run_text(r, t[:lo] + new + t[hi:])
+            placed = True
+        else:
+            _set_run_text(r, t[:lo] + t[hi:])
+    if not placed:
+        raise ValueError("span not found")
+
+
+def strip_marker_colour(doc) -> int:
+    n = 0
+    for c in doc.element.body.iter(qn("w:color")):
+        if (c.get(qn("w:val")) or "").upper() in MARKER_COLOURS:
+            c.getparent().remove(c)
+            n += 1
+    return n
+
+
+def layout_signature(doc) -> dict:
+    """Formatting fingerprint without any text: page, margins, and per paragraph the alignment,
+    list membership, indents, spacing and the sequence of run formats (bold/italic/size/font)."""
+    s = doc.sections[0]
+    paras = []
+    for p in doc.paragraphs:
+        ppr = p._p.pPr
+        jc = ppr.find(qn("w:jc")) if ppr is not None else None
+        ind = ppr.find(qn("w:ind")) if ppr is not None else None
+        sp = ppr.find(qn("w:spacing")) if ppr is not None else None
+        fmts = []
+        for r in _runs(p):
+            if not _run_text(r):
+                continue
+            rpr = r.find(qn("w:rPr"))
+            def has(tag):
+                el = rpr.find(qn(tag)) if rpr is not None else None
+                return el is not None and el.get(qn("w:val")) not in ("0", "false")
+            sz = rpr.find(qn("w:sz")) if rpr is not None else None
+            f = ("B" if has("w:b") else "") + ("I" if has("w:i") else "") + (sz.get(qn("w:val")) if sz is not None else "")
+            if not fmts or fmts[-1] != f:
+                fmts.append(f)
+        paras.append({
+            "jc": jc.get(qn("w:val")) if jc is not None else "",
+            "list": ppr is not None and ppr.find(qn("w:numPr")) is not None,
+            "ind": {k: ind.get(qn("w:" + k)) for k in ("left", "hanging", "firstLine")} if ind is not None else {},
+            "spacing": {k: sp.get(qn("w:" + k)) for k in ("before", "after", "line")} if sp is not None else {},
+            "runs": fmts,
+        })
+    return {"page": [int(s.page_width), int(s.page_height)],
+            "margins": [int(s.top_margin), int(s.bottom_margin), int(s.left_margin), int(s.right_margin)],
+            "paragraphs": paras}
+
+
+def derive(spec_path: Path, reference: Path) -> Path:
+    spec = json.loads(spec_path.read_text(encoding="utf-8"))
+    doc = Document(str(reference))
+    paragraphs = doc.paragraphs
+    removed_values = []
+    for slot in spec["paragraphs"]:
+        p = paragraphs[slot["index"]]
+        text = "".join(_run_text(r) for r in _runs(p))
+        m = re.fullmatch(slot["pattern"], text, flags=re.S)
+        if not m:
+            raise SystemExit(f"paragraph {slot['index']}: the pattern does not match her file any more")
+        spans = sorted(((m.start(g), m.end(g), "{{ " + key + " }}") for g, key in slot["fields"].items()),
+                       reverse=True)
+        for a, b, tag in spans:
+            removed_values.append(text[a:b].strip())
+            replace_span(p, a, b, tag)
+    recoloured = strip_marker_colour(doc)
+    # her file's properties name a real person (author, last editor): a master carries no personal data
+    cp = doc.core_properties
+    cp.author = cp.last_modified_by = "Docautomate"
+    cp.title = cp.subject = cp.comments = cp.keywords = ""
+    out = ROOT / "masters" / spec["master"]
+    doc.save(str(out))
+    # gate: none of her data values may survive in the master (personal data never enters the repo)
+    master_text = "\n".join(p.text for p in Document(str(out)).paragraphs)
+    leaked = [v for v in removed_values if len(v) > 3 and v in master_text]
+    if leaked:
+        out.unlink()
+        raise SystemExit(f"{len(leaked)} data value(s) still present in the master - nothing saved")
+    sig = layout_signature(Document(str(out)))
+    ref_sig = layout_signature(Document(str(reference)))
+    # gate: page, margins and every paragraph's alignment, list, indents and spacing stay exactly hers
+    strip = lambda s: [{k: v for k, v in p.items() if k != "runs"} for p in s["paragraphs"]]
+    if (sig["page"], sig["margins"], strip(sig)) != (ref_sig["page"], ref_sig["margins"], strip(ref_sig)):
+        out.unlink()
+        raise SystemExit("the master's layout differs from her file - nothing saved")
+    sig_path = spec_path.with_suffix(".layout.json")
+    sig_path.write_text(json.dumps(sig, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"{out.name}: {len(removed_values)} data spots replaced, {recoloured} marker colours removed;"
+          f" layout signature -> {sig_path.name}")
+    return out
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        raise SystemExit(__doc__)
+    derive(Path(sys.argv[1]), Path(sys.argv[2]))

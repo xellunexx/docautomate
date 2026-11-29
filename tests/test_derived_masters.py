@@ -1,0 +1,69 @@
+"""Masters made from the client's own Word files (scripts/derive_master.py) must keep her formatting.
+The layout signature next to each spec was taken from the master at derive time, after the derive
+step proved it equal to her file (page, margins, alignment, lists, indents, spacing)."""
+import json
+import sys
+from pathlib import Path
+
+from docx import Document
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import derive_master as dm  # noqa: E402
+from docautomate import render  # noqa: E402
+from docautomate.context import sample_context  # noqa: E402
+
+SPECS = sorted((ROOT / "masters" / "derive").glob("*.json"))
+SPECS = [p for p in SPECS if not p.name.endswith(".layout.json")]
+
+
+def test_there_is_at_least_one_derived_master():
+    assert any(json.loads(p.read_text(encoding="utf-8"))["master"] == "invitation-letter.docx" for p in SPECS)
+
+
+def test_derived_masters_keep_the_recorded_layout():
+    for spec_path in SPECS:
+        spec = json.loads(spec_path.read_text(encoding="utf-8"))
+        master = ROOT / "masters" / spec["master"]
+        expected = json.loads(spec_path.with_suffix(".layout.json").read_text(encoding="utf-8"))
+        assert dm.layout_signature(Document(str(master))) == expected, spec["master"]
+
+
+def test_derived_masters_have_no_marker_colour_and_only_known_placeholders():
+    for spec_path in SPECS:
+        master = ROOT / "masters" / json.loads(spec_path.read_text(encoding="utf-8"))["master"]
+        cp = Document(str(master)).core_properties
+        assert cp.author == cp.last_modified_by == "Docautomate"   # no real person in the file properties
+        xml = Document(str(master)).element.xml
+        assert 'w:val="EE0000"' not in xml and 'w:val="FF0000"' not in xml
+        check = render.check_template(master)
+        assert not check.unknown and not check.errors, (master.name, check.unknown, check.errors)
+
+
+def test_invitation_letter_keeps_her_layout_after_filling(tmp_path):
+    out = render.fill_docx(ROOT / "masters" / "invitation-letter.docx", sample_context(), tmp_path / "inv.docx")
+    d = Document(str(out))
+    assert (int(d.sections[0].page_width), int(d.sections[0].page_height)) == (7560310, 10692130)  # A4
+    sig = dm.layout_signature(d)
+    assert [p["jc"] for p in sig["paragraphs"][:3]] == ["right", "right", "right"]       # To / From / Date
+    assert sum(p["list"] for p in sig["paragraphs"]) == 8                               # the bullet list
+    text = "\n".join(p.text for p in d.paragraphs)
+    assert "{{" not in text and "Article 24i" in text and "Covered by the employee" in text
+    # the worker's Latin name is bold where her letter has the name bold
+    runs = [r for p in d.paragraphs for r in p.runs if sample_context()["candidate"]["name_lat"] in r.text]
+    assert runs and all(r.bold for r in runs)
+
+
+def test_replace_span_puts_the_value_in_the_run_of_its_first_letter():
+    d = Document()
+    p = d.add_paragraph()
+    p.add_run("We, ")
+    p.add_run('"')            # a quote mark in its own plain run
+    b = p.add_run('ACME" OOD')
+    b.bold = True
+    p.add_run(", rest")
+    full = p.text
+    start, end = full.index('"'), full.index(", rest")
+    dm.replace_span(p, start, end, "{{ employer.name }}")
+    assert p.text == "We, {{ employer.name }}, rest"
+    assert [r.text for r in p.runs if r.bold] == ["{{ employer.name }}"]

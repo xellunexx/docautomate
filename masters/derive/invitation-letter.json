@@ -1,0 +1,93 @@
+{
+ "master": "invitation-letter.docx",
+ "about": "Invitation Letter made from the client's own filled letter (a 3-year case, India/Nepal). Patterns mark data spots by their place in the sentence; they hold no personal data.",
+ "paragraphs": [
+  {
+   "index": 0,
+   "pattern": "To:\\nEmbassy/Consulate of the Republic of Bulgaria\\n\\[(?P<emb>.+)\\]",
+   "fields": {
+    "emb": "candidate.embassy"
+   }
+  },
+  {
+   "index": 1,
+   "pattern": "From:\\n(?P<emp>.+?)\\nEIK: (?P<eik>.+?)\\nAddress: (?P<addr>.+?)\\nManager: (?P<rep>.+?),",
+   "fields": {
+    "emp": "employer.name",
+    "eik": "employer.eik",
+    "addr": "employer.address",
+    "rep": "employer.rep_name"
+   }
+  },
+  {
+   "index": 2,
+   "pattern": "Date: \\[(?P<d>.+)\\]",
+   "fields": {
+    "d": "case.doc_date"
+   }
+  },
+  {
+   "index": 5,
+   "pattern": "We, (?P<emp>.+?\\.), duly registered in (?P<addr>.+?), hereby formally invite (?P<name>.+?) citizen of (?P<cit>.+?), born on (?P<dob>[\\d.]+?)\\. in (?P<pob>.+?) under passport № (?P<pno>\\S+?), issued on (?P<piss>[\\d.]+?) to enter the Republic of Bulgaria for the purpose of employment with our company\\.",
+   "fields": {
+    "emp": "employer.name",
+    "addr": "employer.address",
+    "name": "candidate.name_lat",
+    "cit": "candidate.citizenship_en",
+    "dob": "candidate.birth_date",
+    "pob": "candidate.birth_place",
+    "pno": "candidate.passport_no",
+    "piss": "candidate.passport_issue_date"
+   }
+  },
+  {
+   "index": 6,
+   "pattern": "(?P<t>Ms|Mr) (?P<name>.+?) has concluded an Employment Contract with (?P<emp>.+?\\.) for the position of (?P<pos>.+?) with NACE code (?P<nkpd>\\d+),profession class: unskilled workers\\.",
+   "fields": {
+    "t": "candidate.en_title",
+    "name": "candidate.name_lat",
+    "emp": "employer.name",
+    "pos": "position.title",
+    "nkpd": "position.nkpd"
+   }
+  },
+  {
+   "index": 9,
+   "pattern": "Place of work: –(?P<emp>.+?)\\. Address of work: (?P<wp>.+)",
+   "fields": {
+    "emp": "employer.name",
+    "wp": "position.workplace"
+   }
+  },
+  {
+   "index": 11,
+   "pattern": "Monthly remuneration:\\nBasic gross monthly salary of (?P<sal>[\\d.,]+) euro, .+",
+   "fields": {
+    "sal": "case.salary"
+   }
+  },
+  {
+   "index": 18,
+   "pattern": "We kindly request your assistance in issuing the necessary Type D Visa to (?P<t>Ms|Mr)\\. (?P<name>.+?) enabling (?P<him>him|her) to lawfully enter and work in the Republic of Bulgaria\\.",
+   "fields": {
+    "t": "candidate.en_title",
+    "name": "candidate.name_lat",
+    "him": "candidate.en_him"
+   }
+  },
+  {
+   "index": 22,
+   "pattern": "…+\\n(?P<rep>.+?)\\nManager",
+   "fields": {
+    "rep": "employer.rep_name"
+   }
+  },
+  {
+   "index": 23,
+   "pattern": "(?P<emp>.+\\.)",
+   "fields": {
+    "emp": "employer.name"
+   }
+  }
+ ]
+}
