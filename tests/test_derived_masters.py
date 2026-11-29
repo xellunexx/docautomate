@@ -166,3 +166,23 @@ def test_failed_gate_leaves_no_master_behind(tmp_path, monkeypatch):
     with pytest.raises(SystemExit):
         dm.derive(spec, ref)
     assert not (tmp_path / "masters" / "gate-test.docx").exists()
+
+
+def test_derive_end_to_end_refuses_a_split_leftover_value(tmp_path, monkeypatch):
+    import docx
+    import pytest
+    ref = tmp_path / "hers.docx"
+    d = docx.Document()
+    d.add_paragraph("Name: Ivan Petrov")           # the slot: replaced by a placeholder
+    p = d.add_paragraph()                          # the same name again, split over two runs: not a slot
+    p.add_run("Signed: Ivan ")
+    p.add_run("Petrov").bold = True
+    d.save(str(ref))
+    spec = tmp_path / "t.json"
+    spec.write_text('{"master": "split.docx", "paragraphs": [{"index": 0, "pattern": "Name: (?P<n>.+)",'
+                    ' "fields": {"n": "candidate.name_lat"}}]}', encoding="utf-8")
+    monkeypatch.setattr(dm, "ROOT", tmp_path)
+    (tmp_path / "masters").mkdir()
+    with pytest.raises(SystemExit, match="still present"):
+        dm.derive(spec, ref)                       # the real gate, no stubs
+    assert list((tmp_path / "masters").iterdir()) == []
