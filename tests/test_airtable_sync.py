@@ -448,3 +448,38 @@ def test_background_read_copies_new_files_but_the_button_does_not(tmp_path, monk
     assert calls == []
     airtable_sync.pull(conn)
     assert calls == ["w", "r"]
+
+
+def test_a_file_shared_by_several_workers_is_copied_to_each(tmp_path):
+    """Found after the first live copy: one Airtable file (e.g. a group permit) attached to several people went
+    only to the first of them, because "copied once" was remembered per file instead of per file and worker."""
+    from docautomate import airtable_files
+    conn = _files_db(tmp_path)
+    a = conn.execute("INSERT INTO candidate (name_cyr, airtable_id) VALUES ('Първи', 'recA')").lastrowid
+    b = conn.execute("INSERT INTO candidate (name_cyr, airtable_id) VALUES ('Втори', 'recB')").lastrowid
+    conn.commit()
+    shared = {"id": "attShared", "url": "https://example/s", "filename": "razreshenie-grupa.pdf"}
+    recs = [{"_id": "recA", "Разрешение": [shared]}, {"_id": "recB", "Разрешение": [shared]}]
+    s = _ReadOnly()
+    st = airtable_files.copy_worker_files(conn, recs, tmp_path, s)
+    assert st["copied"] == 2
+    owners = sorted(r[0] for r in conn.execute("SELECT owner_id FROM attachment WHERE original_name='razreshenie-grupa.pdf'"))
+    assert owners == sorted([a, b])
+    # deleting it from one worker does not bring it back to that worker, and the other keeps theirs
+    conn.execute("DELETE FROM attachment WHERE owner_id=?", (a,))
+    conn.commit()
+    assert airtable_files.copy_worker_files(conn, recs, tmp_path, s)["copied"] == 0
+
+
+def test_the_old_per_file_memory_is_upgraded_to_per_worker(tmp_path):
+    from docautomate import airtable_files
+    conn = _files_db(tmp_path)
+    conn.execute("DROP TABLE airtable_file")
+    conn.execute("CREATE TABLE airtable_file (att_id TEXT PRIMARY KEY, owner_type TEXT NOT NULL, owner_id INTEGER"
+                 " NOT NULL, copied_at TEXT NOT NULL DEFAULT (datetime('now','localtime')))")
+    conn.execute("INSERT INTO airtable_file (att_id, owner_type, owner_id) VALUES ('attX', 'worker', 1)")
+    conn.commit()
+    airtable_files.init(conn)
+    pk = [r[1] for r in conn.execute("PRAGMA table_info(airtable_file)") if r[5]]
+    assert pk == ["att_id", "owner_type", "owner_id"]
+    assert conn.execute("SELECT owner_id FROM airtable_file WHERE att_id='attX'").fetchone()[0] == 1

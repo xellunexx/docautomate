@@ -7,8 +7,10 @@ position in „Department“, the request file in „ЗАЯВКА“). Its files
 position missing under that employer is added. A firm that matches no employer here is only reported:
 employers are not created from the requests list.
 
-Every Airtable file is copied once: its Airtable id is remembered in airtable_file, so running again (the
-5-minute read does) copies only new files, and a file that staff delete here is not copied back.
+Every Airtable file is copied once per worker (or employer): the pair is remembered in airtable_file, so
+running again (the 5-minute read does) copies only new files, and a file that staff delete here is not copied
+back to that worker. One Airtable file can belong to several people (a group permit, a shared document): each
+of them gets a copy.
 Every copied file is written to the change history.
 """
 from __future__ import annotations
@@ -36,16 +38,25 @@ IMPORT_USER = "импорт файлове Airtable"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS airtable_file (
-    att_id TEXT PRIMARY KEY,               -- Airtable attachment id: copied once, never again
+    att_id TEXT NOT NULL,                  -- Airtable attachment id
     owner_type TEXT NOT NULL,
-    owner_id INTEGER NOT NULL,
-    copied_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    owner_id INTEGER NOT NULL,             -- copied once to this owner, never again
+    copied_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    PRIMARY KEY (att_id, owner_type, owner_id)
 );
 """
 _AT_NAME = re.compile(r"^(worker|employer)-(\d+)-at-(att[A-Za-z0-9]+)")
 
 
 def init(conn) -> None:
+    # the first version remembered a file per Airtable id only (one owner per file): widen the key, keep the rows
+    pk = [r[1] for r in conn.execute("PRAGMA table_info(airtable_file)") if r[5]]
+    if pk == ["att_id"]:
+        conn.execute("ALTER TABLE airtable_file RENAME TO airtable_file_v1")
+        conn.executescript(SCHEMA)
+        conn.execute("INSERT OR IGNORE INTO airtable_file (att_id, owner_type, owner_id, copied_at)"
+                     " SELECT att_id, owner_type, owner_id, copied_at FROM airtable_file_v1")
+        conn.execute("DROP TABLE airtable_file_v1")
     conn.executescript(SCHEMA)
     # files copied before this table existed carry the Airtable id in their stored name
     for r in conn.execute("SELECT stored_name FROM attachment WHERE stored_name LIKE '%-at-att%'").fetchall():
@@ -77,7 +88,8 @@ def _label(conn, owner_type, owner_id) -> str:
 def _copy(conn, session, folder, owner_type, owner_id, category, group_label, att, stats, dry_run, pause):
     if not isinstance(att, dict) or not att.get("url") or not att.get("id"):
         return
-    if conn.execute("SELECT 1 FROM airtable_file WHERE att_id=?", (att["id"],)).fetchone():
+    if conn.execute("SELECT 1 FROM airtable_file WHERE att_id=? AND owner_type=? AND owner_id=?",
+                    (att["id"], owner_type, owner_id)).fetchone():
         stats["skipped_existing"] += 1
         return
     if dry_run:
