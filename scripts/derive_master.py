@@ -28,6 +28,12 @@ ROOT = Path(__file__).resolve().parent.parent
 MARKER_COLOURS = {"EE0000", "FF0000"}
 
 
+def all_paragraphs(doc):
+    """Every paragraph of the body in document order, including those inside tables."""
+    from docx.text.paragraph import Paragraph
+    return [Paragraph(el, doc) for el in doc.element.body.iter(qn("w:p"))]
+
+
 def _runs(p):
     return [r for r in p._p.iter(qn("w:r"))]
 
@@ -73,6 +79,11 @@ def replace_span(p, start: int, end: int, new: str) -> None:
         t = _run_text(r)
         a, b = pos, pos + len(t)
         pos = b
+        if start == end:              # insertion at a point (e.g. a field at the end of a line)
+            if not placed and a < start <= b:
+                _set_run_text(r, t[:start - a] + new + t[start - a:])
+                placed = True
+            continue
         if b <= start or a >= end:
             continue
         lo, hi = max(start, a) - a, min(end, b) - a
@@ -94,12 +105,54 @@ def strip_marker_colour(doc) -> int:
     return n
 
 
+def unwrap_data_hyperlinks(doc) -> int:
+    """A link whose text became a placeholder would still point at her old value (e.g. mailto:her address):
+    keep its runs, drop the link and its stored target."""
+    n = 0
+    for h in list(doc.element.body.iter(qn("w:hyperlink"))):
+        if "{{" not in "".join(_run_text(r) for r in h.iter(qn("w:r"))):
+            continue
+        rid = h.get(qn("r:id"))
+        parent, idx = h.getparent(), h.getparent().index(h)
+        for child in list(h):
+            parent.insert(idx, child)
+            idx += 1
+        parent.remove(h)
+        if rid and rid in doc.part.rels:
+            doc.part.drop_rel(rid)
+        n += 1
+    return n
+
+
+def _scrub_package(path: Path) -> None:
+    """Remove the hyperlink list Word caches in docProps/app.xml (it repeats the link targets)."""
+    import shutil
+    import zipfile
+    tmp = path.with_suffix(".tmp")
+    with zipfile.ZipFile(path) as zin, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename == "docProps/app.xml":
+                data = re.sub(rb"<HLinks>.*?</HLinks>", b"", data, flags=re.S)
+            zout.writestr(item, data)
+    shutil.move(str(tmp), str(path))
+
+
+def _package_text(path: Path) -> str:
+    """All XML of the package (body, relationships, properties) as one string, entities decoded."""
+    import html
+    import zipfile
+    with zipfile.ZipFile(path) as z:
+        return html.unescape("\n".join(z.read(n).decode("utf-8", "ignore") for n in z.namelist()
+                                       if n.endswith((".xml", ".rels"))))
+
+
 def layout_signature(doc) -> dict:
     """Formatting fingerprint without any text: page, margins, and per paragraph the alignment,
     list membership, indents, spacing and the sequence of run formats (bold/italic/size/font)."""
     s = doc.sections[0]
     paras = []
-    for p in doc.paragraphs:
+    for p in all_paragraphs(doc):
         ppr = p._p.pPr
         jc = ppr.find(qn("w:jc")) if ppr is not None else None
         ind = ppr.find(qn("w:ind")) if ppr is not None else None
@@ -131,7 +184,7 @@ def layout_signature(doc) -> dict:
 def derive(spec_path: Path, reference: Path) -> Path:
     spec = json.loads(spec_path.read_text(encoding="utf-8"))
     doc = Document(str(reference))
-    paragraphs = doc.paragraphs
+    paragraphs = all_paragraphs(doc)
     removed_values = []
     for slot in spec["paragraphs"]:
         p = paragraphs[slot["index"]]
@@ -139,24 +192,36 @@ def derive(spec_path: Path, reference: Path) -> Path:
         m = re.fullmatch(slot["pattern"], text, flags=re.S)
         if not m:
             raise SystemExit(f"paragraph {slot['index']}: the pattern does not match her file any more")
-        spans = sorted(((m.start(g), m.end(g), "{{ " + key + " }}") for g, key in slot["fields"].items()),
-                       reverse=True)
+        # a field is a placeholder name, or literal text holding one (e.g. " {{ candidate.specialty }}"
+        # when a space must precede the value)
+        spans = sorted(((m.start(g), m.end(g), key if "{{" in key else "{{ " + key + " }}")
+                        for g, key in slot["fields"].items()), reverse=True)
         for a, b, tag in spans:
             removed_values.append(text[a:b].strip())
             replace_span(p, a, b, tag)
     recoloured = strip_marker_colour(doc)
+    unlinked = unwrap_data_hyperlinks(doc)
     # her file's properties name a real person (author, last editor): a master carries no personal data
     cp = doc.core_properties
     cp.author = cp.last_modified_by = "Docautomate"
     cp.title = cp.subject = cp.comments = cp.keywords = ""
     out = ROOT / "masters" / spec["master"]
     doc.save(str(out))
-    # gate: none of her data values may survive in the master (personal data never enters the repo)
-    master_text = "\n".join(p.text for p in Document(str(out)).paragraphs)
-    leaked = [v for v in removed_values if len(v) > 3 and v in master_text]
+    _scrub_package(out)
+    # gate: none of her data values may survive ANYWHERE in the master package - visible text, link
+    # targets, document properties (personal data never enters the repo)
+    master_text = _package_text(out)
+    # (dotted blanks like "……" are not data: only values with a letter or digit are checked)
+    leaked = [v for v in removed_values if len(v) > 3 and any(ch.isalnum() for ch in v) and v in master_text]
     if leaked:
+        import html
+        import zipfile
+        with zipfile.ZipFile(out) as z:
+            where = sorted({n for n in z.namelist() if n.endswith((".xml", ".rels"))
+                            for v in leaked if v in html.unescape(z.read(n).decode("utf-8", "ignore"))})
         out.unlink()
-        raise SystemExit(f"{len(leaked)} data value(s) still present in the master - nothing saved")
+        raise SystemExit(f"{len(leaked)} data value(s) still present in the master ({', '.join(where)})"
+                         " - nothing saved")
     sig = layout_signature(Document(str(out)))
     ref_sig = layout_signature(Document(str(reference)))
     # gate: page, margins and every paragraph's alignment, list, indents and spacing stay exactly hers
@@ -166,7 +231,8 @@ def derive(spec_path: Path, reference: Path) -> Path:
         raise SystemExit("the master's layout differs from her file - nothing saved")
     sig_path = spec_path.with_suffix(".layout.json")
     sig_path.write_text(json.dumps(sig, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"{out.name}: {len(removed_values)} data spots replaced, {recoloured} marker colours removed;"
+    print(f"{out.name}: {len(removed_values)} data spots replaced, {recoloured} marker colours removed,"
+          f" {unlinked} data links unwrapped;"
           f" layout signature -> {sig_path.name}")
     return out
 

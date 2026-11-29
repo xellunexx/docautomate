@@ -1,0 +1,209 @@
+{
+ "master": "zayavlenie-prilozhenie-3a.docx",
+ "about": "Заявление (Приложение № 3а), made from the client's own filled application. Her file is a Word 97 .doc: save it as .docx in Word first, then derive from the .docx. Paragraph numbers count table paragraphs too. Her yellow marks = the agency's own details (agency.*); dotted lines get the matching field, which prints dots when empty. Patterns hold no personal data.",
+ "paragraphs": [
+  {
+   "index": 4,
+   "pattern": "(?P<v>…+\\.?)",
+   "fields": {
+    "v": "case.directorate"
+   }
+  },
+  {
+   "index": 10,
+   "pattern": "На/To (?P<v>.+?) ",
+   "fields": {
+    "v": "candidate.names"
+   }
+  },
+  {
+   "index": 12,
+   "pattern": "(?P<v>.+?) ",
+   "fields": {
+    "v": "candidate.name_lat"
+   }
+  },
+  {
+   "index": 15,
+   "pattern": "(?P<v>.+)",
+   "fields": {
+    "v": "candidate.name_cyr"
+   }
+  },
+  {
+   "index": 16,
+   "pattern": "Роден/а/ на/ Born (?P<dob>[\\d.]+?)\\.? в град/село in (?P<pob>.+?), държава/country (?P<bc>.+?) гражданство/Citizenship: (?P<cit>.+)",
+   "fields": {
+    "dob": "candidate.birth_date",
+    "pob": "candidate.birth_place",
+    "bc": "candidate.birth_country",
+    "cit": "candidate.citizenship"
+   }
+  },
+  {
+   "index": 17,
+   "pattern": ".+series, № +(?P<pno>\\S+), издаден от/issued by (?P<iss>.+?), валиден до/ valid until (?P<exp>[\\d.]+)",
+   "fields": {
+    "pno": "candidate.passport_no",
+    "iss": "candidate.passport_issued_by",
+    "exp": "candidate.passport_expiry"
+   }
+  },
+  {
+   "index": 18,
+   "pattern": ".+town/village(?P<v>)",
+   "fields": {
+    "v": " {{ candidate.address_bg }}"
+   }
+  },
+  {
+   "index": 20,
+   "pattern": "contact phone (?P<v>.+)",
+   "fields": {
+    "v": "agency.phone"
+   }
+  },
+  {
+   "index": 21,
+   "pattern": ".+\\(PFN\\) (?P<v>[.…]+)",
+   "fields": {
+    "v": "candidate.lnch"
+   }
+  },
+  {
+   "index": 23,
+   "pattern": "Семейно положение/ Marital status (?P<v>)",
+   "fields": {
+    "v": "candidate.marital_status"
+   }
+  },
+  {
+   "index": 24,
+   "pattern": "Срок на пребиваване/ Period of residence (?P<v>.+)",
+   "fields": {
+    "v": "case.residence_period"
+   }
+  },
+  {
+   "index": 27,
+   "pattern": "(?P<emp>.+?), ЕИК (?P<eik>.+)",
+   "fields": {
+    "emp": "employer.name",
+    "eik": "employer.eik"
+   }
+  },
+  {
+   "index": 28,
+   "pattern": ".+\\(management address\\) (?P<v>.+)",
+   "fields": {
+    "v": "employer.address"
+   }
+  },
+  {
+   "index": 30,
+   "pattern": "(?P<v>…+\\.?)",
+   "fields": {
+    "v": "agency.rep_name"
+   }
+  },
+  {
+   "index": 31,
+   "pattern": ".+Phone and e-mail address: (?P<v>\\S+) ?",
+   "fields": {
+    "v": "agency.email"
+   }
+  },
+  {
+   "index": 32,
+   "pattern": "(?P<v>.+)",
+   "fields": {
+    "v": "agency.phone"
+   }
+  },
+  {
+   "index": 33,
+   "pattern": ".+Employed under contract staff  (?P<v>)",
+   "fields": {
+    "v": "case.staff_count"
+   }
+  },
+  {
+   "index": 34,
+   "pattern": ".+Including employed foreigners (?P<v>)",
+   "fields": {
+    "v": "case.foreign_staff_count"
+   }
+  },
+  {
+   "index": 36,
+   "pattern": " (?P<v>.+)",
+   "fields": {
+    "v": "candidate.name_lat"
+   }
+  },
+  {
+   "index": 37,
+   "pattern": ".+\\(place of work\\) (?P<v>.+)",
+   "fields": {
+    "v": "position.workplace"
+   }
+  },
+  {
+   "index": 38,
+   "pattern": "Образование / Education - (?P<v>) ",
+   "fields": {
+    "v": "candidate.education"
+   }
+  },
+  {
+   "index": 39,
+   "pattern": "Специалност / Specialty(?P<v>…+\\.*)",
+   "fields": {
+    "v": " {{ candidate.specialty }}"
+   }
+  },
+  {
+   "index": 40,
+   "pattern": "Квалификация / Qualification (?P<v>…+)",
+   "fields": {
+    "v": "candidate.qualification"
+   }
+  },
+  {
+   "index": 42,
+   "pattern": ".+„(?P<pos>.+?)“, код по НКПД (?P<nkpd>\\d+)",
+   "fields": {
+    "pos": "position.title",
+    "nkpd": "position.nkpd"
+   }
+  },
+  {
+   "index": 43,
+   "pattern": "Клас професии:(?P<v>.+?) ",
+   "fields": {
+    "v": " {{ position.occupation_class }}"
+   }
+  },
+  {
+   "index": 44,
+   "pattern": ".+Еxtension of the contract (?P<v>.+)",
+   "fields": {
+    "v": "case.contract_extension"
+   }
+  },
+  {
+   "index": 45,
+   "pattern": ".+Duration of the contract- (?P<v>.+)",
+   "fields": {
+    "v": "case.contract_term"
+   }
+  },
+  {
+   "index": 88,
+   "pattern": "(?P<v>\\S+) ?",
+   "fields": {
+    "v": "case.notification_email"
+   }
+  }
+ ]
+}

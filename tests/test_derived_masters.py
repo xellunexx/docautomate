@@ -92,3 +92,19 @@ def test_working_conditions_declaration_has_the_worker_name_bold(tmp_path):
     runs = [r for p in d.paragraphs for r in p.runs if name in r.text]
     assert runs and all(r.bold for r in runs)
     assert "{{" not in "\n".join(p.text for p in d.paragraphs)
+
+
+def test_zayavlenie_takes_the_agency_details_where_the_client_marked_them(tmp_path):
+    """Client's note: the yellow spots are always the agency's own details, not the employer's or worker's."""
+    m = ROOT / "masters" / "zayavlenie-prilozhenie-3a.docx"
+    used = render.check_template(m).used
+    assert {"agency.phone", "agency.email", "agency.rep_name", "case.notification_email"} <= used
+    assert "candidate.phone" not in used                      # contact phone is the agency's
+    assert "employer.phone" not in used and "employer.email" not in used
+    ctx = sample_context()
+    out = render.fill_docx(m, ctx, tmp_path / "z.docx")
+    text = "\n".join(p.text for p in dm.all_paragraphs(Document(str(out))))
+    assert "contact phone " + ctx["agency"]["phone"] in text
+    assert "Клас професии: " + ctx["position"]["occupation_class"] in text
+    rels = Document(str(out)).part.rels.values()
+    assert not [r for r in rels if r.is_external and "mailto" in r.target_ref]   # no stale e-mail link
