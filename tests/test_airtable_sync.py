@@ -205,3 +205,85 @@ def test_file_import_copies_once_reads_only_and_logs(tmp_path):
     assert conn.execute("SELECT count(*) FROM audit_log WHERE entity='attachment'").fetchone()[0] == 1
     st2 = iaf.import_files(conn, recs, tmp_path, {"passport"}, s)                       # second run: nothing new
     assert st2["copied"] == 0 and st2["skipped_existing"] == 1
+
+
+def _cand(conn, cid):
+    return conn.execute("SELECT * FROM candidate WHERE id=?", (cid,)).fetchone()
+
+
+def test_new_worker_from_airtable_gets_employer_position_and_country(tmp_path):
+    conn = _db(tmp_path)
+    s = _stats()
+    airtable_sync._pull_record(conn, {"_id": "recN", "Име": "Нов Човек", "Фирма": "Тест ООД",
+                                      "Позиция": "Готвач", "Държава": "Узбекистан"}, s)
+    w = conn.execute("SELECT * FROM candidate WHERE airtable_id='recN'").fetchone()
+    assert s["created"] == 1 and w["employer_id"] and w["citizenship_id"]
+    pos = conn.execute("SELECT * FROM position WHERE id=?", (w["position_id"],)).fetchone()
+    assert pos["title"] == "Готвач" and pos["employer_id"] == w["employer_id"]
+
+
+def test_pull_commits_the_last_new_worker(tmp_path, monkeypatch):
+    conn = _db(tmp_path)
+    monkeypatch.setattr(airtable_sync.importer, "fetch_airtable",
+                        lambda *a: [{"_id": "recLast", "Име": "Последен", "Контакт": "x"}])
+    airtable_sync.pull(conn)
+    conn.close()
+    again = connect(tmp_path / "t.db")
+    w = again.execute("SELECT * FROM candidate WHERE airtable_id='recLast'").fetchone()
+    assert w is not None and w["contact"] == "x"
+    assert again.execute("SELECT count(*) FROM sync_state WHERE airtable_id='recLast'").fetchone()[0] == 1
+
+
+def test_country_cleared_in_airtable_is_cleared_here(tmp_path):
+    conn = _db(tmp_path)
+    airtable_sync._pull_record(conn, {"_id": "recK", "Име": "Име", "Държава": "Узбекистан"}, _stats())
+    w = conn.execute("SELECT * FROM candidate WHERE airtable_id='recK'").fetchone()
+    assert w["citizenship_id"]
+    airtable_sync._pull_record(conn, {"_id": "recK", "Име": "Име"}, _stats())
+    assert _cand(conn, w["id"])["citizenship_id"] is None
+
+
+def test_mapped_employer_spelling_selects_the_existing_employer(tmp_path):
+    conn = _db(tmp_path)
+    e = conn.execute("INSERT INTO employer (name) VALUES ('Сиин стар ЕООД')").lastrowid
+    conn.execute("INSERT INTO candidate (name_cyr, airtable_id) VALUES ('Име', 'recM')")
+    conn.commit()
+    airtable_sync.load_employer_aliases(conn, {"employers": {"СИЙН СТАР ЕООД": e}})
+    try:
+        airtable_sync._pull_record(conn, {"_id": "recM", "Име": "Име", "Фирма": "СИЙН СТАР ЕООД"}, _stats())
+        assert conn.execute("SELECT employer_id FROM candidate WHERE airtable_id='recM'").fetchone()[0] == e
+        assert conn.execute("SELECT count(*) FROM employer").fetchone()[0] == 1
+    finally:
+        airtable_sync.load_employer_aliases(conn, {})
+
+
+def test_employer_change_moves_position_and_clears_old_workplace(tmp_path):
+    conn = _db(tmp_path)
+    a = conn.execute("INSERT INTO employer (name) VALUES ('Първа ООД')").lastrowid
+    b = conn.execute("INSERT INTO employer (name) VALUES ('Втора ООД')").lastrowid
+    conn.execute("INSERT INTO employer_address (employer_id, address) VALUES (?, 'гр. Тест, ул. А 1')", (a,))
+    pa = conn.execute("INSERT INTO position (employer_id, title) VALUES (?, 'Готвач')", (a,)).lastrowid
+    airtable_sync._pull_record(conn, {"_id": "recE", "Име": "Име", "Фирма": "Първа ООД", "Позиция": "Готвач"},
+                               _stats())
+    w = conn.execute("SELECT * FROM candidate WHERE airtable_id='recE'").fetchone()
+    assert w["position_id"] == pa
+    conn.execute("UPDATE candidate SET workplace_address='гр. Тест, ул. А 1' WHERE id=?", (w["id"],))
+    conn.commit()
+    airtable_sync._pull_record(conn, {"_id": "recE", "Име": "Име", "Фирма": "Втора ООД", "Позиция": "Готвач"},
+                               _stats())
+    w = _cand(conn, w["id"])
+    owner = conn.execute("SELECT employer_id FROM position WHERE id=?", (w["position_id"],)).fetchone()[0]
+    assert w["employer_id"] == b and owner == b and w["workplace_address"] == ""
+
+
+def test_status_from_airtable_restarts_the_status_clock(tmp_path):
+    conn = _db(tmp_path)
+    airtable_sync._pull_record(conn, {"_id": "recS", "Име": "Име", "Статус": "Нов"}, _stats())
+    w = conn.execute("SELECT * FROM candidate WHERE airtable_id='recS'").fetchone()
+    conn.execute("UPDATE candidate SET status_changed_at='2026-01-01 10:00:00' WHERE id=?", (w["id"],))
+    conn.commit()
+    airtable_sync._pull_record(conn, {"_id": "recS", "Име": "Име", "Статус": "Готови документи"}, _stats())
+    w = _cand(conn, w["id"])
+    assert w["status"] == "Готови документи" and not w["status_changed_at"].startswith("2026-01-01")
+    h = conn.execute("SELECT * FROM status_history WHERE candidate_id=?", (w["id"],)).fetchall()
+    assert [(x["old_status"], x["new_status"], x["changed_by"]) for x in h] == [("Нов", "Готови документи", "Airtable")]

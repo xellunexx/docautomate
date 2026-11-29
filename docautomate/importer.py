@@ -364,6 +364,8 @@ def import_records(conn: sqlite3.Connection, records: list[dict], day_first: boo
                                       [_text(r.get(c)) for r in records for c in SCHEDULE_DATES])
     emp_names = {_text(r.get(F_EMPLOYER)) for r in records} - {""}
     emp_ids, suggestions = _resolve_employers(conn, emp_names, mapping or {})
+    decided = (mapping or {}).get("employers", {})   # the operator's explicit choices are kept as they are
+    created_by_key: dict = {}
     if suggestions:
         raise ImportNeedsMapping(suggestions)   # before any write
     visa_by_lower = {v.lower(): v for v in VISA_TYPES}
@@ -407,9 +409,15 @@ def import_records(conn: sqlite3.Connection, records: list[dict], day_first: boo
         emp_id = None
         if emp_name:
             emp_id = emp_ids.get(emp_name)
+            if emp_id is None and emp_name not in decided:
+                # ALFA OOD and АЛФА ООД in one file are one employer, also when it is created by this import
+                emp_id = created_by_key.get(name_key(emp_name))
+                if emp_id is not None:
+                    emp_ids[emp_name] = emp_id
             if emp_id is None:
                 emp_id = conn.execute("INSERT INTO employer (name) VALUES (?)", (emp_name,)).lastrowid
                 emp_ids[emp_name] = emp_id
+                created_by_key.setdefault(name_key(emp_name), emp_id)
                 stats.employers_new += 1
                 stats.employers_incomplete.append(emp_name)
                 _history(conn, "create", "employer", emp_id, emp_name)

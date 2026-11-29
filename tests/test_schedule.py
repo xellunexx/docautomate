@@ -171,6 +171,7 @@ def test_grid_is_grouped_by_status_by_default_with_chips_and_a_record_card(clien
     t = client.get(f"/attachments/{aid}/thumb")
     assert t.status_code == 200 and t.mimetype == "image/jpeg"
     assert max(Image.open(io.BytesIO(t.data)).size) <= 480
+    assert t.headers["Cache-Control"] == "no-store"              # a passport preview is never cached
 
 
 def test_uploaded_html_is_downloaded_not_opened(client, app):
@@ -185,3 +186,25 @@ def test_uploaded_html_is_downloaded_not_opened(client, app):
     aid = c.execute("SELECT id FROM attachment WHERE owner_id=?", (cid,)).fetchone()[0]
     r = client.get(f"/attachments/{aid}")
     assert r.headers["Content-Disposition"].startswith("attachment") and r.headers["X-Content-Type-Options"] == "nosniff"
+
+
+def test_exports_keep_text_as_text_and_every_chosen_employer(client, app):
+    import io
+    import zipfile
+    from docautomate.db import connect
+    from pathlib import Path
+    c = connect(Path(app.config["DATABASE"]))
+    a = c.execute("INSERT INTO employer (name) VALUES ('Експорт А')").lastrowid
+    b = c.execute("INSERT INTO employer (name) VALUES ('Експорт Б')").lastrowid
+    c.execute("INSERT INTO candidate (name_cyr, name_lat, contact, employer_id) VALUES"
+              " ('=1+1', '{=SUM(A1)}', '<img src=\"http://127.0.0.1:9/x.png\"/>', ?)", (a,))
+    c.commit()
+    book = zipfile.ZipFile(io.BytesIO(client.get("/schedule.xlsx").data))
+    sheet = book.read("xl/worksheets/sheet1.xml").decode()
+    assert "<f>" not in sheet                                     # no cell became a formula
+    assert "=1+1" in book.read("xl/sharedStrings.xml").decode()
+    r = client.get("/schedule.pdf")                               # markup in a field is printed, not run
+    assert r.status_code == 200 and r.data.startswith(b"%PDF")
+    html = client.get(f"/schedule?employer={a}&employer={b}").get_data(as_text=True)
+    for name in ("schedule.xlsx", "schedule.pdf"):
+        assert f"/{name}?employer={a}&amp;employer={b}" in html

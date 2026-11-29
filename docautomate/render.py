@@ -1,8 +1,10 @@
 """Word template checking, filling and PDF conversion."""
 from __future__ import annotations
 
+import logging
 import os
 import platform
+import re
 import shutil
 import subprocess
 import tempfile
@@ -15,6 +17,8 @@ from jinja2.sandbox import SandboxedEnvironment
 from docxtpl import DocxTemplate
 
 from .context import PLACEHOLDERS, sample_context
+
+log = logging.getLogger(__name__)
 
 TOP_LEVEL = {"candidate", "employer", "position", "case", "today", "agency"}
 _XML_PARTS = ("word/document.xml", "word/header", "word/footer")
@@ -163,22 +167,35 @@ def converter_name() -> str | None:
 
 
 FURNITURE_BAND = 0.09   # top and bottom share of the page where headers, footers and page numbers sit
+# The only text a page may hold and still count as blank: a page number ("6", "- 6 -", "6/7", "Стр. 6 от 7").
+PAGE_NUMBER_ONLY = re.compile(r"^\s*(?:(?:стр\.?|страница|page)\s*)?[-–—\s]*\d+(?:\s*(?:/|от|of)\s*\d+)?[-–—\s]*$",
+                              re.IGNORECASE)
 
 
 def _page_is_blank(page) -> bool:
-    """Nothing in the body of the page: every object (text, image, line) lies in the header or footer band,
-    e.g. only the page number. An empty page that still prints "6" in its footer counts as blank."""
+    """Nothing but page furniture. Text decides first: any text other than a page number keeps the page,
+    wherever it sits, so a last body line near the top or bottom margin is never mistaken for a footer.
+    Drawings and images count as furniture only inside the header or footer band."""
     import ctypes
     import pypdfium2.raw as raw
+    textpage = page.get_textpage()
+    try:
+        text = textpage.get_text_range()
+    finally:
+        textpage.close()
+    if text.strip() and not PAGE_NUMBER_ONLY.match(text):
+        return False
     _, height = page.get_size()
     top, bottom = height * (1 - FURNITURE_BAND), height * FURNITURE_BAND
     for i in range(raw.FPDFPage_CountObjects(page.raw)):
         obj = raw.FPDFPage_GetObject(page.raw, i)
+        if raw.FPDFPageObj_GetType(obj) == raw.FPDF_PAGEOBJ_TEXT:
+            continue                          # text was checked above: at most a page number
         lo, b, r, t = (ctypes.c_float() for _ in range(4))
         if not raw.FPDFPageObj_GetBounds(obj, lo, b, r, t):
             return False                      # cannot place it: treat as content
         if b.value < top and t.value > bottom:
-            return False                      # reaches into the body of the page
+            return False                      # a drawing or image in the body of the page
     return True
 
 
@@ -211,7 +228,11 @@ def to_pdf(docx_files: list[Path], outdir: Path) -> dict[Path, Path]:
     """Convert .docx files to PDF (see _convert), then drop blank pages a converter adds at the end."""
     result = _convert(docx_files, outdir)
     for pdf in result.values():
-        trim_trailing_blank_pages(pdf)
+        try:
+            trim_trailing_blank_pages(pdf)
+        except Exception as exc:  # noqa: BLE001 - trimming is cosmetic: keep the converted PDF as it is
+            log.warning("could not trim blank pages of %s: %s", pdf.name, exc)
+            pdf.with_suffix(".trim.pdf").unlink(missing_ok=True)
     return result
 
 

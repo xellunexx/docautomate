@@ -500,6 +500,13 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 ("ticket_date", "Билет"), ("residence_until", "Срок"),
                 ("birth_date", "Дата на раждане"), ("passport_no", "Номер паспорт")]
 
+    def _xl_write(ws, i, j, v, fmt):
+        # text is always text: "=..." or "{=...}" typed into a field must never become a formula
+        if isinstance(v, str):
+            ws.write_string(i, j, v, fmt)
+        else:
+            ws.write(i, j, v, fmt)
+
     @app.get("/schedule.xlsx")
     def schedule_xlsx():
         """Excel export of the currently filtered grid (xlsxwriter)."""
@@ -525,9 +532,9 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                     try:
                         ws.write_datetime(i, j, datetime.strptime(str(v)[:10], "%Y-%m-%d"), date_cell)
                     except ValueError:
-                        ws.write(i, j, v, cell)
+                        _xl_write(ws, i, j, v, cell)
                     continue
-                ws.write(i, j, v, cell)
+                _xl_write(ws, i, j, v, cell)
         ws.freeze_panes(1, 2)
         wb.close()
         out.seek(0)
@@ -544,6 +551,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         from reportlab.pdfbase import pdfmetrics
         from reportlab.pdfbase.ttfonts import TTFont
         from reportlab.platypus import Paragraph, SimpleDocTemplate, Table, TableStyle
+        from xml.sax.saxutils import escape as xml_escape
         font = "Helvetica"
         for cand_font in ("C:/Windows/Fonts/calibri.ttf", "C:/Windows/Fonts/arial.ttf",
                           "C:/Windows/Fonts/segoeui.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"):
@@ -564,7 +572,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 v = r[key] if r[key] is not None else ""
                 if key in EDITABLE_DATES or key in ("birth_date",):
                     v = _iso_to_bg(v) if v else ""
-                line.append(Paragraph(str(v), st))
+                line.append(Paragraph(xml_escape(str(v)), st))
             data.append(line)
         buf = io.BytesIO()
         doc = SimpleDocTemplate(buf, pagesize=landscape(A3), leftMargin=8 * mm, rightMargin=8 * mm,
@@ -1203,7 +1211,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 img.save(cache, "JPEG", quality=80)
             except Exception:  # noqa: BLE001 - a file that cannot be previewed just shows its name
                 abort(404)
-        resp = send_file(cache, mimetype="image/jpeg", max_age=86400)
+        resp = send_file(cache, mimetype="image/jpeg")
+        resp.headers["Cache-Control"] = "no-store"  # passport previews: no browser/proxy copy after logout
         resp.headers["X-Content-Type-Options"] = "nosniff"
         return resp
 
@@ -1395,7 +1404,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                  case_id)
         tpls = _templates_for_case_type(c["case_type_id"], _case_iso3(case_id))
         if not tpls:
-            return None, ["Няма избрани бланки за този вид случай (Бланки → отметнете вида случай)."]
+            return None, ["Няма избрани бланки за този вид случай (Бланки → отметнете вида случай)."], []
         ctx = build_context(d, case_id)
         stamp = datetime.now()
         rel = Path(str(case_id)) / f"{stamp:%Y-%m-%d_%H%M%S}"
@@ -1430,6 +1439,9 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 errors.append(f"{t['name']}: {exc}")
                 d.execute("INSERT INTO generated_file (generation_id, template_name, error) VALUES (?,?,?)",
                           (gen_id, t["name"], str(exc)))
+        if not made and not errors:
+            # every template was skipped: no file came out, so this is not a success
+            errors.append("няма генериран документ (всички бланки чакат текст при длъжността)")
         pdfs = {}
         if made:
             try:

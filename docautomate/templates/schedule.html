@@ -163,8 +163,8 @@
   <details class="at-pop" id="col-man"><summary>Колони</summary><div class="col-list"></div></details>
   <label class="check" title="Показва/крие колоните, които са само в програмата: локалните дати (виза, пристигане, регистрация, ЛК) и изчислените „Addition info“ колони (дни в статус, забавяне, дни до изтичане)"><input type="checkbox" id="addinfo-toggle" checked> Addition info</label>
   <span class="at-spacer"></span>
-  <a class="btn" href="{{ url_for('schedule_xlsx', **request.args.to_dict()) }}" title="Сваля таблицата с тези филтри като Excel">⬇ Excel</a>
-  <a class="btn" href="{{ url_for('schedule_pdf', **request.args.to_dict()) }}" title="Сваля таблицата с тези филтри като PDF">⬇ PDF</a>
+  <a class="btn" href="{{ url_for('schedule_xlsx', **request.args.to_dict(flat=False)) }}" title="Сваля таблицата с тези филтри като Excel">⬇ Excel</a>
+  <a class="btn" href="{{ url_for('schedule_pdf', **request.args.to_dict(flat=False)) }}" title="Сваля таблицата с тези филтри като PDF">⬇ PDF</a>
 </div>
 <p class="muted small">Кликнете заглавие на дата, за да подредите. Показани: {{ rows|length }}.</p>
 <div id="save-msg" role="status" aria-live="polite" class="save-msg"></div>

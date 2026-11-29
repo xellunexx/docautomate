@@ -113,3 +113,15 @@ def test_zayavlenie_takes_the_agency_details_where_the_client_marked_them(tmp_pa
     assert "Клас професии: " + ctx["position"]["occupation_class"] in text
     rels = Document(str(out)).part.rels.values()
     assert not [r for r in rels if r.is_external and "mailto" in r.target_ref]   # no stale e-mail link
+
+
+def test_leak_gate_sees_a_value_split_over_runs(tmp_path):
+    import docx
+    d = docx.Document()
+    p = d.add_paragraph()
+    p.add_run("Ivan ")
+    p.add_run("Petrov").bold = True
+    out = tmp_path / "split.docx"
+    d.save(str(out))
+    assert "Ivan Petrov" not in dm._package_text(out)        # the raw XML hides it between run tags
+    assert "Ivan Petrov" in dm._package_paragraph_text(out)  # the gate's joined text finds it

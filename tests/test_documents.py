@@ -11,6 +11,7 @@ from docautomate.db import connect
 from test_app import _employer, _id_from
 
 MASTERS = Path(__file__).resolve().parent.parent / "masters"
+REAL_TO_PDF = render.to_pdf   # the autouse fixture below replaces it in every test
 
 
 @pytest.fixture(autouse=True)
@@ -229,6 +230,10 @@ def _pdf(path, pages):
             c.line(72, 700, 300, 700)
         elif kind == "number":                # only a page number in the footer
             c.drawString(290, 30, str(c.getPageNumber()))
+        elif kind == "low":                   # one last body line inside the bottom margin band
+            c.drawString(72, 40, "Last line of the contract")
+        elif kind == "high":                  # one body line inside the top band
+            c.drawString(72, 800, "Signature: ________")
         c.showPage()
     c.save()
     return path
@@ -244,5 +249,42 @@ def test_blank_pages_at_the_end_are_removed_but_not_inside(tmp_path):
     assert render.trim_trailing_blank_pages(drawn) == 0 and len(pdfium.PdfDocument(str(drawn))) == 2
     numbered = _pdf(tmp_path / "numbered.pdf", ["text", "number"])   # empty except its footer page number
     assert render.trim_trailing_blank_pages(numbered) == 1 and len(pdfium.PdfDocument(str(numbered))) == 1
+    for kind in ("low", "high"):                                     # text other than a page number stays
+        edge = _pdf(tmp_path / f"{kind}.pdf", ["text", kind])
+        assert render.trim_trailing_blank_pages(edge) == 0 and len(pdfium.PdfDocument(str(edge))) == 2
     only = _pdf(tmp_path / "only.pdf", ["blank"])                    # the first page is never removed
     assert render.trim_trailing_blank_pages(only) == 0 and len(pdfium.PdfDocument(str(only))) == 1
+
+
+def test_page_number_pattern():
+    for t in ("6", " - 6 - ", "6/7", "Стр. 6 от 7", "Page 2 of 3"):
+        assert render.PAGE_NUMBER_ONLY.match(t), t
+    for t in ("Подпис", "6 юни", "ЕИК 123"):
+        assert not render.PAGE_NUMBER_ONLY.match(t), t
+
+
+def test_failed_trim_keeps_the_pdf(tmp_path, monkeypatch):
+    pdf = _pdf(tmp_path / "a.pdf", ["text", "blank"])
+    monkeypatch.setattr(render, "_convert", lambda files, out: {files[0]: pdf})
+    def boom(_p):
+        raise OSError("disk full")
+    monkeypatch.setattr(render, "trim_trailing_blank_pages", boom)
+    assert REAL_TO_PDF([tmp_path / "a.docx"], tmp_path) == {tmp_path / "a.docx": pdf} and pdf.exists()
+
+
+def test_nothing_generated_is_not_reported_as_success(client, app):
+    eid = _id_from(client.post("/employers/new", data=_employer("ПРАЗНО ООД")))
+    cid = _worker(client, app, eid, "NPL", "3 години")
+    c = _db(app)
+    # only the Обосновка stays switched on, and the position has no text for it
+    c.execute("UPDATE doc_template SET is_active=CASE WHEN name='Обосновка' THEN 1 ELSE 0 END")
+    c.commit()
+    r = client.post(f"/candidates/{cid}/generate", follow_redirects=True)
+    page = r.get_data(as_text=True)
+    assert "няма генериран документ" in page and "Документите са генерирани" not in page
+    c.execute("UPDATE doc_template SET is_active=0")
+    c.commit()
+    case_id = c.execute('SELECT id FROM "case" WHERE candidate_id=?', (cid,)).fetchone()[0]
+    with app.test_request_context():
+        gen_id, errors, skipped = app.generate_case(case_id)    # no template at all: three values, no crash
+    assert gen_id is None and errors and skipped == []

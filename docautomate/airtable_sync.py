@@ -165,9 +165,46 @@ def _log(conn, direction, cid, aid, field="", local="", remote="", message=""):
 
 
 def apply_remote(conn, cid, col, value):
-    """Write one pulled value into the local row without touching updated_at semantics."""
+    """Write one pulled value into the local row. A status change also restarts the status clock and is
+    written to the status history, exactly as a change made in the app (the grid counts days in status)."""
+    if col == "status":
+        old = conn.execute("SELECT status FROM candidate WHERE id=?", (cid,)).fetchone()["status"]
+        if old == value:
+            return
+        conn.execute("UPDATE candidate SET status=?, status_changed_at=datetime('now','localtime'),"
+                     " updated_at=datetime('now','localtime') WHERE id=?", (value, cid))
+        conn.execute("INSERT INTO status_history (candidate_id, old_status, new_status, changed_by)"
+                     " VALUES (?,?,?,?)", (cid, old, value, "Airtable"))
+        return
     conn.execute(f"UPDATE candidate SET {col}=?, updated_at=datetime('now','localtime') WHERE id=?",
                  (value, cid))
+
+
+def _employer_by_name(conn, name):
+    """The employer an Airtable name means: the operator's mapping first, then the name key, else a new one."""
+    key = importer.name_key(name)
+    key = _FIRMA_ALIAS.get(key, key)
+    eid = next((e["id"] for e in conn.execute("SELECT id, name FROM employer")
+                if importer.name_key(e["name"]) == key), None)
+    return eid if eid is not None else importer._get_or_create_employer(conn, name, _NullStats())
+
+
+def _fit_to_employer(conn, cid, title):
+    """After an employer change: the position and the chosen workplace must belong to the new employer.
+    The position is looked up (or added) by the same title under the new employer; a workplace address
+    of the old employer is cleared so the documents fall back to the new employer's addresses."""
+    w = conn.execute("SELECT employer_id, position_id, workplace_address FROM candidate WHERE id=?",
+                     (cid,)).fetchone()
+    eid = w["employer_id"]
+    if w["position_id"]:
+        owner = conn.execute("SELECT employer_id FROM position WHERE id=?", (w["position_id"],)).fetchone()
+        if not owner or owner["employer_id"] != eid:
+            pid = importer._position_for(conn, eid, title, _NullStats()) if eid and title else None
+            apply_remote(conn, cid, "position_id", pid)
+    addr = (w["workplace_address"] or "").strip()
+    if addr and not (eid and conn.execute("SELECT 1 FROM employer_address WHERE employer_id=? AND address=?",
+                                          (eid, addr)).fetchone()):
+        apply_remote(conn, cid, "workplace_address", "")
 
 
 def _pull_record(conn, rec, stats):
@@ -203,12 +240,11 @@ def _pull_record(conn, rec, stats):
             _log(conn, "pull", cid, aid, message="Нов работник, дошъл от Airtable")
             stats["created"] += 1
             cand = conn.execute("SELECT * FROM candidate WHERE id=?", (cid,)).fetchone()
-            _save_snapshot(conn, aid, cid, remote)
-            _pull_extra(conn, cand, rec)
-            return
-        if not cand["airtable_id"]:
-            conn.execute("UPDATE candidate SET airtable_id=? WHERE id=?", (aid, cand["id"]))
-        _log(conn, "pull", cand["id"], aid, message="Свързан със съществуващ запис")
+            # no return here: the merge below (empty snapshot) resolves Фирма, Позиция and Държава
+        else:
+            if not cand["airtable_id"]:
+                conn.execute("UPDATE candidate SET airtable_id=? WHERE id=?", (aid, cand["id"]))
+            _log(conn, "pull", cand["id"], aid, message="Свързан със съществуващ запис")
 
     cid = cand["id"]
     snap = _snapshot(conn, aid)
@@ -242,21 +278,26 @@ def _pull_record(conn, rec, stats):
         elif l_ch and not r_ch:
             dirty_remote = True  # local change still not in Airtable
     # employer / position / country selects: apply pulled names the way the importer does
+    employer_changed = False
     for a, kind in LOOKUP_FIELDS.items():
         name = remote.get(a, "")
-        if not name or _cmp(a, name) == _cmp(a, snap.get(a, "")):
+        if _cmp(a, name) == _cmp(a, snap.get(a, "")):
             continue
         if _cmp(a, local.get(a)) != _cmp(a, snap.get(a, "")):
             continue  # local changed too: the app wins, logged as conflict above
         if _cmp(a, local.get(a)) == _cmp(a, name):
             continue  # already the same employer / position / country, only spelled differently
+        if not name:
+            # cleared in Airtable and unchanged here: clear it here too, like any other field
+            apply_remote(conn, cid, {"employer": "employer_id", "position": "position_id",
+                                     "citizenship": "citizenship_id"}[kind], None)
+            employer_changed |= kind == "employer"
+            stats["applied"] += 1
+            _log(conn, "pull", cid, aid, a, local.get(a), "", "Изчистено в Airtable")
+            continue
         if kind == "employer":
-            key = importer.name_key(name)
-            eid = next((e["id"] for e in conn.execute("SELECT id, name FROM employer")
-                        if importer.name_key(e["name"]) == key), None)
-            if eid is None:
-                eid = importer._get_or_create_employer(conn, name, _NullStats())
-            apply_remote(conn, cid, "employer_id", eid)
+            apply_remote(conn, cid, "employer_id", _employer_by_name(conn, name))
+            employer_changed = True
         elif kind == "position":
             eid = conn.execute("SELECT employer_id FROM candidate WHERE id=?", (cid,)).fetchone()["employer_id"]
             if eid:
@@ -267,7 +308,8 @@ def _pull_record(conn, rec, stats):
             c = find_country(conn, name)
             if c:
                 apply_remote(conn, cid, "citizenship_id", c["id"])
-    conn.commit()
+    if employer_changed:
+        _fit_to_employer(conn, cid, remote.get("Позиция") or local.get("Позиция", ""))
     cand = conn.execute("SELECT * FROM candidate WHERE id=?", (cid,)).fetchone()
     _pull_extra(conn, cand, rec)
     # snapshot = what Airtable holds now: pulled values match local, local winners and
@@ -312,6 +354,7 @@ def pull(conn) -> dict:
     for rec in records:
         try:
             _pull_record(conn, rec, stats)
+            conn.commit()   # one record = one transaction: worker, lookups, extras and snapshot together
         except Exception as exc:  # noqa: BLE001
             conn.rollback()
             _log(conn, "error", None, rec.get("_id"), message=f"pull запис: {exc}")

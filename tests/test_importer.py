@@ -303,3 +303,12 @@ def test_unknown_status_becomes_new_and_extra_columns_go_to_notes(tmp_path):
     assert s.status_unknown == {"Подаден за апостил": 1}
     hist = conn.execute("SELECT new_status FROM status_history WHERE candidate_id=?", (r["id"],)).fetchall()
     assert [h[0] for h in hist] == ["Нов"]
+
+
+def test_one_new_employer_for_two_spellings_in_one_file(tmp_path):
+    conn = _db(tmp_path)
+    rows = [["Първи Тест", "", "", "XX0000011", "", "ALFA OOD", "", "", "", "", "", ""],
+            ["Втори Тест", "", "", "XX0000012", "", "АЛФА ООД", "", "", "", "", "", ""]]
+    s = importer.import_records(conn, importer.read_csv(_csv(tmp_path, rows)))
+    assert s.employers_new == 1
+    assert conn.execute("SELECT count(DISTINCT employer_id) FROM candidate").fetchone()[0] == 1

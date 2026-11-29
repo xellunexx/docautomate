@@ -180,6 +180,22 @@ def _package_text(path: Path) -> str:
                                        if n.endswith((".xml", ".rels"))))
 
 
+def _package_paragraph_text(path: Path) -> str:
+    """Every paragraph of every XML part as the reader sees it: the text of its runs joined, so a value
+    split over runs ("Ivan " + "Petrov") is found as one string. One paragraph per line."""
+    import html
+    import zipfile
+    paras = []
+    with zipfile.ZipFile(path) as z:
+        for n in z.namelist():
+            if not n.endswith(".xml"):
+                continue
+            xml = z.read(n).decode("utf-8", "ignore")
+            for body in re.findall(r"<w:p[ >].*?</w:p>", xml, flags=re.S):
+                paras.append(html.unescape("".join(re.findall(r"<w:t(?:\s[^>]*)?>([^<]*)</w:t>", body))))
+    return "\n".join(paras)
+
+
 def layout_signature(doc) -> dict:
     """Formatting fingerprint without any text: page, margins, and per paragraph the alignment,
     list membership, indents, spacing and the sequence of run formats (bold/italic/size/font)."""
@@ -250,8 +266,10 @@ def derive(spec_path: Path, reference: Path) -> Path:
     # gate: none of her data values may survive ANYWHERE in the master package - visible text, link
     # targets, document properties (personal data never enters the repo)
     master_text = _package_text(out)
+    para_text = _package_paragraph_text(out)   # the same text with runs joined: a split name is still found
     # (dotted blanks like "……" are not data: only values with a letter or digit are checked)
-    leaked = [v for v in removed_values if len(v) > 3 and any(ch.isalnum() for ch in v) and v in master_text]
+    leaked = [v for v in removed_values if len(v) > 3 and any(ch.isalnum() for ch in v)
+              and (v in master_text or v in para_text)]
     if leaked:
         import html
         import zipfile
