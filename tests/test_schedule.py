@@ -105,12 +105,12 @@ def test_schedule_page_colours_filters_groups_and_sorts(client, app):
     assert "Testova Anna" in html and "Second Worker" not in html
     html = client.get("/schedule?status=Нов").data.decode()
     assert "Second Worker" in html and "Testova Anna" not in html
-    html = client.get("/schedule?sort=filed_date&dir=desc").data.decode()
+    html = client.get("/schedule?sort=filed_date&dir=desc&group=none").data.decode()
     assert html.index("Second Worker") < html.index("Testova Anna")
-    html = client.get("/schedule?sort=filed_date&dir=asc").data.decode()
+    html = client.get("/schedule?sort=filed_date&dir=asc&group=none").data.decode()
     assert html.index("Testova Anna") < html.index("Second Worker")
     html = client.get("/schedule?group=status").data.decode()
-    body = html[html.index('class="group-head"'):]
+    body = html[html.index('class="grp-head"'):]
     assert body.index("Нов") < body.index("Подаден Миграция")
     assert client.get("/schedule?group=contact").status_code == 200
 
@@ -133,3 +133,55 @@ def test_old_free_text_status_is_kept_in_notes(tmp_path):
     assert [r["status"] for r in rows] == ["Работещ", "Нов", "Нов"]
     assert "Стар статус: чака документи" in rows[1]["notes"]
     assert all(r["status_changed_at"] for r in rows)
+
+
+def test_excel_export_has_real_dates(client, app):
+    import io
+    import zipfile
+    from docautomate.db import connect
+    from pathlib import Path
+    c = connect(Path(app.config["DATABASE"]))
+    c.execute("INSERT INTO candidate (name_cyr, name_lat, filed_date) VALUES ('Дата Тест', 'Data Test', '2026-10-28')")
+    c.commit()
+    r = client.get("/schedule.xlsx")
+    assert r.status_code == 200
+    sheet = zipfile.ZipFile(io.BytesIO(r.data)).read("xl/worksheets/sheet1.xml").decode()
+    assert ">46323<" in sheet          # 28.10.2026 stored as an Excel date number, not as text
+
+
+def test_grid_is_grouped_by_status_by_default_with_chips_and_a_record_card(client, app):
+    import io
+    from docautomate.db import connect
+    from pathlib import Path
+    from PIL import Image
+    c = connect(Path(app.config["DATABASE"]))
+    cid = c.execute("INSERT INTO candidate (name_cyr, name_lat, status) VALUES ('Карта Тест', 'Karta Test', 'Нов')").lastrowid
+    c.commit()
+    html = client.get("/schedule").get_data(as_text=True)
+    assert 'class="grp-head"' in html and 'class="pill"' in html and 'data-card="%d"' % cid in html
+    assert "background:#ffeab6" in html                               # „Нов“ in her Airtable colour
+    assert 'class="grp-head"' not in client.get("/schedule?group=none").get_data(as_text=True)
+    # a passport photo uploaded for the worker appears as a thumbnail on the card
+    buf = io.BytesIO(); Image.new("RGB", (800, 1000), "white").save(buf, "JPEG"); buf.seek(0)
+    client.post(f"/attachments/worker/{cid}/passport", data={"files": [(buf, "pasport.jpg")]},
+                content_type="multipart/form-data")
+    card = client.get(f"/schedule/{cid}/card").get_data(as_text=True)
+    aid = c.execute("SELECT id FROM attachment WHERE owner_id=?", (cid,)).fetchone()[0]
+    assert "Карта Тест" in card and f"/attachments/{aid}/thumb" in card
+    t = client.get(f"/attachments/{aid}/thumb")
+    assert t.status_code == 200 and t.mimetype == "image/jpeg"
+    assert max(Image.open(io.BytesIO(t.data)).size) <= 480
+
+
+def test_uploaded_html_is_downloaded_not_opened(client, app):
+    import io
+    from docautomate.db import connect
+    from pathlib import Path
+    c = connect(Path(app.config["DATABASE"]))
+    cid = c.execute("INSERT INTO candidate (name_cyr, name_lat) VALUES ('Файл Тест', 'File Test')").lastrowid
+    c.commit()
+    client.post(f"/attachments/worker/{cid}/documents", data={"files": [(io.BytesIO(b"<script>x</script>"), "x.html")]},
+                content_type="multipart/form-data")
+    aid = c.execute("SELECT id FROM attachment WHERE owner_id=?", (cid,)).fetchone()[0]
+    r = client.get(f"/attachments/{aid}")
+    assert r.headers["Content-Disposition"].startswith("attachment") and r.headers["X-Content-Type-Options"] == "nosniff"

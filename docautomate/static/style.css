@@ -507,3 +507,36 @@ td.run-cell { white-space: nowrap; } td.run-cell form { display: block; margin-t
 details.extra-fields { grid-column: 1 / -1; border: 1px dashed var(--line); border-radius: var(--r-sm); padding: 8px 12px; }
 details.extra-fields > summary { cursor: pointer; font-weight: 600; color: var(--ink-2); }
 details.extra-fields .grid-form.inner { margin-top: 10px; }
+
+/* differences with Airtable: super user only, folded */
+.sync-diff { margin: 8px 0 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); }
+.sync-diff summary { cursor: pointer; }
+.sync-diff table { margin: 8px 0; }
+
+/* Справки, Airtable-like: chips, group rows, record card */
+.pill { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: .82rem; line-height: 1.5;
+  white-space: nowrap; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+.pill-sel { border-radius: 999px; border: 0; padding: 2px 8px; font-size: .82rem; }
+.agrid .grp-head td { background: var(--sunken); position: sticky; left: 0; padding: 8px 10px; font-size: .85rem; }
+.agrid .grp-label { color: var(--muted); font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; margin-right: 4px; }
+.agrid .grp-n { color: var(--muted); margin-left: 6px; }
+.agrid .grp-toggle { border: 0; background: none; cursor: pointer; font-size: .9rem; width: 1.6em; }
+.agrid .expand { border: 0; background: none; cursor: pointer; color: var(--muted); padding: 0 6px 0 0; font-size: .95rem; }
+.agrid .expand:hover, .agrid .expand:focus-visible { color: var(--accent); }
+.card-dialog { width: min(820px, 94vw); max-height: 88vh; border: 1px solid var(--line); border-radius: 12px; padding: 0; }
+.card-dialog::backdrop { background: rgba(20, 22, 30, .35); }
+.card-head { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px;
+  border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--surface); }
+.card-body { padding: 12px 16px 16px; overflow: auto; }
+.card-fields { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0 0 12px; }
+.card-fields dt { color: var(--muted); font-size: .85rem; }
+.card-fields dd { margin: 0; }
+.thumbs { display: flex; flex-wrap: wrap; gap: 10px; }
+.thumb { display: flex; flex-direction: column; width: 150px; text-decoration: none; color: var(--ink); }
+.thumb img { width: 150px; height: 190px; object-fit: contain; background: var(--sunken); border: 1px solid var(--line); border-radius: 6px; }
+.thumb-file { width: 150px; height: 190px; display: grid; place-items: center; background: var(--sunken);
+  border: 1px solid var(--line); border-radius: 6px; font-weight: 700; color: var(--muted); }
+.thumb-name { font-size: .75rem; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agrid select.pill-sel { width: auto; min-width: 0; height: auto; padding: 2px 24px 2px 10px; font-weight: 500; }
+.agrid td[data-col="name_cyr"] a, .agrid td[data-col="ref"] a { text-decoration: none; }
+.agrid td[data-col="name_cyr"] a:hover, .agrid td[data-col="ref"] a:hover { text-decoration: underline; }

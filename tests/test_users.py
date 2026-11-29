@@ -110,7 +110,7 @@ def test_assigned_only_active_users_and_shown_in_schedule(client, app):
     assert "Testova Anna" in html
     assert "Testova Anna" not in client.get("/schedule?assigned=-").data.decode()
     html = client.get("/schedule?group=assigned").data.decode()
-    assert 'class="group-head">Ивана Колева' in html
+    assert 'class="grp-head"' in html and ">Ивана Колева</span>" in html   # group row with the name as a chip
     client.post(f"/schedule/{cid}", json={"assigned_user_id": ""})
     assert c.execute("SELECT assigned_user_id FROM candidate WHERE id=?", (cid,)).fetchone()[0] is None
     assert "Без отговорник" in client.get("/schedule?group=assigned").data.decode()

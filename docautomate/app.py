@@ -233,6 +233,13 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
     def _globals():
         return {"GENDER": dict(forms.GENDER), "now": datetime.now(), "VISA_TYPES": dbm.VISA_TYPES}
 
+    @app.template_filter("chip")
+    def _chip(value, kind=""):
+        """style="..." for a coloured chip (Airtable-like select colours)."""
+        from markupsafe import Markup
+        bg = sched.chip_color(value, kind)
+        return Markup(f'style="background:{bg};color:{sched.chip_ink(bg)}"') if bg else ""
+
     @app.template_filter("bgdate")
     def _bgdate(v):
         from .grammar import fmt_date
@@ -348,7 +355,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         f_status = request.args.get("status", "").strip()
         f_delay = request.args.get("delay", "").strip()
         f_assigned = request.args.get("assigned", "").strip()
-        group = request.args.get("group", "")
+        # like the client's Airtable view: grouped by status unless the user chose otherwise ("none" = flat)
+        group = request.args.get("group", "status")
         sort = request.args.get("sort", "")
         desc = request.args.get("dir") == "desc"
         sql = ("SELECT ca.*, co.name AS citizenship, e.name AS employer, p.title AS position,"
@@ -417,6 +425,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             users=auth.active_users(),
             employers=d.execute("SELECT id, name FROM employer ORDER BY name").fetchall(),
             statuses=sched.ALL_STATUSES, main_statuses=sched.STATUSES, date_fields=sched.DATE_FIELDS,
+            chip_colors={"status": {v: sched.chip_color(v, "status") for v in sched.ALL_STATUSES},
+                         "visa": {v: sched.chip_color(v, "visa") for v in dbm.VISA_TYPES}},
             attach_groups=dbm.WORKER_ATTACHMENTS, files=_worker_files(d),
             visa_types=dbm.VISA_TYPES,
             extras={x["r"]["id"]: json.loads(x["r"]["airtable_extra"] or "{}") for x in rows},
@@ -424,6 +434,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             last_sync=airtable_sync.last_sync(d))
 
     @app.post("/schedule/sync")
+    @auth.super_required
     def schedule_sync_now():
         """Manual two-way sync: pull Airtable changes, then push every dirty local row."""
         if not airtable_sync.enabled():
@@ -442,6 +453,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         return redirect(url_for("schedule"))
 
     @app.post("/schedule/sync/ack")
+    @auth.super_required
     def schedule_sync_ack():
         airtable_sync.ack_conflicts(get_db())
         return redirect(url_for("schedule"))
@@ -500,6 +512,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         ws = wb.add_worksheet("Справки")
         head = wb.add_format({"bold": True, "bg_color": "#F0F1F5", "border": 1, "valign": "vcenter"})
         cell = wb.add_format({"border": 1, "valign": "top", "text_wrap": True})
+        date_cell = wb.add_format({"border": 1, "valign": "top", "num_format": "dd.mm.yyyy"})
         for j, (_, label) in enumerate(cols):
             ws.write(0, j, label, head)
             ws.set_column(j, j, 4 if label == "№" else 16)
@@ -508,7 +521,12 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             for j, (key, _) in enumerate(cols):
                 v = r[key] if r[key] is not None else ""
                 if key in EDITABLE_DATES or key in ("birth_date",):
-                    v = _iso_to_bg(v) if v else ""
+                    # a real Excel date (sorts and filters as a date), shown dd.mm.yyyy
+                    try:
+                        ws.write_datetime(i, j, datetime.strptime(str(v)[:10], "%Y-%m-%d"), date_cell)
+                    except ValueError:
+                        ws.write(i, j, v, cell)
+                    continue
                 ws.write(i, j, v, cell)
         ws.freeze_panes(1, 2)
         wb.close()
@@ -580,6 +598,23 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         auth.log("update", "candidate", cid, auth.record_label("candidate", row), "status", row["status"], new_status)
         d.commit()
         return True
+
+    THUMB_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".pdf"}
+
+    @app.get("/schedule/<int:cid>/card")
+    def schedule_card(cid):
+        """The record card of the grid (⤢): main data and the worker's files, passport photos first."""
+        d = get_db()
+        r = _one("SELECT ca.*, co.name AS citizenship, e.name AS employer, p.title AS position FROM candidate ca"
+                 " LEFT JOIN country co ON co.id=ca.citizenship_id LEFT JOIN employer e ON e.id=ca.employer_id"
+                 " LEFT JOIN position p ON p.id=ca.position_id WHERE ca.id=?", cid)
+        files = {}
+        for a in d.execute("SELECT id, category, original_name FROM attachment WHERE owner_type='worker'"
+                           " AND owner_id=? ORDER BY uploaded_at, id", (cid,)):
+            files.setdefault(a["category"], []).append(
+                {"id": a["id"], "original_name": a["original_name"],
+                 "thumb": Path(a["original_name"]).suffix.lower() in THUMB_EXT})
+        return render_template("_card.html", r=r, files=files, categories=dbm.WORKER_ATTACHMENTS)
 
     @app.post("/schedule/<int:cid>")
     def schedule_update(cid):
@@ -1127,11 +1162,50 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         flash(f"Работодателят {label} е изтрит. Записът остава в историята на промените.", "ok")
         return redirect(url_for("employers"))
 
+    # files the browser may show in place; anything else (HTML, SVG, Office...) is downloaded, so an uploaded
+    # file can never run as a page on this address
+    INLINE_TYPES = {".pdf", ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".txt"}
+
     @app.get("/attachments/<int:aid>")
     def attachment_get(aid):
         a = _one("SELECT * FROM attachment WHERE id=?", aid)
-        return send_file(Path(dbm.data_dir()) / "attachments" / a["stored_name"],
-                         download_name=a["original_name"], as_attachment=request.args.get("dl") == "1")
+        inline = Path(a["original_name"]).suffix.lower() in INLINE_TYPES and request.args.get("dl") != "1"
+        resp = send_file(Path(dbm.data_dir()) / "attachments" / a["stored_name"],
+                         download_name=a["original_name"], as_attachment=not inline)
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        return resp
+
+    @app.get("/attachments/<int:aid>/thumb")
+    def attachment_thumb(aid):
+        """Small preview for the record card: photos scaled down, PDFs from their first page. Cached."""
+        a = _one("SELECT * FROM attachment WHERE id=?", aid)
+        src = Path(dbm.data_dir()) / "attachments" / a["stored_name"]
+        cache = Path(dbm.data_dir()) / "thumbs" / f"{aid}.jpg"
+        if not cache.exists():
+            ext = Path(a["original_name"]).suffix.lower()
+            try:
+                from PIL import Image
+                if ext == ".pdf":
+                    import pypdfium2 as pdfium
+                    doc = pdfium.PdfDocument(str(src))
+                    try:
+                        page = doc[0]
+                        img = page.render(scale=480 / max(page.get_size())).to_pil()
+                    finally:
+                        doc.close()
+                elif ext in THUMB_EXT:
+                    img = Image.open(src)
+                else:
+                    abort(404)
+                img = img.convert("RGB")
+                img.thumbnail((480, 480))
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                img.save(cache, "JPEG", quality=80)
+            except Exception:  # noqa: BLE001 - a file that cannot be previewed just shows its name
+                abort(404)
+        resp = send_file(cache, mimetype="image/jpeg", max_age=86400)
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        return resp
 
     @app.post("/attachments/<int:aid>/delete")
     def attachment_delete(aid):

@@ -122,3 +122,45 @@ def addition_info(row, today: date | None = None) -> dict:
         "residence_days": rd,
         "residence_band": residence_band(rd),
     }
+
+
+# ---------------------------------------------------------------- Airtable-like colour chips (Справки)
+# Airtable's light palette (approximate hex values of its select-option colours). Statuses and visa types use
+# the colours of the client's own Airtable base; other values (company, country, position) get a stable colour
+# from their name, so the same company always has the same colour.
+AT_PALETTE = {
+    "blueLight2": "#cfdfff", "cyanLight2": "#d0f0fd", "tealLight2": "#c2f5e9", "greenLight2": "#d1f7c4",
+    "yellowLight2": "#ffeab6", "orangeLight2": "#fee2d5", "redLight2": "#ffdce5", "pinkLight2": "#ffdaf6",
+    "purpleLight2": "#ede2fe", "grayLight2": "#eeeeee",
+    "blueLight1": "#9cc7ff", "orangeLight1": "#ffa981", "redBright": "#f82b60",
+}
+STATUS_COLOR = {
+    "Нов": "yellowLight2", "Изпратен легализация": "blueLight2", "Готови документи": "tealLight2",
+    "Подаден Миграция": "cyanLight2", "Подаден АЗ": "blueLight2", "Получено разрешение": "orangeLight1",
+    "Интервю за виза": "orangeLight2", "Преминал интервю": "redLight2", "Получена виза": "grayLight2",
+    "Пристигане България": "purpleLight2", "Работещ": "greenLight2", "Отказ": "redBright",
+    "Уволнен": "cyanLight2", "Избягал": "tealLight2",
+}
+VISA_COLOR = {"3 години": "greenLight2", "1 година": "blueLight2", "Удължаване": "cyanLight2",
+              "3 месеца": "tealLight2"}
+_ROTATION = ("blueLight2", "cyanLight2", "tealLight2", "greenLight2", "yellowLight2", "orangeLight2",
+             "redLight2", "pinkLight2", "purpleLight2", "grayLight2")
+
+
+def chip_color(value, kind: str = "") -> str:
+    """Background colour (hex) for a value shown as a chip."""
+    if not value:
+        return ""
+    if kind == "status" and value in STATUS_COLOR:
+        name = STATUS_COLOR[value]
+    elif kind == "visa" and value in VISA_COLOR:
+        name = VISA_COLOR[value]
+    else:
+        import zlib
+        name = _ROTATION[zlib.crc32(str(value).encode("utf-8")) % len(_ROTATION)]
+    return AT_PALETTE[name]
+
+
+def chip_ink(bg: str) -> str:
+    """Text colour that stays readable on the chip (white only on the strong red)."""
+    return "#ffffff" if bg == AT_PALETTE["redBright"] else "#1d1f25"

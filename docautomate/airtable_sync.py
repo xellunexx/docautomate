@@ -77,6 +77,8 @@ def _norm(v):
     return str(v)
 
 
+LATIN_FIELDS = {"Име лат", "Номер паспорт"}
+_LOOKALIKE = str.maketrans("АаВЕеКМНОоРрСсТХхуІі", "AaBEeKMHOoPpCcTXxyIi")
 _INVISIBLE = dict.fromkeys(map(ord, "​‌‍‎‏‪‫‬‭‮⁦⁧⁨⁩﻿"))
 
 
@@ -87,6 +89,8 @@ def _cmp(field, v) -> str:
     differences in spacing (a non-breaking space equals a space)."""
     s = _norm(v).translate(_INVISIBLE).replace("\xa0", " ")
     s = " ".join(s.split())
+    if field in LATIN_FIELDS:
+        s = s.translate(_LOOKALIKE)    # a Cyrillic "с" typed into a Latin name is the same letter on paper
     if field in LOOKUP_FIELDS:
         k = importer.name_key(s)
         return _FIRMA_ALIAS.get(k, k) if field == "Фирма" else k

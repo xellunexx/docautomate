@@ -146,3 +146,62 @@ def test_aliases_are_read_from_the_map_file_next_to_the_database(tmp_path):
         assert airtable_sync.load_employer_aliases(conn) == {"siynstareood": "siinstareood"}
     finally:
         airtable_sync.load_employer_aliases(conn, {})
+
+
+def test_cyrillic_lookalike_in_a_latin_name_is_not_a_difference(tmp_path):
+    conn = _db(tmp_path)
+    conn.execute("INSERT INTO candidate (name_cyr, name_lat, airtable_id) VALUES ('Име', 'Ugli Uglic', 'recL')")
+    conn.commit()
+    s = _stats()
+    airtable_sync._pull_record(conn, {"_id": "recL", "Име": "Име", "Име лат": "Ugli Uglic".replace("c", "с")}, s)
+    assert s["conflicts"] == 0
+
+
+def test_only_the_super_user_reads_airtable_and_sees_the_differences(app, client, monkeypatch):
+    from conftest import make_user
+    monkeypatch.setenv("AIRTABLE_TOKEN", "fake-token")
+    monkeypatch.setattr(airtable_sync, "pull", lambda d: {"applied": 0, "conflicts": 0, "created": 0, "errors": 0})
+    make_user(app, "plain", is_super=False)
+    plain = app.test_client()
+    plain.post("/login", data={"username": "plain", "password": "parola-123"})
+    assert plain.post("/schedule/sync").status_code == 403
+    assert plain.post("/schedule/sync/ack").status_code == 403
+    page = plain.get("/schedule").get_data(as_text=True)
+    assert "Прочети от Airtable" not in page and "Разлики с Airtable" not in page
+    assert "Прочети от Airtable" in client.get("/schedule").get_data(as_text=True)    # the super user sees it
+
+
+def test_file_import_copies_once_reads_only_and_logs(tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("iaf", __import__("pathlib").Path(__file__).resolve().parent.parent
+                                                  / "scripts" / "import_airtable_files.py")
+    iaf = importlib.util.module_from_spec(spec); spec.loader.exec_module(iaf)
+    conn = _db(tmp_path)
+    conn.row_factory = __import__("sqlite3").Row
+    from docautomate import auth
+    auth.init(conn)
+    cid = conn.execute("INSERT INTO candidate (name_cyr, airtable_id) VALUES ('Файлов', 'recF')").lastrowid
+    conn.commit()
+
+    class Resp:
+        content = b"%PDF-1.4 test"
+        def raise_for_status(self): pass
+
+    class ReadOnly:
+        def __init__(self): self.methods = []
+        def get(self, url, **k): self.methods.append("GET"); return Resp()
+        def post(self, *a, **k): raise AssertionError("write attempted")
+        patch = put = delete = post
+
+    recs = [{"_id": "recF", "Паспорт и свидетелство": [{"id": "attX", "url": "https://example/x", "filename": "pas.pdf", "size": 13}],
+             "Документи": [{"id": "attY", "url": "https://example/y", "filename": "doc.pdf"}]},
+            {"_id": "recNone", "Паспорт и свидетелство": [{"id": "attZ", "url": "https://example/z", "filename": "z.pdf"}]}]
+    s = ReadOnly()
+    st = iaf.import_files(conn, recs, tmp_path, {"passport"}, s)
+    assert st["copied"] == 1 and st["no_worker"] == 1 and s.methods == ["GET"]          # passport only, read only
+    row = conn.execute("SELECT * FROM attachment").fetchone()
+    assert row["owner_id"] == cid and row["category"] == "passport" and row["original_name"] == "pas.pdf"
+    assert (tmp_path / "attachments" / row["stored_name"]).read_bytes() == b"%PDF-1.4 test"
+    assert conn.execute("SELECT count(*) FROM audit_log WHERE entity='attachment'").fetchone()[0] == 1
+    st2 = iaf.import_files(conn, recs, tmp_path, {"passport"}, s)                       # second run: nothing new
+    assert st2["copied"] == 0 and st2["skipped_existing"] == 1

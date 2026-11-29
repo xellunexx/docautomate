@@ -8,7 +8,53 @@
 {% macro chips(names) -%}
 {% if names %}<span class="att" title="{{ names|join('\n') }}"><span class="att-name">{{ names[0] }}</span>{% if names|length > 1 %}<span class="att-n">+{{ names|length - 1 }}</span>{% endif %}</span>{% else %}<span class="att-empty">+</span>{% endif %}
 {%- endmacro %}
-{% macro table(items) -%}
+{% macro row(x) -%}{% set r = x.r %}{% set i = x.info %}{% set ex = extras[r.id] %}
+  <tr data-id="{{ r.id }}">
+    <td data-col="ref" class="fz fz1 num"><a href="{{ url_for('candidate', cid=r.id) }}" title="Отваря профила на работника">{{ r.ref_no }}</a></td>
+    <td data-col="name_cyr" class="fz fz2"><button type="button" class="expand" data-card="{{ r.id }}" title="Отваря картата на работника (данни и снимки от паспорта)" aria-label="Карта на {{ r.name_cyr }}">⤢</button><a href="{{ url_for('candidate', cid=r.id) }}" title="Отваря профила на работника">{{ r.name_cyr }}</a></td>
+    <td data-col="name_lat">{{ r.name_lat }}</td>
+    <td data-col="employer">{% if r.employer %}<span class="pill" {{ r.employer|chip }}>{{ r.employer }}</span>{% endif %}</td>
+    <td data-col="citizenship">{% if r.citizenship %}<span class="pill" {{ r.citizenship|chip }}>{{ r.citizenship }}</span>{% endif %}</td>
+    <td data-col="position">{% if r.position %}<span class="pill" {{ r.position|chip }}>{{ r.position }}</span>{% endif %}</td>
+    <td data-col="status"><select class="cell status-sel pill-sel delay-{{ i.delay or 'none' }}" data-field="status" data-kind="status" {{ r.status|chip('status') }} aria-label="Статус на {{ r.name_cyr }}"
+         title="{{ 'Забавяне: ' ~ i.days_in_status ~ ' дни в този статус' if i.delay else 'Статусът се сменя само ръчно' }}">
+      {% for s in statuses %}<option {{ 'selected' if r.status == s }}>{{ s }}</option>{% endfor %}
+      {% if r.status not in statuses %}<option selected>{{ r.status }}</option>{% endif %}
+    </select></td>
+    <td data-col="visa_type"><select class="cell visa-sel pill-sel" data-field="visa_type" data-kind="visa" {{ r.visa_type|chip('visa') }} aria-label="Тип виза">
+      <option value="">—</option>
+      {% for v in visa_types %}<option {{ 'selected' if r.visa_type == v }}>{{ v }}</option>{% endfor %}
+      {% if r.visa_type not in visa_types and r.visa_type %}<option selected>{{ r.visa_type }}</option>{% endif %}
+    </select></td>
+    <td data-col="contact"><input class="cell" data-field="contact" value="{{ r.contact }}" aria-label="Контакт"></td>
+    <td data-col="assigned"><select class="cell" data-field="assigned_user_id" aria-label="Assigned">
+      <option value="">Без отговорник</option>
+      {% for u in users %}<option value="{{ u.id }}" {{ 'selected' if r.assigned_user_id == u.id }}>{{ u.full_name or u.username }}</option>{% endfor %}
+    </select></td>
+    <td data-col="in_no"><input class="cell" data-field="in_no" value="{{ r.in_no }}" aria-label="Входящ номер"></td>
+    <td data-col="filed_date"><input class="cell date" data-field="filed_date" value="{{ r.filed_date|bgdate }}" placeholder="дд.мм.гггг"></td>
+    <td data-col="permit_date"><input class="cell date" data-field="permit_date" value="{{ r.permit_date|bgdate }}" placeholder="дд.мм.гггг"></td>
+    <td data-col="visa_interview_date"><input class="cell date" data-field="visa_interview_date" value="{{ r.visa_interview_date|bgdate }}" placeholder="дд.мм.гггг"></td>
+    <td data-col="ticket_date"><input class="cell date" data-field="ticket_date" value="{{ r.ticket_date|bgdate }}" placeholder="дд.мм.гггг"></td>
+    <td data-col="residence_until"><input class="cell date" data-field="residence_until" value="{{ r.residence_until|bgdate }}" placeholder="дд.мм.гггг"></td>
+    <td data-col="birth_date">{{ r.birth_date|bgdate }}</td>
+    <td data-col="passport_no">{{ r.passport_no }}</td>
+    {% for key, label in attach_cols %}<td data-col="att_{{ key }}">{{ chips(files.get(r.id, {}).get(key, [])) }}</td>{% endfor %}
+    <td data-col="att_appform" class="ro">{{ chips(ex.get('Application form', [])) }}</td>
+    <td data-col="ai_summary" class="ro ai">{{ ex.get('Резюме', '') }}</td>
+    <td data-col="ai_title" class="ro ai">{{ ex.get('Заглавие', '') }}</td>
+    <td data-col="ai_structure" class="ro ai">{{ ex.get('Структура Интервю виза', '') }}</td>
+    <td data-col="visa_date" class="appcol"><input class="cell date" data-field="visa_date" value="{{ r.visa_date|bgdate }}" placeholder="дд.мм.гггг"></td>
+    <td data-col="arrival_date" class="appcol"><input class="cell date" data-field="arrival_date" value="{{ r.arrival_date|bgdate }}" placeholder="дд.мм.гггг"></td>
+    <td data-col="migration_reg_date" class="appcol"><input class="cell date" data-field="migration_reg_date" value="{{ r.migration_reg_date|bgdate }}" placeholder="дд.мм.гггг"></td>
+    <td data-col="lk_submit_date" class="appcol"><input class="cell date" data-field="lk_submit_date" value="{{ r.lk_submit_date|bgdate }}" placeholder="дд.мм.гггг"></td>
+    <td data-col="lk_pickup_date" class="appcol"><input class="cell date" data-field="lk_pickup_date" value="{{ r.lk_pickup_date|bgdate }}" placeholder="дд.мм.гггг"></td>
+    <td data-col="days" class="appcol num" data-out="days">{{ i.days_in_status if i.days_in_status is not none }}</td>
+    <td data-col="delay" class="appcol" data-out="delay">{% if i.delay %}<span class="tag delay-{{ i.delay }}">{{ 'червено' if i.delay == 'red' else 'оранжево' }}</span>{% endif %}</td>
+    <td data-col="res" class="appcol num" data-out="res">{% if i.residence_days is not none %}<span class="res-{{ i.residence_band }}">{{ i.residence_days }}</span>{% endif %}</td>
+  </tr>
+{%- endmacro %}
+{% macro table(rows, groups, group_label) -%}
 <table class="agrid">
   <thead><tr>
     <th data-col="ref" class="fz fz1 num">№</th>
@@ -43,55 +89,14 @@
     <th data-col="delay" class="appcol">Забавяне</th>
     <th data-col="res" class="appcol num">Дни до изтичане</th>
   </tr></thead>
-  <tbody>
-  {% for x in items %}{% set r = x.r %}{% set i = x.info %}{% set ex = extras[r.id] %}
-  <tr data-id="{{ r.id }}">
-    <td data-col="ref" class="fz fz1 num"><a href="{{ url_for('candidate', cid=r.id) }}" title="Отваря профила на работника">{{ r.ref_no }}</a></td>
-    <td data-col="name_cyr" class="fz fz2"><a href="{{ url_for('candidate', cid=r.id) }}" title="Отваря профила на работника">{{ r.name_cyr }}</a></td>
-    <td data-col="name_lat">{{ r.name_lat }}</td>
-    <td data-col="employer">{{ r.employer or '' }}</td>
-    <td data-col="citizenship">{{ r.citizenship or '' }}</td>
-    <td data-col="position">{{ r.position or '' }}</td>
-    <td data-col="status"><select class="cell status-sel delay-{{ i.delay or 'none' }}" data-field="status" aria-label="Статус на {{ r.name_cyr }}"
-         title="{{ 'Забавяне: ' ~ i.days_in_status ~ ' дни в този статус' if i.delay else 'Статусът се сменя само ръчно' }}">
-      {% for s in statuses %}<option {{ 'selected' if r.status == s }}>{{ s }}</option>{% endfor %}
-      {% if r.status not in statuses %}<option selected>{{ r.status }}</option>{% endif %}
-    </select></td>
-    <td data-col="visa_type"><select class="cell visa-sel" data-field="visa_type" aria-label="Тип виза">
-      <option value="">—</option>
-      {% for v in visa_types %}<option {{ 'selected' if r.visa_type == v }}>{{ v }}</option>{% endfor %}
-      {% if r.visa_type not in visa_types and r.visa_type %}<option selected>{{ r.visa_type }}</option>{% endif %}
-    </select></td>
-    <td data-col="contact"><input class="cell" data-field="contact" value="{{ r.contact }}" aria-label="Контакт"></td>
-    <td data-col="assigned"><select class="cell" data-field="assigned_user_id" aria-label="Assigned">
-      <option value="">Без отговорник</option>
-      {% for u in users %}<option value="{{ u.id }}" {{ 'selected' if r.assigned_user_id == u.id }}>{{ u.full_name or u.username }}</option>{% endfor %}
-    </select></td>
-    <td data-col="in_no"><input class="cell" data-field="in_no" value="{{ r.in_no }}" aria-label="Входящ номер"></td>
-    <td data-col="filed_date"><input class="cell date" data-field="filed_date" value="{{ r.filed_date|bgdate }}" placeholder="дд.мм.гггг"></td>
-    <td data-col="permit_date"><input class="cell date" data-field="permit_date" value="{{ r.permit_date|bgdate }}" placeholder="дд.мм.гггг"></td>
-    <td data-col="visa_interview_date"><input class="cell date" data-field="visa_interview_date" value="{{ r.visa_interview_date|bgdate }}" placeholder="дд.мм.гггг"></td>
-    <td data-col="ticket_date"><input class="cell date" data-field="ticket_date" value="{{ r.ticket_date|bgdate }}" placeholder="дд.мм.гггг"></td>
-    <td data-col="residence_until"><input class="cell date" data-field="residence_until" value="{{ r.residence_until|bgdate }}" placeholder="дд.мм.гггг"></td>
-    <td data-col="birth_date">{{ r.birth_date|bgdate }}</td>
-    <td data-col="passport_no">{{ r.passport_no }}</td>
-    {% for key, label in attach_cols %}<td data-col="att_{{ key }}">{{ chips(files.get(r.id, {}).get(key, [])) }}</td>{% endfor %}
-    <td data-col="att_appform" class="ro">{{ chips(ex.get('Application form', [])) }}</td>
-    <td data-col="ai_summary" class="ro ai">{{ ex.get('Резюме', '') }}</td>
-    <td data-col="ai_title" class="ro ai">{{ ex.get('Заглавие', '') }}</td>
-    <td data-col="ai_structure" class="ro ai">{{ ex.get('Структура Интервю виза', '') }}</td>
-    <td data-col="visa_date" class="appcol"><input class="cell date" data-field="visa_date" value="{{ r.visa_date|bgdate }}" placeholder="дд.мм.гггг"></td>
-    <td data-col="arrival_date" class="appcol"><input class="cell date" data-field="arrival_date" value="{{ r.arrival_date|bgdate }}" placeholder="дд.мм.гггг"></td>
-    <td data-col="migration_reg_date" class="appcol"><input class="cell date" data-field="migration_reg_date" value="{{ r.migration_reg_date|bgdate }}" placeholder="дд.мм.гггг"></td>
-    <td data-col="lk_submit_date" class="appcol"><input class="cell date" data-field="lk_submit_date" value="{{ r.lk_submit_date|bgdate }}" placeholder="дд.мм.гггг"></td>
-    <td data-col="lk_pickup_date" class="appcol"><input class="cell date" data-field="lk_pickup_date" value="{{ r.lk_pickup_date|bgdate }}" placeholder="дд.мм.гггг"></td>
-    <td data-col="days" class="appcol num" data-out="days">{{ i.days_in_status if i.days_in_status is not none }}</td>
-    <td data-col="delay" class="appcol" data-out="delay">{% if i.delay %}<span class="tag delay-{{ i.delay }}">{{ 'червено' if i.delay == 'red' else 'оранжево' }}</span>{% endif %}</td>
-    <td data-col="res" class="appcol num" data-out="res">{% if i.residence_days is not none %}<span class="res-{{ i.residence_band }}">{{ i.residence_days }}</span>{% endif %}</td>
-  </tr>
-  {% endfor %}
-  <tr class="addrow"><td colspan="99"><a href="{{ url_for('candidate') }}" title="Отваря формуляра за нов работник">+ Нов работник</a></td></tr>
-  </tbody>
+  {% if groups %}{% for name, items in groups %}
+  <tbody class="grp">
+  <tr class="grp-head"><td colspan="99"><button type="button" class="grp-toggle" aria-expanded="true" title="Свива / разгъва групата">▾</button>
+    <span class="grp-label">{{ group_label }}</span> <span class="pill" {{ name|chip(group if group in ('status', 'visa') else '') }}>{{ name }}</span> <span class="grp-n">{{ items|length }}</span></td></tr>
+  {% for x in items %}{{ row(x) }}{% endfor %}
+  </tbody>{% endfor %}
+  {% else %}<tbody>{% for x in rows %}{{ row(x) }}{% endfor %}</tbody>{% endif %}
+  <tbody><tr class="addrow"><td colspan="99"><a href="{{ url_for('candidate') }}" title="Отваря формуляра за нов работник">+ Нов работник</a></td></tr></tbody>
 </table>
 {%- endmacro %}
 {% set attach_cols = (('passport', 'Паспорт и свидетелство'), ('documents', 'Документи'),
@@ -99,24 +104,27 @@
                      ('insurance', 'Мед.застраховка'), ('visa_interview', 'Интервю виза'), ('nap', 'НАП')) %}
 {% block body %}
 <div class="head-row"><h1>Справки (График)</h1>
+  {% if current_user and current_user.is_super %}
   <div class="sync-box">
     {% if sync_on %}
     <form method="post" action="{{ url_for('schedule_sync_now') }}" class="inline">
-      <button class="btn" title="Дърпа промените от Airtable и изпраща локалните промени">⟳ Синхронизирай с Airtable</button>
+      <button class="btn" title="Чете промените от Airtable (само четене – към Airtable не се изпраща нищо). Само за супер юзър">⟳ Прочети от Airtable</button>
     </form>
-    {% if last_sync[0] %}<span class="muted small" title="Последна успешна синхронизация">синхр.: {{ last_sync[0][:16] }} · {{ last_sync[1] }} записа</span>{% endif %}
-    {% else %}<span class="muted small" title="Синхронизацията е изключена – няма AIRTABLE_TOKEN в .env">Airtable: изключена</span>{% endif %}
+    {% if last_sync[0] %}<span class="muted small" title="Последно четене от Airtable">прочетено: {{ last_sync[0][:16] }} · {{ last_sync[1] }} записа</span>{% endif %}
+    {% else %}<span class="muted small" title="Връзката с Airtable е изключена – няма AIRTABLE_TOKEN в .env">Airtable: изключена</span>{% endif %}
   </div>
+  {% endif %}
 </div>
-{% if sync_conflicts %}
-<div class="sync-banner" role="alert">
-  <div><b>Конфликти при синхронизация: {{ sync_conflicts|length }}.</b>
-    И двете страни са променили същите полета – пазени са стойностите от програмата:
-    {% for c in sync_conflicts[:5] %}<span class="cf">„{{ c.name_cyr or '№' ~ c.candidate_id }}“, {{ c.field }}: {{ c.local_val or '∅' }} ≠ Airtable {{ c.remote_val or '∅' }}</span>{% endfor %}
-    {% if sync_conflicts|length > 5 %}<span class="cf">и още {{ sync_conflicts|length - 5 }}</span>{% endif %}
-  </div>
-  <form method="post" action="{{ url_for('schedule_sync_ack') }}" class="inline"><button class="btn" title="Скрива предупреждението">Разбрано</button></form>
-</div>
+{% if sync_conflicts and current_user and current_user.is_super %}
+<details class="sync-diff">
+  <summary><b>Разлики с Airtable: {{ sync_conflicts|length }}</b>
+    <span class="muted">– стойност в програмата ≠ стойност в Airtable; програмата пази своята, Airtable не се променя. Вижда се само от супер юзър.</span></summary>
+  <table class="list small">
+    <thead><tr><th>Работник</th><th>Поле</th><th>В програмата</th><th>В Airtable</th></tr></thead>
+    <tbody>{% for c in sync_conflicts %}<tr><td>{% if c.candidate_id %}<a href="{{ url_for('candidate', cid=c.candidate_id) }}">{{ c.name_cyr or '№' ~ c.candidate_id }}</a>{% endif %}</td><td>{{ c.field }}</td><td>{{ c.local_val or '—' }}</td><td>{{ c.remote_val or '—' }}</td></tr>{% endfor %}</tbody>
+  </table>
+  <form method="post" action="{{ url_for('schedule_sync_ack') }}" class="inline"><button class="btn small" title="Отбелязва разликите като прегледани и скрива списъка">Прегледани – скрий</button></form>
+</details>
 {% endif %}
 <div class="at-bar">
   <input type="search" id="grid-search" placeholder="Търси в таблицата…" aria-label="Търси в таблицата">
@@ -142,7 +150,7 @@
     </form>
   </details>
   <form class="filters inline" method="get" aria-label="Групиране" id="group-form">
-    <select name="group" aria-label="Групиране" onchange="this.form.submit()"><option value="">Без групиране</option>
+    <select name="group" aria-label="Групиране" onchange="this.form.submit()"><option value="none" {{ 'selected' if group == 'none' }}>Без групиране</option>
       {% for k, l in [('status', 'по статус'), ('visa', 'по тип виза'), ('employer', 'по работодател'), ('contact', 'по контакт'), ('assigned', 'по Assigned')] %}
       <option value="{{ k }}" {{ 'selected' if group == k }}>Групирай {{ l }}</option>{% endfor %}</select>
     {% if sort %}<input type="hidden" name="sort" value="{{ sort }}"><input type="hidden" name="dir" value="{{ 'desc' if desc else 'asc' }}">{% endif %}
@@ -162,11 +170,13 @@
 <div id="save-msg" role="status" aria-live="polite" class="save-msg"></div>
 {% if rows %}
 <div class="agrid-wrap" id="sched">
-{% if groups %}
-  {% for name, items in groups %}<h2 class="group-head">{{ name }} <span class="muted">({{ items|length }})</span></h2>{{ table(items) }}{% endfor %}
-{% else %}{{ table(rows) }}{% endif %}
+{{ table(rows, groups, {'status': 'Статус', 'visa': 'Тип виза', 'employer': 'Фирма', 'contact': 'Контакт', 'assigned': 'Assigned'}.get(group, '')) }}
 </div>
 {% else %}<p class="empty">Няма работници, които отговарят на филтрите.</p>{% endif %}
+<dialog id="card" class="card-dialog" aria-label="Карта на работника">
+  <div class="card-head"><b id="card-title">Карта</b><button type="button" class="btn small" id="card-close" title="Затваря картата">Затвори</button></div>
+  <div id="card-body" class="card-body">Зареждане…</div>
+</dialog>
 {% endblock %}
 {% block scripts %}
 <script>
@@ -212,6 +222,37 @@
     });
   });
 
+  // --- colour of a status / visa chip after a change ---
+  const COLORS = {{ chip_colors|tojson }};
+  function recolor(el) {
+    const bg = (COLORS[el.dataset.kind] || {})[el.value] || '';
+    el.style.background = bg; el.style.color = bg === '#f82b60' ? '#fff' : '';
+  }
+
+  // --- groups fold / unfold, like Airtable ---
+  wrap.querySelectorAll('.grp-toggle').forEach(function (b) {
+    b.addEventListener('click', function () {
+      const body = b.closest('tbody'); const open = b.getAttribute('aria-expanded') === 'true';
+      body.querySelectorAll('tr[data-id]').forEach(tr => tr.hidden = open);
+      b.setAttribute('aria-expanded', String(!open)); b.textContent = open ? '▸' : '▾';
+    });
+  });
+
+  // --- record card (expand), with the passport photos ---
+  const dlg = document.getElementById('card');
+  document.getElementById('card-close').addEventListener('click', () => dlg.close());
+  wrap.addEventListener('click', async function (e) {
+    const b = e.target.closest('.expand'); if (!b) return;
+    document.getElementById('card-body').textContent = 'Зареждане…';
+    dlg.showModal();
+    try {
+      const r = await fetch('{{ url_for("schedule") }}/' + b.dataset.card + '/card');
+      document.getElementById('card-body').innerHTML = await r.text();
+      const h = document.querySelector('#card-body [data-title]');
+      document.getElementById('card-title').textContent = h ? h.dataset.title : 'Карта';
+    } catch (err) { document.getElementById('card-body').textContent = 'Няма връзка с програмата.'; }
+  });
+
   // --- inline save ---
   wrap.addEventListener('change', async (e) => {
     const el = e.target.closest('.cell');
@@ -232,7 +273,8 @@
       tr.querySelector('[data-out=delay]').innerHTML = d.delay ? '<span class="tag delay-' + d.delay + '">' + (d.delay === 'red' ? 'червено' : 'оранжево') + '</span>' : '';
       tr.querySelector('[data-out=res]').innerHTML = d.residence_days === null ? '' : '<span class="res-' + d.residence_band + '">' + d.residence_days + '</span>';
       el.classList.add('saved'); setTimeout(() => el.classList.remove('saved'), 1200);
-      say('Записано и изпратено към Airtable (при включена синхронизация).', 'ok');
+      if (el.dataset.kind) recolor(el);
+      say('Записано.', 'ok');
     } catch (err) { el.classList.remove('saving'); el.classList.add('bad'); say('Няма връзка с програмата. Не е записано.', 'error'); }
   });
 })();
