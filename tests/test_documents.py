@@ -236,6 +236,15 @@ def _pdf(path, pages):
             c.drawString(72, 800, "Signature: ________")
         elif kind == "year":                  # a number in the body is content, not a page number
             c.drawString(72, 400, "2026")
+        elif kind == "footer-year":           # body text that only looks like a page number
+            c.drawString(290, 30, "2026")
+        elif kind == "text+box":              # a filled box in the footer of a text page...
+            c.drawString(72, 720, "Page with text")
+            c.rect(72, 40, 128, 10, stroke=0, fill=1)
+        elif kind == "img-box":               # ...and an image at the same place on the last page (not the same)
+            from reportlab.lib.utils import ImageReader
+            from PIL import Image
+            c.drawImage(ImageReader(Image.new("RGB", (8, 8), "black")), 72, 40, 128, 10)
         elif kind == "stamp":                 # a drawing in the footer band on this page only (a signature)
             c.line(72, 40, 200, 40)
         elif kind in ("text+rule", "rule"):   # a footer rule on every page (letterhead furniture)
@@ -262,6 +271,9 @@ def test_blank_pages_at_the_end_are_removed_but_not_inside(tmp_path):
         assert render.trim_trailing_blank_pages(edge) == 0 and len(pdfium.PdfDocument(str(edge))) == 2
     for kind in ("year", "stamp"):                                  # not positively furniture: kept
         kept = _pdf(tmp_path / f"{kind}.pdf", ["text", kind])
+        assert render.trim_trailing_blank_pages(kept) == 0 and len(pdfium.PdfDocument(str(kept))) == 2
+    for pages in (["text", "footer-year"], ["text+box", "img-box"]):
+        kept = _pdf(tmp_path / f"{pages[1]}.pdf", pages)
         assert render.trim_trailing_blank_pages(kept) == 0 and len(pdfium.PdfDocument(str(kept))) == 2
     ruled = _pdf(tmp_path / "ruled.pdf", ["text+rule", "rule"])     # only the repeated footer rule: removed
     assert render.trim_trailing_blank_pages(ruled) == 1 and len(pdfium.PdfDocument(str(ruled))) == 1

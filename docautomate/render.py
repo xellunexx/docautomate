@@ -181,15 +181,17 @@ def _objects(page):
         obj = raw.FPDFPage_GetObject(page.raw, i)
         lo, b, r, t = (ctypes.c_float() for _ in range(4))
         ok = raw.FPDFPageObj_GetBounds(obj, lo, b, r, t)
-        out.append((raw.FPDFPageObj_GetType(obj) == raw.FPDF_PAGEOBJ_TEXT,
+        kind = raw.FPDFPageObj_GetType(obj)
+        out.append((kind == raw.FPDF_PAGEOBJ_TEXT, kind,
                     (lo.value, b.value, r.value, t.value) if ok else None))
     return out
 
 
-def _page_is_blank(page, previous=None) -> bool:
+def _page_is_blank(page, previous=None, number=None) -> bool:
     """Nothing but page furniture, positively identified:
-    - text: at most a page number, and only inside the header or footer band;
-    - a drawing or image: inside the band AND repeated at the same place on the previous page (a letterhead
+    - text: at most a page number that IS this page's number (a "2026" in the footer is not), and only
+      inside the header or footer band;
+    - a drawing or image: inside the band AND repeated (same kind, same place) on the previous page (a letterhead
       logo or footer line is on every page; a signature or a stamp is not).
     Anything else keeps the page."""
     textpage = page.get_textpage()
@@ -197,16 +199,19 @@ def _page_is_blank(page, previous=None) -> bool:
         text = textpage.get_text_range()
     finally:
         textpage.close()
-    if text.strip() and not PAGE_NUMBER_ONLY.match(text):
-        return False
+    if text.strip():
+        m = PAGE_NUMBER_ONLY.match(text)
+        if not m or number is None or int(re.search(r"\d+", text).group()) != number:
+            return False
     _, height = page.get_size()
     top, bottom = height * (1 - FURNITURE_BAND), height * FURNITURE_BAND
     in_band = lambda bx: bx[1] >= top or bx[3] <= bottom
-    before = [bx for is_text, bx in (_objects(previous) if previous is not None else []) if not is_text and bx]
-    for is_text, bx in _objects(page):
+    before = [(k, bx) for is_text, k, bx in (_objects(previous) if previous is not None else [])
+              if not is_text and bx]
+    for is_text, kind, bx in _objects(page):
         if bx is None or not in_band(bx):
             return False                      # cannot place it, or it sits in the body of the page
-        if not is_text and not any(all(abs(a - c) <= 1 for a, c in zip(bx, o)) for o in before):
+        if not is_text and not any(k == kind and all(abs(a - c) <= 1 for a, c in zip(bx, o)) for k, o in before):
             return False                      # a drawing/image that the page before does not repeat
     return True
 
@@ -223,7 +228,7 @@ def trim_trailing_blank_pages(pdf: Path) -> int:
     doc = pdfium.PdfDocument(str(pdf))
     removed = 0
     try:
-        while len(doc) > 1 and _page_is_blank(doc[len(doc) - 1], doc[len(doc) - 2]):
+        while len(doc) > 1 and _page_is_blank(doc[len(doc) - 1], doc[len(doc) - 2], len(doc)):
             doc.del_page(len(doc) - 1)
             removed += 1
         if removed:
