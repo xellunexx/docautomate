@@ -81,3 +81,14 @@ def test_housing_declaration_keeps_her_layout_after_filling(tmp_path):
     for value in (ctx["employer"]["rep_name"], ctx["employer"]["name"], ctx["candidate"]["passport_no"]):
         assert any(value in b for b in bold), value          # the data is bold, as in her declaration
     assert "Аз, " + ctx["employer"]["rep_dolupodpisan"].lower() in text   # lower case after "Аз,"
+
+
+def test_working_conditions_declaration_has_the_worker_name_bold(tmp_path):
+    """Client's note on this declaration: "може ли и тук да е болднато" - the worker's name bold, as in her file."""
+    ctx = sample_context()
+    out = render.fill_docx(ROOT / "masters" / "deklaracia-usloviya-na-trud.docx", ctx, tmp_path / "us.docx")
+    d = Document(str(out))
+    name = ctx["candidate"]["name_cyr"]
+    runs = [r for p in d.paragraphs for r in p.runs if name in r.text]
+    assert runs and all(r.bold for r in runs)
+    assert "{{" not in "\n".join(p.text for p in d.paragraphs)

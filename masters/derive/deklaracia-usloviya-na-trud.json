@@ -1,0 +1,26 @@
+{
+ "master": "deklaracia-usloviya-na-trud.docx",
+ "about": "Декларация за условия на труд (чл. 7, ал. 1, т. 2 ЗТМТМ), made from the client's own filled declaration. Patterns mark data spots by their place in the sentence; they hold no personal data.",
+ "paragraphs": [
+  {
+   "index": 4,
+   "pattern": "(?P<dol>Долуподписаната|Долуподписаният) (?P<rep>.+?) с ЕГН (?P<egn>\\d+) в качеството си на управител на (?P<emp>.+?), ЕИК (?P<eik>[\\d  ]+?) със седалище и адрес на управление: (?P<addr>.+)",
+   "fields": {
+    "dol": "employer.rep_dolupodpisan",
+    "rep": "employer.rep_name",
+    "egn": "employer.rep_egn",
+    "emp": "employer.name",
+    "eik": "employer.eik",
+    "addr": "employer.address"
+   }
+  },
+  {
+   "index": 8,
+   "pattern": "(?P<pre>Спазени са условията на чл\\. 7, ал\\.1, т\\.2 от Закона за трудовата миграция и трудовата мобилност, а именно: предлаганите условия на труд и заплащане на )(?P<t>г-н|г-жа) (?P<name>.+?) не са по-неблагоприятни от условията за българските граждани за съответната категория труд, наети в дружеството\\.",
+   "fields": {
+    "t": "candidate.title",
+    "name": "candidate.name_cyr"
+   }
+  }
+ ]
+}
