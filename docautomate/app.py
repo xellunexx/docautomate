@@ -20,7 +20,7 @@ from . import db as dbm
 from . import ai_text, airtable_sync, auth, dashboard, forms, mailer, mrz, pipeline, portal, render
 from . import schedule as sched
 from .grammar import parse_date
-from .context import LIST_FIELDS, PLACEHOLDERS, build_context, flatten, missing_fields
+from .context import LIST_FIELDS, PLACEHOLDERS, build_context, flatten, missing_fields, text_missing
 from .db import get_db
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -453,6 +453,12 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         ("agency.email", "Електронна поща", "„Телефон и електронна поща“ в Заявлението"),
         ("agency.notification_email", "Е-поща за съобщения",
          "Раздел „връчване на съобщенията“ – ползва се, когато на случая не е избрана друга"),
+        # the amount changes by law; it is typed here, never written into the program
+        ("agency.min_wage", "Минимална работна заплата – сума",
+         "Основна месечна заплата в договорите, когато при работника не е въведена друга. Напр. 620.20"),
+        ("agency.min_wage_currency", "Минимална работна заплата – валута", "Напр. евро"),
+        ("agency.min_wage_from", "Минимална работна заплата – в сила от",
+         "Само за справка: от коя дата е тази сума (напр. 01.01.2026)"),
     ]
 
     @app.route("/agency", methods=["GET", "POST"])
@@ -664,14 +670,18 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         ctx = _worker_context(d, w, ct, dict(case_row) if case_row else None)
         for t in _templates_for_case_type(ct["id"], w["iso3"]):
             used = set(filter(None, t["placeholders"].split(",")))
-            plan["templates"].append({"t": t, "missing": [(k, PLACEHOLDERS[k][0])
-                                                          for k in missing_fields(ctx, used)]})
+            miss = missing_fields(ctx, used)
+            plan["templates"].append({"t": t, "missing": [(k, PLACEHOLDERS[k][0]) for k in miss],
+                                      "no_text": text_missing(used, miss)})
+        plan["salary"] = (str(ctx["case"]["salary"]), str(ctx["case"]["currency"] or ""),
+                          str(ctx["case"]["salary_source"] or ""))
+        plan["position_title"] = str(ctx["position"]["title"] or "")
         return plan
 
     def _worker_context(d, w, ct, case):
         """Preview context from the worker profile (employer, position) and the case terms; when the worker
         has no case yet, the defaults a new case would get. Writes nothing."""
-        from .context import assemble, housing_workers
+        from .context import agency_settings, assemble, housing_workers
         emp = d.execute("SELECT * FROM employer WHERE id=?", (w["employer_id"],)).fetchone()
         pos = d.execute("SELECT * FROM position WHERE id=?", (w["position_id"],)).fetchone() if w["position_id"] else None
 
@@ -679,7 +689,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             return d.execute("SELECT * FROM country WHERE id=?", (i,)).fetchone() if i else None
         case = case or {**CASE_DEFAULTS, "contract_months": CONTRACT_MONTHS.get(w["visa_type"], 36)}
         ctx = assemble(dict(w), dict(emp), dict(pos) if pos else {}, case, dict(ct),
-                       country(w["citizenship_id"]), country(w["birth_country_id"]))
+                       country(w["citizenship_id"]), country(w["birth_country_id"]), agency=agency_settings(d))
         ctx["housing_workers"] = housing_workers(d, w)
         return ctx
 
@@ -700,15 +710,19 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             case_id = _insert("case", {**CASE_DEFAULTS, "contract_months": CONTRACT_MONTHS.get(w["visa_type"], 36),
                                        "candidate_id": cid, "employer_id": w["employer_id"],
                                        "position_id": w["position_id"], "case_type_id": plan["case_type"]["id"]})
-        gen_id, errors = generate_case(case_id)
-        missing = sum(1 for t in plan["templates"] if t["missing"])
+        gen_id, errors, skipped = generate_case(case_id)
+        missing = sum(1 for t in plan["templates"] if t["missing"] and not t["no_text"])
         if gen_id is None:
             return False, errors[0] if errors else "Нищо не е генерирано."
         if errors:
             return False, "Част от документите не са готови: " + "; ".join(errors)
-        msg = f"Документите са генерирани ({len(plan['templates'])}). Свалете ги в „Документи за Миграция“."
+        msg = (f"Документите са генерирани ({len(plan['templates']) - len(skipped)}). "
+               "Свалете ги в „Документи за Миграция“.")
         if missing:
             msg += f" В {missing} от тях има празни полета (излизат като „……“)."
+        if skipped:
+            msg += (" Не са генерирани, защото няма текст: " + ", ".join(skipped) +
+                    ". Текстът се пише при длъжността (бутон „Текст на обосновката и ДХ“).")
         return True, msg
 
     @app.post("/candidates/<int:cid>/generate")
@@ -1284,7 +1298,9 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
 
     @app.post("/cases/<int:case_id>/generate")
     def case_generate(case_id):
-        gen_id, errors = generate_case(case_id)
+        gen_id, errors, skipped = generate_case(case_id)
+        if skipped:
+            flash("Не са генерирани, защото няма текст при длъжността: " + ", ".join(skipped) + ".", "error")
         if gen_id is None:
             flash(errors[0] if errors else "Нищо не е генерирано: няма бланки за този вид случай.", "error")
         elif errors:
@@ -1315,8 +1331,14 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                     for k, v in flatten(ctx).items()}
         gen_id = d.execute("INSERT INTO generation (case_id, folder, snapshot) VALUES (?,?,?)",
                            (case_id, rel.as_posix(), json.dumps(snapshot, ensure_ascii=False))).lastrowid
-        errors, made, used_names = [], [], set()
+        errors, made, used_names, skipped = [], [], set(), []
         for t in tpls:
+            used = set(filter(None, (t["placeholders"] or "").split(",")))
+            if text_missing(used, missing_fields(ctx, used)):
+                skipped.append(t["name"])
+                d.execute("INSERT INTO generated_file (generation_id, template_name, error) VALUES (?,?,?)",
+                          (gen_id, t["name"], "не е генериран: няма текст (пише се при длъжността)"))
+                continue
             base = f"{_safe_name(t['name'])} - {_safe_name(c['name_cyr'])}"
             if base.lower() in used_names:  # two templates with the same (sanitised) name
                 base = f"{base} ({t['id']})"
@@ -1345,7 +1367,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                       (gen_id, t["name"], pdf.name if pdf else "", f"docx/{out.name}",
                        "" if pdf else "няма PDF"))
         d.commit()
-        return gen_id, errors
+        return gen_id, errors, skipped
 
     app.generate_case = generate_case  # used by tests
 

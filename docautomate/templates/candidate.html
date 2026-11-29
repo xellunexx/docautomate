@@ -173,12 +173,16 @@
   {% if plan.error %}<p class="flash error">{{ plan.error }}</p>
   {% else %}
   <p class="help">Комплект за тип виза „{{ row.visa_type }}“ ({{ plan.case_type.name }}). Трудовият договор е на руски за Узбекистан и Киргизстан и на английски за всички останали; Invitation Letter е само за Индия и Непал. Условията по договора (срок, заплата…) се пазят в <a href="{{ url_for('case_edit', case_id=plan.case_id) if plan.case_id else url_for('case_edit', candidate_id=row.id) }}" title="Отваря условията по договора за този работник">случая</a>.</p>
-  {% if row.position_id %}<p><a class="btn" href="{{ url_for('position', pid=row.position_id) }}#ai-panel" title="Отваря длъжността на работника, където AI пише обосновката (3 години или удължаване) и длъжностната характеристика по реда от заданието">Обосновка и ДХ с AI</a></p>{% endif %}
+  {% if row.position_id %}<p><a class="btn" href="{{ url_for('position', pid=row.position_id) }}#ai-panel" title="Отваря длъжността на работника. Там се пише текстът на обосновката и на длъжностната характеристика (сами или с AI)">Текст на обосновката и ДХ</a>
+    <span class="help">Обосновката и длъжностната характеристика (ДХ) се пишат веднъж за длъжността „{{ plan.position_title }}“ при този работодател и важат за всички работници на тази длъжност.</span></p>{% endif %}
+  {% if plan.salary %}<p class="help">Заплата в трудовия договор: {% if plan.salary[0] %}<b>{{ plan.salary[0] }} {{ plan.salary[1] }}</b> ({{ plan.salary[2] }}){% else %}<b>няма</b> – въведете минималната работна заплата на страница <a href="{{ url_for('agency') }}" title="Минимална работна заплата и данните на агенцията">„Консултант“</a> или заплата при работника{% endif %}.</p>{% endif %}
   {% if not pdf %}<p class="help">Няма програма за PDF на този компютър: правят се само Word файлове.</p>{% endif %}
   <ul class="tpl-list">
   {% for item in plan.templates %}
     <li><b>{{ item.t.name }}</b>
-      {% if item.missing %}<span class="tag warn" title="Тези полета ще излязат като празен ред „……“">липсват {{ item.missing|length }}</span>
+      {% if item.no_text %}<span class="tag warn" title="Документът е само текстът, писан при длъжността. Без него не се генерира">няма текст – не се генерира</span>
+        {% if row.position_id %}<a class="btn small" href="{{ url_for('position', pid=row.position_id) }}#ai-panel" title="Отваря длъжността, където се пише текстът">Напиши текста</a>{% endif %}
+      {% elif item.missing %}<span class="tag warn" title="Тези полета ще излязат като празен ред „……“">липсват {{ item.missing|length }}</span>
         <details><summary title="Показва кои данни липсват">Кои?</summary><p class="small">{% for k, label in item.missing %}{{ label }}{{ ', ' if not loop.last }}{% endfor %}</p></details>
       {% else %}<span class="tag ok" title="Всички полета на тази бланка имат стойност">всичко е попълнено</span>{% endif %}</li>
   {% endfor %}

@@ -37,7 +37,8 @@ def test_masters_are_valid_and_fill_completely(path, tmp_path):
     xml = zipfile.ZipFile(out).read("word/document.xml").decode("utf-8")
     assert "{{" not in xml and "{%" not in xml
     text = _text(out)
-    assert "ПРИМЕР ЕООД" in text or "Иванов" in text
+    # English-only masters carry the sample data in Latin (PRIMER EOOD), the others in Cyrillic
+    assert "ПРИМЕР ЕООД" in text or "Иванов" in text or "PRIMER EOOD" in text
 
 
 def _master_text(path):

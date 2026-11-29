@@ -107,8 +107,11 @@ def test_generated_documents_carry_the_worker_data(client, app):
     c = _db(app)
     gen = c.execute("SELECT * FROM generation").fetchone()
     folder = Path(app.config["DATA_DIR"]) / "generated" / gen["folder"]
-    texts = {}
+    texts, skipped = {}, {}
     for f in c.execute("SELECT * FROM generated_file WHERE generation_id=?", (gen["id"],)):
+        if not f["docx_name"]:            # not generated (e.g. Обосновка/ДХ without text at the position)
+            skipped[f["template_name"]] = f["error"]
+            continue
         d = docx.Document(folder / f["docx_name"])
         parts = [p.text for p in d.paragraphs]
         for t in d.tables:
@@ -118,11 +121,17 @@ def test_generated_documents_carry_the_worker_data(client, app):
         texts[f["template_name"]] = "\n".join(parts)
     inv = texts["Invitation Letter"]
     assert "Federal Democratic Republic of Nepal" in inv and "New Delhi, India" in inv
-    assert "Ms Worker NPL" in inv and "enabling her" in inv and "гр. Варна, обект 7" in inv
+    assert "Ms Worker NPL" in inv and "enabling her" in inv
+    assert "gr. Varna, obekt 7" in inv and "гр. Варна" not in inv          # English letter: Latin, not Cyrillic
+    assert "DANNI OOD" in inv                                              # company name transliterated
     en = texts["Трудов договор (BG/EN) – чернова"]
     assert "citizen of the Federal Democratic Republic of Nepal" in en and "36 months" in en
     assert "гражданка на Федерална демократична република Непал" in en  # the Bulgarian half
+    assert "ДАННИ ООД" in en and "DANNI OOD" in en                        # both halves, each in its language
     assert "гр. Варна, ж.к. Тест, бл. 2" in texts["Декларация за жилище"]
+    # the position has no free text: Обосновка and ДХ are not printed empty, the reason is recorded
+    assert set(skipped) == {"Обосновка", "Длъжностна характеристика"}
+    assert all("няма текст" in e for e in skipped.values())
 
 
 def test_seasonal_housing_lists_workers_at_the_same_address(client, app):
@@ -173,7 +182,32 @@ def test_new_masters_fill_without_leftover_tags(tmp_path, name):
             for cell in row.cells:
                 text += "\n".join(p.text for p in cell.paragraphs)
     assert "{{" not in text and "{%" not in text
-    assert "ПРИМЕР ЕООД" in text
+    # the Invitation Letter is English only: the company is in Latin there; the others carry the Bulgarian name
+    assert ("PRIMER EOOD" if name == "invitation-letter.docx" else "ПРИМЕР ЕООД") in text
+
+
+def test_bg_en_contract_english_half_has_no_cyrillic_data(tmp_path):
+    out = render.fill_docx(MASTERS / "trudov-dogovor-bg-en.docx", sample_context(), tmp_path / "en.docx")
+    right = docx.Document(out).tables[0].rows[0].cells[1]
+    en = "\n".join(p.text for p in right.paragraphs)
+    for latin in ("PRIMER EOOD", "gr. Sofia, ul. Primerna 10", "Georgi Ivanov Petrov", "Manager",
+                  "General worker", "gr. Sofia, ul. Rabotna 5", "1077.00 euro"):
+        assert latin in en, latin
+    for cyr in ("ПРИМЕР ЕООД", "Георги Иванов Петров", "Общ работник", "евро"):
+        assert cyr not in en, cyr
+
+
+def test_salary_falls_back_to_the_minimum_wage_and_a_worker_amount_wins():
+    from docautomate.context import assemble
+    agency = {"min_wage": "620.20", "min_wage_currency": "евро"}
+    base = dict(cand={"name_cyr": "А"}, emp={"name": "Ф"}, pos={}, case={"currency": "евро"}, ctype={})
+    ctx = assemble(base["cand"], base["emp"], base["pos"], base["case"], base["ctype"], agency=agency)
+    assert (str(ctx["case"]["salary"]), str(ctx["case"]["salary_source"]), str(ctx["case"]["currency_en"])) == \
+        ("620.20", "минимална", "euro")
+    ctx = assemble({"name_cyr": "А", "salary": "900"}, base["emp"], base["pos"], base["case"], base["ctype"], agency=agency)
+    assert (str(ctx["case"]["salary"]), str(ctx["case"]["salary_source"])) == ("900.00", "въведена при работника")
+    ctx = assemble(base["cand"], base["emp"], base["pos"], base["case"], base["ctype"], agency={})
+    assert not str(ctx["case"]["salary"]).strip(".… ")   # nothing set anywhere: a blank line, never a guessed amount
 
 
 def test_bg_en_contract_names_english_in_both_halves(tmp_path):

@@ -25,14 +25,14 @@ MASTERS = ROOT / "masters"
 #    column. One entry per paragraph of the Russian column, in order (72 paragraphs).
 # ----------------------------------------------------------------------------------------------
 EN_CONTRACT = [
-    "{{ employer.name }} ",
+    "{{ employer.name_en }} ",
     "Employment Contract No. ......./ .................",
     "",
-    "Today, {{ case.contract_date }}, in the city of {{ case.doc_city }}, between",
-    "{{ employer.name }}, with registered office and address of management: {{ employer.address }}, "
-    "UIC {{ employer.eik }}, represented by {{ employer.rep_name }} in the capacity of {{ employer.rep_role }}, "
+    "Today, {{ case.contract_date }}, in the city of {{ case.doc_city_en }}, between",
+    "{{ employer.name_en }}, with registered office and address of management: {{ employer.address_en }}, "
+    "UIC {{ employer.eik }}, represented by {{ employer.rep_name_en }} in the capacity of {{ employer.rep_role_en }}, "
     "hereinafter referred to as the EMPLOYER, and",
-    "{{ candidate.names }}, citizen of the {{ candidate.citizenship_en }}, born on {{ candidate.birth_date }} "
+    "{{ candidate.name_lat }}, citizen of the {{ candidate.citizenship_en }}, born on {{ candidate.birth_date }} "
     "in {{ candidate.birth_place }}, under passport No. {{ candidate.passport_no }}, issued on "
     "{{ candidate.passport_issue_date }} by the {{ candidate.citizenship_en }}, hereinafter referred to as the EMPLOYEE",
     "On the grounds of Art. 68, para. 1, item 1 and Art. 70, para. 1 of the Labour Code and Art. 24i, para. 1 "
@@ -40,8 +40,8 @@ EN_CONTRACT = [
     "",
     "1. Subject and term of the contract",
     "Art. 1.1 The EMPLOYER assigns and the EMPLOYEE accepts to perform the position of "
-    "“{{ position.title }}”, NCOP code {{ position.nkpd }}, at {{ employer.name }}",
-    "1.2 The place of work is {{ position.workplace }}",
+    "“{{ position.title_en }}”, NCOP code {{ position.nkpd }}, at {{ employer.name_en }}",
+    "1.2 The place of work is {{ position.workplace_en }}",
     "Art. 1.3 The contract is concluded for a term of {{ case.contract_months }} {{ case.contract_unit_en }}",
     "Art. 1.4 The probation period is {{ case.probation_months }} /{{ case.probation_words_en }}/ "
     "{{ case.probation_unit_en }}, counted from the date of starting work. The probation period is agreed in favour "
@@ -54,7 +54,7 @@ EN_CONTRACT = [
     "",
     "2. Working time and leave",
     "Art. 2.1 The EMPLOYEE shall work full time on a shift schedule under summarised calculation of working time",
-    "Art. 2.2 The basic monthly salary of the EMPLOYEE is {{ case.salary }} {{ case.currency }}, paid by the "
+    "Art. 2.2 The basic monthly salary of the EMPLOYEE is {{ case.salary }} {{ case.currency_en }}, paid by the "
     "{{ case.pay_day }} day of the month following the month for which it is due",
     "Art. 2.3 The EMPLOYEE may receive additional pay for overtime, night work, work on public holidays or under "
     "adverse working conditions in accordance with the legislation of the Republic of Bulgaria",
@@ -287,18 +287,18 @@ EN_90 = [
     "EMPLOYMENT CONTRACT",
     "No. {{ case.contract_no }}/{{ case.contract_date }}",
     "Today, {{ case.contract_date }}, between:",
-    "1. {{ employer.name }}, with address and registered office: {{ employer.address }}, UIC: {{ employer.eik }}, "
-    "represented by {{ employer.rep_name }} – {{ employer.rep_role }}, personal No. {{ employer.rep_egn }}, "
+    "1. {{ employer.name_en }}, with address and registered office: {{ employer.address_en }}, UIC: {{ employer.eik }}, "
+    "represented by {{ employer.rep_name_en }} – {{ employer.rep_role_en }}, personal No. {{ employer.rep_egn }}, "
     "hereinafter the EMPLOYER, and",
-    "2. {{ candidate.names }}, born on {{ candidate.birth_date }}, personal No./LNCh {{ candidate.lnch }}, citizen of "
+    "2. {{ candidate.name_lat }}, born on {{ candidate.birth_date }}, personal No./LNCh {{ candidate.lnch }}, citizen of "
     "the {{ candidate.citizenship_en }}, identity document {{ candidate.passport_no }}, issued on "
     "{{ candidate.passport_issue_date }}, valid until {{ candidate.passport_expiry }}, issued by the "
     "{{ candidate.citizenship_en }}, hereinafter the EMPLOYEE, the present employment contract was concluded:",
     "SUBJECT, TERM OF THE CONTRACT AND PLACE OF WORK",
-    "1. The EMPLOYER assigns and the EMPLOYEE accepts to perform the position of {{ position.title }}, NCOP code: "
+    "1. The EMPLOYER assigns and the EMPLOYEE accepts to perform the position of {{ position.title_en }}, NCOP code: "
     "{{ position.nkpd }}, with duties approved by the EMPLOYER in the job description, which is an integral part of "
     "this contract.",
-    "2. Place of work: {{ position.workplace }}.",
+    "2. Place of work: {{ position.workplace_en }}.",
     "3. Working time is 8 (eight) hours per day or 40 hours per week under summarised calculation of working time.",
     "4. The employment contract is concluded for a fixed term of 90 days with a probation period in favour of the "
     "employer, which ends with the term of the contract.",
@@ -306,7 +306,7 @@ EN_90 = [
     "with the Employment Agency and the EMPLOYEE enters the territory of the Republic of Bulgaria.",
     "REMUNERATION",
     "6. The EMPLOYEE receives the following remuneration:",
-    "6.1. Basic monthly salary of {{ case.salary }} {{ case.currency }}.",
+    "6.1. Basic monthly salary of {{ case.salary }} {{ case.currency_en }}.",
     "6.2. Additional pay for length of service and professional experience of 0.6% for each year of service with "
     "this employer and for each year of service in the same, similar or comparable work, position or profession.",
     "6.3. Other specific additional pay, calculated as set out in the EMPLOYER’s internal rules.",

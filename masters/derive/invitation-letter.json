@@ -13,10 +13,10 @@
    "index": 1,
    "pattern": "From:\\n(?P<emp>.+?)\\nEIK: (?P<eik>.+?)\\nAddress: (?P<addr>.+?)\\nManager: (?P<rep>.+?),",
    "fields": {
-    "emp": "employer.name",
+    "emp": "employer.name_en",
     "eik": "employer.eik",
-    "addr": "employer.address",
-    "rep": "employer.rep_name"
+    "addr": "employer.address_en",
+    "rep": "employer.rep_name_en"
    }
   },
   {
@@ -30,8 +30,8 @@
    "index": 5,
    "pattern": "We, (?P<emp>.+?\\.), duly registered in (?P<addr>.+?), hereby formally invite (?P<name>.+?) citizen of (?P<cit>.+?), born on (?P<dob>[\\d.]+?)\\. in (?P<pob>.+?) under passport № (?P<pno>\\S+?), issued on (?P<piss>[\\d.]+?) to enter the Republic of Bulgaria for the purpose of employment with our company\\.",
    "fields": {
-    "emp": "employer.name",
-    "addr": "employer.address",
+    "emp": "employer.name_en",
+    "addr": "employer.address_en",
     "name": "candidate.name_lat",
     "cit": "candidate.citizenship_en",
     "dob": "candidate.birth_date",
@@ -46,8 +46,8 @@
    "fields": {
     "t": "candidate.en_title",
     "name": "candidate.name_lat",
-    "emp": "employer.name",
-    "pos": "position.title",
+    "emp": "employer.name_en",
+    "pos": "position.title_en",
     "nkpd": "position.nkpd"
    }
   },
@@ -55,8 +55,8 @@
    "index": 9,
    "pattern": "Place of work: –(?P<emp>.+?)\\. Address of work: (?P<wp>.+)",
    "fields": {
-    "emp": "employer.name",
-    "wp": "position.workplace"
+    "emp": "employer.name_en",
+    "wp": "position.workplace_en"
    }
   },
   {
@@ -79,14 +79,14 @@
    "index": 22,
    "pattern": "…+\\n(?P<rep>.+?)\\nManager",
    "fields": {
-    "rep": "employer.rep_name"
+    "rep": "employer.rep_name_en"
    }
   },
   {
    "index": 23,
    "pattern": "(?P<emp>.+\\.)",
    "fields": {
-    "emp": "employer.name"
+    "emp": "employer.name_en"
    }
   }
  ]

@@ -320,9 +320,16 @@ _ADDED_COLUMNS = {
         ("status_changed_at", "TEXT"),
         # Airtable read-only mirror (aiText/attachment fields kept for display, not editable)
         ("airtable_extra", "TEXT NOT NULL DEFAULT '{}'"),
+        # monthly salary when it is not the minimum wage (empty = the minimum wage from the Консултант page)
+        ("salary", "TEXT NOT NULL DEFAULT ''"),
     ],
     "employer": [
         ("ref_no", "INTEGER"),
+        # English forms for the English half of the documents; empty = transliterated from the Bulgarian
+        ("name_en", "TEXT NOT NULL DEFAULT ''"),
+        ("address_en", "TEXT NOT NULL DEFAULT ''"),
+        ("rep_name_en", "TEXT NOT NULL DEFAULT ''"),
+        ("rep_role_en", "TEXT NOT NULL DEFAULT ''"),
     ],
     "country": [
         ("name_en", "TEXT NOT NULL DEFAULT ''"),
@@ -336,6 +343,8 @@ _ADDED_COLUMNS = {
     ],
     "position": [
         ("obosnovka_ext", "TEXT NOT NULL DEFAULT ''"),
+        # job title in English (a translation, typed once per position; not transliterated)
+        ("title_en", "TEXT NOT NULL DEFAULT ''"),
     ],
 }
 

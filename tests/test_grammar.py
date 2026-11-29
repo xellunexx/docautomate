@@ -41,3 +41,20 @@ def test_gender_forms():
     m = grammar.gender_forms("M", grammar.CANDIDATE_FORMS)
     assert m["grazhdanin"] == "гражданин" and m["title"] == "г-н"
     assert grammar.gender_forms("", grammar.CANDIDATE_FORMS)["roden"] == "роден/родена"
+
+
+def test_translit_bg_official_streamlined_system():
+    from docautomate.grammar import translit_bg
+    assert translit_bg("ЖЕЛЯЗКОВ ТРЕЙД ООД") == "ZHELYAZKOV TREYD OOD"
+    assert translit_bg("гр. София (1113), жк. Гео Милев, ул. Лидице 1") == "gr. Sofia (1113), zhk. Geo Milev, ul. Liditse 1"
+    assert translit_bg("Щастлива Жана Юлиянова") == "Shtastliva Zhana Yuliyanova"
+    assert translit_bg("Мария от България") == "Maria ot Bulgaria"      # -ия at the end of a word, България
+    assert translit_bg("Latin stays, 123") == "Latin stays, 123"
+    assert translit_bg("") == "" and translit_bg(None) == ""
+
+
+def test_english_lookups_never_guess():
+    from docautomate.grammar import CURRENCY_EN, ROLE_EN, lookup_en
+    assert lookup_en(CURRENCY_EN, "евро") == "euro" and lookup_en(CURRENCY_EN, "лв.") == "BGN"
+    assert lookup_en(ROLE_EN, " Управител ") == "Manager"
+    assert lookup_en(ROLE_EN, "главен счетоводител") == ""              # unknown -> empty, a blank line
