@@ -291,8 +291,9 @@ def test_status_from_airtable_restarts_the_status_clock(tmp_path):
 
 def test_mapped_employer_id_wins_over_a_same_key_twin(tmp_path):
     conn = _db(tmp_path)
-    conn.execute("INSERT INTO employer (name) VALUES ('Близнак ООД')")
-    chosen = conn.execute("INSERT INTO employer (name) VALUES ('БЛИЗНАК  ООД')").lastrowid   # same name key
+    # same name key; the other twin comes first whether the table is read by id or by name
+    conn.execute("INSERT INTO employer (name) VALUES ('БЛИЗНАК  ООД')")
+    chosen = conn.execute("INSERT INTO employer (name) VALUES ('Близнак ООД')").lastrowid
     conn.execute("INSERT INTO candidate (name_cyr, airtable_id) VALUES ('Име', 'recT')")
     conn.commit()
     airtable_sync.load_employer_aliases(conn, {"employers": {"Близнак (стар)": chosen}})
