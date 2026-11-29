@@ -201,6 +201,24 @@ def _package_paragraph_text(path: Path) -> str:
     return "\n".join(paras)
 
 
+def leak_gate(path: Path, removed_values) -> None:
+    """None of her data values may survive ANYWHERE in the package: visible text (also when Word split a
+    value over runs), link targets, document properties. Raises SystemExit, the caller discards the file."""
+    master_text = _package_text(path)
+    para_text = _package_paragraph_text(path)
+    # (dotted blanks like "……" are not data: only values with a letter or digit are checked)
+    leaked = [v for v in removed_values if len(v) > 3 and any(ch.isalnum() for ch in v)
+              and (v in master_text or v in para_text)]
+    if leaked:
+        import html
+        import zipfile
+        with zipfile.ZipFile(path) as z:
+            where = sorted({n for n in z.namelist() if n.endswith((".xml", ".rels"))
+                            for v in leaked if v in html.unescape(z.read(n).decode("utf-8", "ignore"))})
+        raise SystemExit(f"{len(leaked)} data value(s) still present in the master ({', '.join(where) or 'split text'})"
+                         " - nothing saved")
+
+
 def layout_signature(doc) -> dict:
     """Formatting fingerprint without any text: page, margins, and per paragraph the alignment,
     list membership, indents, spacing and the sequence of run formats (bold/italic/size/font)."""
@@ -266,31 +284,25 @@ def derive(spec_path: Path, reference: Path) -> Path:
     cp.author = cp.last_modified_by = "Docautomate"
     cp.title = cp.subject = cp.comments = cp.keywords = ""
     out = ROOT / "masters" / spec["master"]
-    doc.save(str(out))
-    _scrub_package(out)
-    # gate: none of her data values may survive ANYWHERE in the master package - visible text, link
-    # targets, document properties (personal data never enters the repo)
-    master_text = _package_text(out)
-    para_text = _package_paragraph_text(out)   # the same text with runs joined: a split name is still found
-    # (dotted blanks like "……" are not data: only values with a letter or digit are checked)
-    leaked = [v for v in removed_values if len(v) > 3 and any(ch.isalnum() for ch in v)
-              and (v in master_text or v in para_text)]
-    if leaked:
-        import html
-        import zipfile
-        with zipfile.ZipFile(out) as z:
-            where = sorted({n for n in z.namelist() if n.endswith((".xml", ".rels"))
-                            for v in leaked if v in html.unescape(z.read(n).decode("utf-8", "ignore"))})
-        out.unlink()
-        raise SystemExit(f"{len(leaked)} data value(s) still present in the master ({', '.join(where)})"
-                         " - nothing saved")
-    sig = layout_signature(Document(str(out)))
-    ref_sig = layout_signature(Document(str(reference)))
-    # gate: page, margins and every paragraph's alignment, list, indents and spacing stay exactly hers
-    strip = lambda s: [{k: v for k, v in p.items() if k != "runs"} for p in s["paragraphs"]]
-    if (sig["page"], sig["margins"], strip(sig)) != (ref_sig["page"], ref_sig["margins"], strip(ref_sig)):
-        out.unlink()
-        raise SystemExit("the master's layout differs from her file - nothing saved")
+    # staged outside the repository: the master reaches masters/ only after every gate has passed, so an
+    # error anywhere below (a leak, a part that cannot be read, a layout change) leaves nothing behind
+    import shutil
+    import tempfile
+    stage_dir = Path(tempfile.mkdtemp(prefix="derive-"))
+    staged = stage_dir / spec["master"]
+    try:
+        doc.save(str(staged))
+        _scrub_package(staged)
+        leak_gate(staged, removed_values)
+        sig = layout_signature(Document(str(staged)))
+        ref_sig = layout_signature(Document(str(reference)))
+        # gate: page, margins and every paragraph's alignment, list, indents and spacing stay exactly hers
+        strip = lambda s: [{k: v for k, v in p.items() if k != "runs"} for p in s["paragraphs"]]
+        if (sig["page"], sig["margins"], strip(sig)) != (ref_sig["page"], ref_sig["margins"], strip(ref_sig)):
+            raise SystemExit("the master's layout differs from her file - nothing saved")
+        shutil.move(str(staged), str(out))
+    finally:
+        shutil.rmtree(stage_dir, ignore_errors=True)
     sig_path = spec_path.with_suffix(".layout.json")
     sig_path.write_text(json.dumps(sig, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"{out.name}: {len(removed_values)} data spots replaced, {recoloured} marker colours removed,"

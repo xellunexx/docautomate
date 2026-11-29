@@ -136,3 +136,33 @@ def test_leak_gate_reads_any_namespace_prefix(tmp_path):
     with zipfile.ZipFile(out, "w") as z:
         z.writestr("word/document.xml", xml)
     assert "Ivan Petrov" in dm._package_paragraph_text(out)
+
+
+def test_leak_gate_refuses_a_part_it_cannot_read(tmp_path):
+    import pytest
+    import zipfile
+    out = tmp_path / "broken.docx"
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("word/document.xml", "<w:document><w:p>")   # not well-formed
+    with pytest.raises(SystemExit):
+        dm.leak_gate(out, ["Ivan Petrov"])
+
+
+def test_failed_gate_leaves_no_master_behind(tmp_path, monkeypatch):
+    import docx
+    import pytest
+    ref = tmp_path / "hers.docx"
+    d = docx.Document()
+    d.add_paragraph("Name: Ivan Petrov")
+    d.save(str(ref))
+    spec = tmp_path / "t.json"
+    spec.write_text('{"master": "gate-test.docx", "paragraphs": [{"index": 0, "pattern": "Name: (?P<n>.+)",'
+                    ' "fields": {"n": "candidate.name_lat"}}]}', encoding="utf-8")
+    monkeypatch.setattr(dm, "ROOT", tmp_path)
+    (tmp_path / "masters").mkdir()
+    def refuse(*_a):
+        raise SystemExit("unreadable")
+    monkeypatch.setattr(dm, "leak_gate", refuse)
+    with pytest.raises(SystemExit):
+        dm.derive(spec, ref)
+    assert not (tmp_path / "masters" / "gate-test.docx").exists()
