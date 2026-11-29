@@ -1,0 +1,189 @@
+{
+ "master": "trudov-dogovor-90-bg-en.docx",
+ "about": "Her blank 90-day form (BG) in the left column, keeping its formatting; the translation in the right column, one row per paragraph. Signature rows: employer left, worker right, each label in both languages. Generic patterns only, no personal data. Decisions: paragraph 16 takes the position's place of work instead of her one restaurant; the salary in words and the 20 /двадесет/ days stay as in her form.",
+ "paragraphs": [
+  {
+   "index": 2,
+   "pattern": "№ (?P<no>\\.+)/(?P<dt>\\.+)г\\.",
+   "fields": {
+    "no": {
+     "text": "{{ case.contract_no }}"
+    },
+    "dt": {
+     "text": "{{ case.contract_date }} "
+    }
+   }
+  },
+  {
+   "index": 5,
+   "pattern": "Днес, (?P<dt>__\\.__\\.2026) г\\., между:",
+   "fields": {
+    "dt": {
+     "text": "{{ case.contract_date }}"
+    }
+   }
+  },
+  {
+   "index": 7,
+   "pattern": "1\\. (?P<n>_+), с адрес и седалище на управление: (?P<a>гр\\. _+, ул\\. _+), ЕИК: (?P<e>_+), представлявано от (?P<r>_+) - (?P<role>Управител), ЕГН (?P<egn>_+), наричан за по-кратко РАБОТОДАТЕЛ, от една страна и",
+   "fields": {
+    "n": {
+     "text": "{{ employer.name }}"
+    },
+    "a": {
+     "text": "{{ employer.address }}"
+    },
+    "e": {
+     "text": "{{ employer.eik }}"
+    },
+    "r": {
+     "text": "{{ employer.rep_name }}"
+    },
+    "role": {
+     "text": "{{ employer.rep_role }}"
+    },
+    "egn": {
+     "text": "{{ employer.rep_egn }}"
+    }
+   }
+  },
+  {
+   "index": 9,
+   "pattern": "2\\. (?P<n>_+), (?P<rod>роден) на (?P<bd>_+) г\\. ЕГН/ЛНЧ (?P<l>_+), (?P<gr>гражданин) на (?P<c>Република _+), документ за самоличност (?P<p>_+), издаден на (?P<i>_+) г\\. валиден до (?P<x>_+) г\\. от (?P<by>Република _+), (?P<nar>наричан) за краткост .*",
+   "fields": {
+    "n": {
+     "text": "{{ candidate.names }}"
+    },
+    "rod": {
+     "text": "{{ candidate.roden }}",
+     "word": true
+    },
+    "bd": {
+     "text": "{{ candidate.birth_date }}"
+    },
+    "l": {
+     "text": "{{ candidate.lnch }}"
+    },
+    "gr": {
+     "text": "{{ candidate.grazhdanin }}",
+     "word": true
+    },
+    "c": {
+     "text": "{{ candidate.citizenship }}"
+    },
+    "p": {
+     "text": "{{ candidate.passport_no }}"
+    },
+    "i": {
+     "text": "{{ candidate.passport_issue_date }}"
+    },
+    "x": {
+     "text": "{{ candidate.passport_expiry }}"
+    },
+    "by": {
+     "text": "{{ candidate.passport_issued_by }}"
+    },
+    "nar": {
+     "text": "{{ candidate.naritsan }}",
+     "word": true
+    }
+   }
+  },
+  {
+   "index": 15,
+   "pattern": "1\\.РАБОТОДАТЕЛЯТ възлага, а РАБОТНИКЪТ/СЛУЖИТЕЛЯТ приема да изпълнява длъжността (?P<t>_+) с код по НКПД: (?P<k>_+), .*",
+   "fields": {
+    "t": {
+     "text": "{{ position.title }}"
+    },
+    "k": {
+     "text": "{{ position.nkpd }}"
+    }
+   }
+  },
+  {
+   "index": 16,
+   "pattern": "2\\. Месторабота(?P<w> в ресторант _+ гр\\.\\xa0_+, ул\\. _+)\\.",
+   "fields": {
+    "w": {
+     "text": ": {{ position.workplace }}"
+    }
+   }
+  },
+  {
+   "index": 23,
+   "pattern": "6\\.1\\. Основно месечно трудово възнаграждение в размер на (?P<s>_+) \\(_+\\) (?P<c>евро)\\.",
+   "fields": {
+    "s": {
+     "text": "{{ case.salary }}"
+    },
+    "c": {
+     "text": "{{ case.currency }}"
+    }
+   }
+  },
+  {
+   "index": 50,
+   "pattern": "РАБОТОДАТЕЛ(?P<a>: )\\.+(?P<b> +\\t\\tРАБОТНИК \\(СЛУЖИТЕЛ\\): \\.+ *)",
+   "fields": {
+    "a": {
+     "text": " / EMPLOYER:\n"
+    },
+    "b": {
+     "text": "",
+     "word": true
+    }
+   }
+  },
+  {
+   "index": 51,
+   "pattern": "(?P<lead>\\t +)/ подпис и печат(?P<a>)/ *",
+   "fields": {
+    "lead": {
+     "text": "",
+     "word": true
+    },
+    "a": {
+     "text": " / signature and stamp "
+    }
+   }
+  }
+ ],
+ "align_left": [
+  50,
+  51
+ ],
+ "translations": {
+  "0": "EMPLOYMENT CONTRACT",
+  "2": "No. {{ case.contract_no }}/{{ case.contract_date }}",
+  "5": "Today, {{ case.contract_date }}, between:",
+  "7": "1. {{ employer.name_en }}, with address and registered office: {{ employer.address_en }}, UIC: {{ employer.eik }}, represented by {{ employer.rep_name_en }} – {{ employer.rep_role_en }}, personal No. {{ employer.rep_egn }}, hereinafter the **EMPLOYER**, on the one hand, and",
+  "9": "2. {{ candidate.name_lat }}, born on {{ candidate.birth_date }}, personal No./LNCh {{ candidate.lnch }}, citizen of the {{ candidate.citizenship_en }}, identity document {{ candidate.passport_no }}, issued on {{ candidate.passport_issue_date }}, valid until {{ candidate.passport_expiry }}, issued by the {{ candidate.citizenship_en }}, hereinafter the **EMPLOYEE**, on the other hand, on the grounds of **Art. 68, para. 1, item 1 in connection with Art. 68, para. 3 and Art. 70, para. 1 of the Labour Code and Art. 24, para. 2 of the Labour Migration and Labour Mobility Act** concluded the present fixed-term employment contract with a probation period.",
+  "12": "SUBJECT, TERM OF THE CONTRACT",
+  "13": "AND PLACE OF WORK",
+  "15": "1. The EMPLOYER assigns and the EMPLOYEE accepts to perform the position of {{ position.title_en }}, NCOP code: {{ position.nkpd }}, with duties approved by the EMPLOYER in the job description, which is an integral part of this employment contract;",
+  "16": "2. Place of work: {{ position.workplace_en }}.",
+  "17": "3. Working time is 8 (eight) hours per day or 40 hours per week under summarised calculation of working time.",
+  "18": "4. The employment contract is concluded for a fixed term of 90 days with a probation period in favour of the employer, which ends with the term of the employment contract.",
+  "19": "5. The employment contract is deemed finally concluded and enters into force after the employment is registered with the Employment Agency and the EMPLOYEE enters the territory of the Republic of Bulgaria.",
+  "21": "REMUNERATION",
+  "22": "6. The EMPLOYEE receives the following remuneration:",
+  "23": "6.1. Basic monthly salary of {{ case.salary }} (______________) {{ case.currency_en }}.",
+  "24": "6.2. Additional pay for length of service and professional experience of 0.6% for each year of service with this employer and for each year of service in the same, similar or comparable work, position or profession.",
+  "25": "6.3. Other specific additional pay, calculated as set out in the EMPLOYER’s internal rules.",
+  "26": "6.4. Remuneration is paid monthly, by the end of the month following the month to which it relates.",
+  "28": "LEAVE",
+  "29": "7. The EMPLOYEE is entitled to the following leave:",
+  "30": "7.1. Basic paid annual leave under Art. 155 of the Labour Code – 20 /twenty/ working days, in proportion to the time worked.",
+  "33": "TERMINATION",
+  "34": "8. The contract terminates under the conditions provided in the Labour Code. When notice is given under Art. 326, para. 1 or Art. 328, para. 1 of the Labour Code, the notice period is 1 /one/ month, but not longer than the remaining term of the contract, in accordance with Art. 326, para. 2 of the Labour Code.",
+  "35": "9. Matters not settled in this employment contract are governed by the Labour Code and the laws of the Republic of Bulgaria.",
+  "38": "OTHER CONDITIONS",
+  "39": "10. In the performance of this contract by the EMPLOYEE, the **EMPLOYER** undertakes to provide the EMPLOYEE with accommodation arranged and paid for by the **EMPLOYER.**",
+  "40": "11. In the performance of this contract by the EMPLOYEE, the **EMPLOYER** pays for the medical insurance covering medical treatment during the EMPLOYEE’s stay in the Republic of Bulgaria.",
+  "41": "12. The **EMPLOYER** also pays for any other insurance required by the law in force.",
+  "42": "13. The **EMPLOYER** also pays the travel costs by the most economical route from the seasonal worker’s place of origin to the place of work in the Republic of Bulgaria and back, regardless of why the contract ends.",
+  "45": "This employment contract was drawn up in two identical copies, one for each party.",
+  "50": "РАБОТНИК (СЛУЖИТЕЛ) / EMPLOYEE:\n......................"
+ }
+}

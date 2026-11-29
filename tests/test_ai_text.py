@@ -13,20 +13,26 @@ EMP = {"name": "ТЕСТ ЕООД", "eik": "200000099", "rep_egn": "0000000000",
 
 
 class FakeMessages:
-    def __init__(self, payload, stop_reason="end_turn"):
-        self.payload, self.stop_reason, self.calls = payload, stop_reason, []
+    """Answers like the API. `script`: a list of (payload, stop_reason) for successive calls (pause_turn tests)."""
+    def __init__(self, payload, stop_reason="end_turn", script=None):
+        self.script = list(script or [(payload, stop_reason)])
+        self.calls = []
 
     def create(self, **kw):
         self.calls.append(kw)
-        if isinstance(self.payload, Exception):
-            raise self.payload
-        text = json.dumps(self.payload, ensure_ascii=False)
-        return SimpleNamespace(stop_reason=self.stop_reason, content=[SimpleNamespace(type="text", text=text)])
+        payload, stop = self.script[min(len(self.calls), len(self.script)) - 1]
+        if isinstance(payload, Exception):
+            raise payload
+        text = json.dumps(payload, ensure_ascii=False)
+        return SimpleNamespace(stop_reason=stop, content=[SimpleNamespace(type="text", text=text)])
 
 
-def fake_client(payload, stop_reason="end_turn"):
-    msgs = FakeMessages(payload, stop_reason)
+def fake_client(payload=None, stop_reason="end_turn", script=None):
+    msgs = FakeMessages(payload, stop_reason, script)
     return SimpleNamespace(beta=SimpleNamespace(messages=msgs)), msgs
+
+
+OK4 = {"activity": "Едно.", "need": "- Две.\nДве и половина.", "recruit": "Три.", "no_limit": "Четири."}
 
 
 @pytest.fixture(autouse=True)
@@ -66,14 +72,51 @@ def test_template_job_description_has_no_experience_or_education():
         assert word not in req
 
 
-def test_ai_obosnovka_uses_latest_model_and_sends_no_personal_data():
-    client, msgs = fake_client({"paragraphs": ["Едно.", "- Две.", "Три.", "Четири."]})
+# The API's structured-output rules (claude-api reference, "JSON Schema Limitations"): no length or number
+# limits, every object closed. A format that breaks them fails EVERY request with 400 – the fake client below
+# accepts anything, so this check is what stands between us and that (it happened until 29.11.2026).
+_UNSUPPORTED = ("minLength", "maxLength", "minimum", "maximum", "multipleOf", "exclusiveMinimum",
+                "exclusiveMaximum")
+
+
+def _schema_problems(node, path="$"):
+    out = []
+    if isinstance(node, dict):
+        for k in _UNSUPPORTED:
+            if k in node:
+                out.append(f"{path}: {k}")
+        for k in ("minItems", "maxItems"):
+            if k in node and node[k] not in (0, 1):
+                out.append(f"{path}: {k}={node[k]} (only 0 or 1 is accepted)")
+        if node.get("type") == "object" and node.get("additionalProperties") is not False:
+            out.append(f"{path}: object without additionalProperties: false")
+        for k, v in node.items():
+            out += _schema_problems(v, f"{path}.{k}")
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            out += _schema_problems(v, f"{path}[{i}]")
+    return out
+
+
+def test_every_answer_format_is_one_the_api_accepts():
+    formats = {"dh": ai_text._SCHEMA_DH}
+    for ext in (False, True):
+        for rec in (False, True):
+            formats[f"obosnovka ext={ext} recruit={rec}"] = ai_text._schema_obosnovka(ai_text.points(ext, rec))
+    problems = [f"{name}: {p}" for name, f in formats.items() for p in _schema_problems(f)]
+    assert not problems, "\n".join(problems)
+
+
+def test_ai_obosnovka_is_one_field_per_point_and_sends_no_personal_data():
+    client, msgs = fake_client(OK4)
     d = ai_text.draft("obosnovka", POS, EMP, hint="строителна фирма", client=client, recruitment_confirmed=True)
-    assert d.source == "ai" and d.fields["obosnovka"] == "Едно.\nДве.\nТри.\nЧетири." and not d.warnings
+    assert d.source == "ai" and not d.warnings
+    assert d.fields["obosnovka"] == "Едно.\nДве.\nДве и половина.\nТри.\nЧетири."   # a point may have 2 paragraphs
     call = msgs.calls[0]
-    assert call["model"] == "claude-opus-5-5"
-    schema = call["output_config"]["format"]["schema"]["properties"]["paragraphs"]
-    assert schema["minItems"] == schema["maxItems"] == 4
+    assert call["model"] == "claude-opus-5-5" and call["output_config"]["effort"] == "high"
+    schema = call["output_config"]["format"]["schema"]
+    assert list(schema["properties"]) == schema["required"] == ["activity", "need", "recruit", "no_limit"]
+    assert call["system"] == ai_text._SYSTEM_OBOSNOVKA and "tools" not in call    # no site given: no web tool
     prompt = call["messages"][0]["content"]
     assert "строителна фирма" in prompt and "Общ работник" in prompt
     for secret in (EMP["eik"], EMP["rep_egn"], EMP["rep_name"]):
@@ -81,12 +124,39 @@ def test_ai_obosnovka_uses_latest_model_and_sends_no_personal_data():
 
 
 def test_ai_extension_asks_for_five_points():
-    client, msgs = fake_client({"paragraphs": ["1.", "2.", "3.", "4.", "5."]})
+    client, msgs = fake_client({"activity": "1.", "need": "2.", "trained": "3.", "recruit": "4.", "no_limit": "5."})
     d = ai_text.draft("obosnovka_ext", POS, EMP, client=client, recruitment_confirmed=True)
-    assert d.fields["obosnovka_ext"].count("\n") == 4
-    assert msgs.calls[0]["output_config"]["format"]["schema"]["properties"]["paragraphs"]["maxItems"] == 5
+    assert d.fields["obosnovka_ext"] == "1.\n2.\n3.\n4.\n5."
+    assert msgs.calls[0]["output_config"]["format"]["schema"]["required"] == [
+        "activity", "need", "trained", "recruit", "no_limit"]
     prompt = msgs.calls[0]["messages"][0]["content"]
     assert "удължаване" in prompt and "3. Обучен служител" in prompt and "5. Без ограничаване" in prompt
+
+
+def test_a_website_in_the_notes_is_read_and_only_that_site():
+    client, msgs = fake_client(OK4)
+    hint = "ресторант в хотел, обектът е https://restorant-primer.example и www.example.bg."
+    ai_text.draft("obosnovka", POS, EMP, hint=hint, client=client, recruitment_confirmed=True)
+    tools = msgs.calls[0]["tools"]
+    assert tools == [{"type": "web_fetch_20260209", "name": "web_fetch", "max_uses": ai_text.WEB_PAGES,
+                      "max_content_tokens": ai_text.WEB_PAGE_TOKENS,
+                      "allowed_domains": ["restorant-primer.example", "example.bg"]}]
+    assert "https://restorant-primer.example" in msgs.calls[0]["messages"][0]["content"]
+    assert "https://www.example.bg" in msgs.calls[0]["messages"][0]["content"]   # www.… is given as an address
+
+
+def test_a_paused_website_read_is_resumed():
+    client, msgs = fake_client(script=[({"partial": True}, "pause_turn"), (OK4, "end_turn")])
+    d = ai_text.draft("obosnovka", POS, EMP, hint="https://example.bg", client=client, recruitment_confirmed=True)
+    assert d.source == "ai" and len(msgs.calls) == 2
+    second = msgs.calls[1]["messages"]
+    assert [m["role"] for m in second] == ["user", "assistant"]       # what came so far is sent back, no new text
+
+
+def test_template_sentences_only_when_asked():
+    client, msgs = fake_client(OK4)
+    d = ai_text.draft("obosnovka", POS, EMP, client=client, recruitment_confirmed=True, template=True)
+    assert d.source == "template" and msgs.calls == [] and "[Опишете" in d.fields["obosnovka"]
 
 
 def test_ai_job_description_lists_become_lines():
@@ -100,14 +170,15 @@ def test_ai_job_description_lists_become_lines():
 
 @pytest.mark.parametrize("payload,stop", [
     (RuntimeError("boom"), "end_turn"),
-    ({"paragraphs": ["само един"]}, "end_turn"),
-    ({"paragraphs": ["1", "2", "3", "4"]}, "refusal"),
+    ({**OK4, "need": "  "}, "end_turn"),                 # a point left empty
+    (OK4, "refusal"),
 ])
-def test_ai_failure_falls_back_to_templates(payload, stop):
+def test_ai_failure_fills_nothing_and_says_why(payload, stop):
+    """Client, 29.11.2026: the template used to stand in silently and was taken for the AI's text."""
     client, _ = fake_client(payload, stop)
     d = ai_text.draft("obosnovka", POS, EMP, client=client, recruitment_confirmed=True)
-    assert d.source == "template" and len(d.fields["obosnovka"].split("\n")) == 4
-    assert d.warnings and "AI не успя" in d.warnings[0]
+    assert d.source == "error" and d.fields == {}
+    assert d.warnings and "AI не написа текста" in d.warnings[-1] and "не са променени" in d.warnings[-1]
 
 
 def test_dotenv_loader_does_not_override(tmp_path, monkeypatch):

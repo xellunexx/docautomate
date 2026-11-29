@@ -24,7 +24,7 @@ PATHS = {
     # The worker is already in Bulgaria: no legalisation, visa or arrival.
     "Удължаване": ("Нов", "Готови документи", "Подаден Миграция", "Подаден АЗ", "Получено разрешение", "Работещ"),
 }
-FILING_STATUSES = ("Подаден Миграция", "Подаден АЗ")
+FILING_STATUSES = sched.FILING_STATUSES
 
 # DEFAULT: upcoming dates shown as deadlines, and how far ahead.
 UPCOMING_DAYS = 14
@@ -149,9 +149,9 @@ def plan_step(w: dict, *, attachments: set, doc_plan: dict | None, position: dic
             text = ((pos.get("obosnovka_ext") or pos.get("obosnovka")) if visa == "Удължаване"
                     else pos.get("obosnovka"))
             c.append(Check(bool((text or "").strip()), "Обосновката на длъжността е написана", True, "position-ai",
-                           miss="Обосновката на длъжността е празна (напишете я с AI)"))
+                           miss="Обосновката на длъжността е празна (напишете я в длъжността)"))
         c.append(Check(bool((pos.get("dh_duties") or "").strip()), "Длъжностната характеристика е написана",
-                       True, "position-ai", miss="Длъжностната характеристика е празна (напишете я с AI)"))
+                       True, "position-ai", miss="Длъжностната характеристика е празна (напишете я в длъжността)"))
         if doc_plan is not None:
             if doc_plan.get("error"):
                 c.append(Check(False, doc_plan["error"], True, "#documents"))
@@ -168,7 +168,7 @@ def plan_step(w: dict, *, attachments: set, doc_plan: dict | None, position: dic
         step.generate = True   # the control sheet carries the incoming number
     elif nxt in FILING_STATUSES:
         # DEFAULT: no field records the filing at the Employment Agency, so the run asks a person
-        step.manual = (f"Няма поле, от което да се види, че е „{nxt}“. Натиснете „Следваща стъпка: {nxt}“,"
+        step.manual = (f"Няма поле, от което програмата да разбере, че работникът е „{nxt}“. Натиснете „Следваща стъпка: {nxt}“,"
                        " когато е направено, и пуснете процеса пак.")
     elif nxt == "Получено разрешение":
         need("permit_date", "Получено разрешение Миграция")

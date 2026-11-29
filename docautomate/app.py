@@ -17,10 +17,11 @@ from flask import (Flask, abort, flash, jsonify, redirect, render_template, requ
 from werkzeug.utils import secure_filename
 
 from . import db as dbm
-from . import ai_text, auth, dashboard, forms, mailer, mrz, pipeline, portal, render
+from . import ai_text, airtable_files, airtable_sync, auth, dashboard, forms, mailer, mrz, pipeline, portal, render
 from . import schedule as sched
+from . import help as help_
 from .grammar import parse_date
-from .context import LIST_FIELDS, PLACEHOLDERS, build_context, flatten, missing_fields
+from .context import LIST_FIELDS, PLACEHOLDERS, build_context, flatten, missing_fields, text_missing
 from .db import get_db
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -56,6 +57,7 @@ def create_app(data_dir: Path | None = None, testing: bool = False) -> Flask:
     dbm.init_db(conn)
     auth.init(conn)
     mailer.init(conn)
+    airtable_files.init(conn)
     conn.commit()
     install_masters(conn, data_dir / "templates")
     conn.close()
@@ -63,9 +65,12 @@ def create_app(data_dir: Path | None = None, testing: bool = False) -> Flask:
     portal.register(app)  # before auth: Synchro requests are passed on without Docautomate's login
     auth.register(app)
     dashboard.register(app)
+    help_.register(app)   # Помощ: panel, tour, „Какво е това?“, search, /help
     _register(app)
     if not testing and not os.environ.get("DOCAUTOMATE_NO_MAILER"):
         mailer.start_scheduler(app, lambda: dbm.connect(Path(app.config["DATABASE"])))
+    if not testing:
+        airtable_sync.start(app)  # no-op without AIRTABLE_TOKEN
     return app
 
 
@@ -107,9 +112,9 @@ def install_masters(conn, templates_dir: Path) -> None:
         check = render.check_template(src)
         tid = conn.execute(
             "INSERT INTO doc_template (name, filename, is_master, master_key, sort_order, placeholders,"
-            " countries, exclude_countries) VALUES (?,?,?,?,?,?,?,?)",
+            " countries, exclude_countries, for_interview) VALUES (?,?,?,?,?,?,?,?,?)",
             (item["name"], fname, 1, fname, (i + 1) * 10, ",".join(sorted(check.used)),
-             item.get("countries", ""), item.get("exclude_countries", "")),
+             item.get("countries", ""), item.get("exclude_countries", ""), 1 if item.get("for_interview") else 0),
         ).lastrowid
         _link_case_types(conn, tid, item)
     # One time: bring masters installed by older versions to the sets of the задание (раздел 04).
@@ -124,6 +129,12 @@ def install_masters(conn, templates_dir: Path) -> None:
             conn.execute("UPDATE doc_template SET sort_order=?, countries=?, exclude_countries=? WHERE id=?",
                          ((i + 1) * 10, t["countries"] or item.get("countries", ""),
                           t["exclude_countries"] or item.get("exclude_countries", ""), t["id"]))
+    # One time (client, 29.11.2026): the masters marked "for_interview" in the manifest move to the
+    # visa-interview button. Staff can change the mark later in Бланки.
+    if not dbm.step_done(conn, "interview_templates"):
+        for item in items:
+            if item.get("for_interview"):
+                conn.execute("UPDATE doc_template SET for_interview=1 WHERE master_key=?", (item["file"],))
     conn.commit()
 
 
@@ -190,12 +201,26 @@ def template_applies(t, iso3) -> bool:
     return not (exclude and iso3 in exclude)
 
 
-def _templates_for_case_type(case_type_id, iso3=None, by_country=True):
-    rows = get_db().execute(
+def case_type_has_interview(ct) -> bool:
+    """Does the path of this case type go through „Интервю за виза“? (Удължаване does not.)"""
+    visa = "Удължаване" if ct["is_extension"] else (ct["residence_period"] or "")
+    return "Интервю за виза" in pipeline.path_for(visa)
+
+
+def _templates_for_case_type(case_type_id, iso3=None, by_country=True, stage=None):
+    """Active templates of the case type. stage "main": the set of „Генерирай документи“; "interview": the
+    visa-interview documents. Templates marked for the interview belong to the interview only on a path that
+    has the interview; on the others (Удължаване) they stay in the main set. stage None: all of them."""
+    d = get_db()
+    rows = d.execute(
         "SELECT t.* FROM doc_template t JOIN case_type_template ct ON ct.template_id=t.id"
         " WHERE ct.case_type_id=? AND t.is_active=1 ORDER BY t.sort_order, t.name",
         (case_type_id,),
     ).fetchall()
+    if stage:
+        ct = d.execute("SELECT * FROM case_type WHERE id=?", (case_type_id,)).fetchone()
+        split = bool(ct) and case_type_has_interview(ct)
+        rows = [t for t in rows if (split and t["for_interview"]) == (stage == "interview")]
     return [t for t in rows if template_applies(t, iso3)] if by_country else rows
 
 
@@ -219,7 +244,7 @@ def _integrity_message(exc) -> str:
         return "Вече има държава с това име или код."
     if "FOREIGN KEY" in msg:
         return "Записът се използва другаде и не може да бъде изтрит."
-    return f"Грешка в базата: {msg}"
+    return "Записът не е приет, защото противоречи на друг запис. Нищо не е записано. Проверете полетата и опитайте пак."
 
 
 # ---------------------------------------------------------------- routes
@@ -231,10 +256,35 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
     def _globals():
         return {"GENDER": dict(forms.GENDER), "now": datetime.now(), "VISA_TYPES": dbm.VISA_TYPES}
 
+    @app.template_filter("chip")
+    def _chip(value, kind=""):
+        """style="..." for a coloured chip (Airtable-like select colours)."""
+        from markupsafe import Markup
+        bg = sched.chip_color(value, kind)
+        return Markup(f'style="background:{bg};color:{sched.chip_ink(bg)}"') if bg else ""
+
     @app.template_filter("bgdate")
     def _bgdate(v):
         from .grammar import fmt_date
         return fmt_date(v)
+
+    # Flask's own error pages are in English: every error the user can meet gets a Bulgarian page
+    ERRORS = {
+        404: ("Няма такава страница", "Адресът е грешен или записът е изтрит. Върнете се назад или отворете таблото."),
+        405: ("Тази страница не се отваря така", "Опитайте пак от бутона в програмата, не от адреса."),
+        413: ("Файлът е твърде голям", "Наведнъж може да се качат файлове до 30 MB общо. Качете ги на части "
+                                       "или намалете снимките."),
+        500: ("Нещо се обърка", "Програмата срещна грешка и действието не е завършено. Опитайте пак; ако се "
+                                "повтаря, кажете на супер юзъра какво натиснахте."),
+    }
+
+    def _error_page(exc):
+        code = getattr(exc, "code", 500) or 500
+        heading, text = ERRORS.get(code, ERRORS[500])
+        return render_template("error.html", heading=heading, text=text), code
+
+    for _code in ERRORS:
+        app.register_error_handler(_code, _error_page)
 
     @app.errorhandler(sqlite3.IntegrityError)
     def _integrity(exc):
@@ -303,16 +353,18 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                     data = forms.parse_form(forms.CANDIDATE, request.form)
                 except forms.FormError as exc:
                     errs.update(exc.errors)
-                data.update(_worker_links(request.form, errs))
+                data.update(_worker_links(request.form, errs, row))
                 if errs:
                     raise forms.FormError(errs)
                 if row:
                     _update("candidate", cid, data)
                 else:
                     cid = _insert("candidate", data)
-                scan = request.files.get("passport_scan")
-                if scan and scan.filename:
-                    _save_scan(cid, scan)
+                # a new worker's passport, chosen once at the bottom of the form: it becomes an attachment
+                passports = [f for f in request.files.getlist("passport_files") if f and f.filename]
+                if passports and not row:
+                    _save_uploads("worker", cid, "passport", passports)
+                airtable_sync.enqueue(cid)
                 flash("Работникът е записан.", "ok")
                 return redirect(url_for("candidate", cid=cid))
             except forms.FormError as exc:
@@ -331,28 +383,29 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                                sched_dates=sched.DATE_FIELDS,
                                history=d.execute("SELECT * FROM status_history WHERE candidate_id=?"
                                                  " ORDER BY id DESC", (cid or 0,)).fetchall(),
-                               plan=worker_doc_plan(cid) if row else None, users=auth.active_users(),
+                               plan=worker_doc_plan(cid) if row else None,
+                               iplan=worker_doc_plan(cid, stage="interview") if row else None, users=auth.active_users([row["assigned_user_id"]] if row else []),
                                gens=_worker_generations(cid) if row else ([], {}), pdf=render.converter_name(),
                                step=worker_step(cid) if row else None, run=_pop_run(cid))
 
     # ------------------------------------------------------------ Справки (График)
     sort_fields = {k for k, _ in sched.DATE_FIELDS} | {"created_at"}
 
-    @app.get("/schedule")
-    def schedule():
-        """The working table: worker and employer columns, editable dates and status, delay colours."""
-        d = get_db()
+    def _schedule_rows(d):
+        """Filtered, sorted, grouped rows for the grid and its exports."""
         f_emps = [int(x) for x in request.args.getlist("employer") if x.isdigit()]
         f_visa = request.args.get("visa", "").strip()
         f_status = request.args.get("status", "").strip()
         f_delay = request.args.get("delay", "").strip()
         f_assigned = request.args.get("assigned", "").strip()
-        group = request.args.get("group", "")
+        # like the client's Airtable view: grouped by status unless the user chose otherwise ("none" = flat)
+        group = request.args.get("group", "status")
         sort = request.args.get("sort", "")
         desc = request.args.get("dir") == "desc"
-        sql = ("SELECT ca.*, co.name AS citizenship, e.name AS employer,"
+        sql = ("SELECT ca.*, co.name AS citizenship, e.name AS employer, p.title AS position,"
                " coalesce(nullif(u.full_name, ''), u.username, 'Без отговорник') AS assigned FROM candidate ca"
                " LEFT JOIN country co ON co.id=ca.citizenship_id LEFT JOIN employer e ON e.id=ca.employer_id"
+               " LEFT JOIN position p ON p.id=ca.position_id"
                " LEFT JOIN app_user u ON u.id=ca.assigned_user_id")
         where, args = [], []
         if f_assigned == "-":
@@ -394,12 +447,191 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 if not groups or groups[-1][0] != label:
                     groups.append((label, []))
                 groups[-1][1].append(x)
+        return (rows, groups), (f_emps, f_visa, f_status, f_delay, f_assigned, group, sort, desc)
+
+    def _worker_files(d):
+        """Attachment chips for the grid: {worker_id: {category: [original_name]}}."""
+        out = {}
+        for a in d.execute("SELECT owner_id, category, original_name FROM attachment"
+                           " WHERE owner_type='worker' ORDER BY uploaded_at, id"):
+            out.setdefault(a["owner_id"], {}).setdefault(a["category"], []).append(a["original_name"])
+        return out
+
+    @app.get("/schedule")
+    def schedule():
+        """The Airtable-style working grid: the same columns as the client's base, editable."""
+        d = get_db()
+        (rows, groups), (f_emps, f_visa, f_status, f_delay, f_assigned, group, sort, desc) = _schedule_rows(d)
         return render_template(
             "schedule.html", rows=rows, groups=groups, group=group, sort=sort, desc=desc,
             f_emps=f_emps, f_visa=f_visa, f_status=f_status, f_delay=f_delay, f_assigned=f_assigned,
-            users=auth.active_users(),
+            users=auth.active_users({x["r"]["assigned_user_id"] for x in rows}),
             employers=d.execute("SELECT id, name FROM employer ORDER BY name").fetchall(),
-            statuses=sched.ALL_STATUSES, main_statuses=sched.STATUSES, date_fields=sched.DATE_FIELDS)
+            statuses=sched.ALL_STATUSES, main_statuses=sched.STATUSES, date_fields=sched.DATE_FIELDS,
+            chip_colors={"status": {v: sched.chip_color(v, "status") for v in sched.ALL_STATUSES},
+                         "visa": {v: sched.chip_color(v, "visa") for v in dbm.VISA_TYPES}},
+            attach_groups=dbm.WORKER_ATTACHMENTS, files=_worker_files(d),
+            visa_types=dbm.VISA_TYPES, grid_cols=sched.GRID_COLUMNS, app_only=sched.APP_ONLY,
+            sync_on=airtable_sync.enabled(), sync_conflicts=airtable_sync.pending_conflicts(d),
+            last_sync=airtable_sync.last_sync(d))
+
+    @app.post("/schedule/sync")
+    @auth.super_required
+    def schedule_sync_now():
+        """Manual two-way sync: pull Airtable changes, then push every dirty local row."""
+        if not airtable_sync.enabled():
+            flash("Връзката с Airtable не е настроена на сървъра – четенето не е включено.", "error")
+            return redirect(url_for("schedule", **request.args.to_dict()))
+        d = get_db()
+        stats = airtable_sync.pull(d, files=False)
+        pushed = 0
+        if airtable_sync.AIRTABLE_WRITES_ALLOWED:
+            for (cid,) in d.execute("SELECT id FROM candidate").fetchall():
+                pushed += airtable_sync.push_record(d, cid)
+        sent = (f"изпратени записи: {pushed}" if airtable_sync.AIRTABLE_WRITES_ALLOWED
+                else "към Airtable не се изпраща нищо (само четене)")
+        flash(f"Четене от Airtable – нови стойности: {stats['applied']}, нови работници: {stats['created']},"
+              f" разлики: {stats['conflicts']}, грешки: {stats['errors']}; {sent}.", "ok")
+        return redirect(url_for("schedule"))
+
+    @app.post("/schedule/sync/ack")
+    @auth.super_required
+    def schedule_sync_ack():
+        airtable_sync.ack_conflicts(get_db())
+        return redirect(url_for("schedule"))
+
+    # ------------------------------------------------------------ Консултант (agency constants)
+    AGENCY_KEYS = forms.AGENCY
+
+    @app.route("/agency", methods=["GET", "POST"])
+    def agency():
+        """The consulting firm's constants: values that are always the same in the documents."""
+        d = get_db()
+        if request.method == "POST":
+            for k, _, _ in AGENCY_KEYS:
+                d.execute("INSERT INTO settings (key, value) VALUES (?,?)"
+                          " ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                          (k, request.form.get(k, "").strip()))
+            d.commit()
+            flash("Данните на консултанта са записани. Влизат в документите от следващото генериране.", "ok")
+            return redirect(url_for("agency"))
+        vals = {r["key"]: r["value"] for r in
+                d.execute("SELECT key, value FROM settings WHERE key LIKE 'agency.%'")}
+        return render_template("agency.html", keys=AGENCY_KEYS, vals=vals)
+
+    # ------------------------------------------------------------ grid exports
+    def _grid_cols():
+        """The export columns: the grid's columns in the grid's order (schedule.GRID_COLUMNS), without the
+        ones hidden on the page (?hide=…, sent by the export links)."""
+        hidden = set(request.args.getlist("hide")) - {"name_cyr"}
+        return [("ref_no", "№", "plain")] + [(k, label, kind) for k, label, kind, _ in sched.GRID_COLUMNS
+                                              if k not in hidden]
+
+    def _grid_value(x, key, kind, files):
+        """(value, is_date) of one export cell, the same thing the grid shows."""
+        r, i = x["r"], x["info"]
+        if kind == "days":
+            return ("" if i["days_in_status"] is None else i["days_in_status"]), False
+        if kind == "delay":
+            return {"red": "червено", "orange": "оранжево"}.get(i["delay"], ""), False
+        if kind == "res":
+            return ("" if i["residence_days"] is None else i["residence_days"]), False
+        if kind == "att":
+            return "\n".join(files.get(r["id"], {}).get(key[4:], [])), False
+        v = r[key] if r[key] is not None else ""
+        return v, kind in ("date", "plain_date")
+
+    def _xl_write(ws, i, j, v, fmt):
+        # text is always text: "=..." or "{=...}" typed into a field must never become a formula
+        if isinstance(v, str):
+            ws.write_string(i, j, v, fmt)
+        else:
+            ws.write(i, j, v, fmt)
+
+    @app.get("/schedule.xlsx")
+    def schedule_xlsx():
+        """Excel export of the currently filtered grid (xlsxwriter)."""
+        import xlsxwriter
+        d = get_db()
+        (rows, _g), _f = _schedule_rows(d)
+        cols = _grid_cols()
+        files = _worker_files(d)
+        out = io.BytesIO()
+        wb = xlsxwriter.Workbook(out, {"default_date_format": "dd.mm.yyyy"})
+        ws = wb.add_worksheet("Справки")
+        head = wb.add_format({"bold": True, "bg_color": "#F0F1F5", "border": 1, "valign": "vcenter"})
+        cell = wb.add_format({"border": 1, "valign": "top", "text_wrap": True})
+        date_cell = wb.add_format({"border": 1, "valign": "top", "num_format": "dd.mm.yyyy"})
+        for j, (_, label, _k) in enumerate(cols):
+            ws.write(0, j, label, head)
+            ws.set_column(j, j, 4 if label == "№" else 16)
+        for i, x in enumerate(rows, 1):
+            for j, (key, _, kind) in enumerate(cols):
+                v, is_date = _grid_value(x, key, kind, files)
+                if is_date and v:
+                    # a real Excel date (sorts and filters as a date), shown dd.mm.yyyy
+                    try:
+                        ws.write_datetime(i, j, datetime.strptime(str(v)[:10], "%Y-%m-%d"), date_cell)
+                    except ValueError:
+                        _xl_write(ws, i, j, v, cell)
+                    continue
+                _xl_write(ws, i, j, v, cell)
+        ws.freeze_panes(1, 2)
+        wb.close()
+        out.seek(0)
+        return send_file(out, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                         as_attachment=True, download_name="spravki-grafik.xlsx")
+
+    @app.get("/schedule.pdf")
+    def schedule_pdf():
+        """PDF export of the grid (reportlab, landscape)."""
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import A3, landscape
+        from reportlab.lib.styles import ParagraphStyle
+        from reportlab.lib.units import mm
+        from reportlab.pdfbase import pdfmetrics
+        from reportlab.pdfbase.ttfonts import TTFont
+        from reportlab.platypus import Paragraph, SimpleDocTemplate, Table, TableStyle
+        from xml.sax.saxutils import escape as xml_escape
+        font = "Helvetica"
+        for cand_font in ("C:/Windows/Fonts/calibri.ttf", "C:/Windows/Fonts/arial.ttf",
+                          "C:/Windows/Fonts/segoeui.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"):
+            if Path(cand_font).exists():
+                pdfmetrics.registerFont(TTFont("GridFont", cand_font))
+                font = "GridFont"
+                break
+        d = get_db()
+        (rows, _g), _f = _schedule_rows(d)
+        cols = _grid_cols()
+        files = _worker_files(d)
+        st = ParagraphStyle("cell", fontName=font, fontSize=7, leading=8.5)
+        sty = ParagraphStyle("head", parent=st, fontSize=7.5, textColor=colors.HexColor("#333333"))
+        data = [[Paragraph(c[1], sty) for c in cols]]
+        for x in rows:
+            line = []
+            for key, _, kind in cols:
+                v, is_date = _grid_value(x, key, kind, files)
+                if is_date:
+                    v = _iso_to_bg(v) if v else ""
+                line.append(Paragraph(xml_escape(str(v)).replace("\n", "<br/>"), st))
+            data.append(line)
+        buf = io.BytesIO()
+        doc = SimpleDocTemplate(buf, pagesize=landscape(A3), leftMargin=8 * mm, rightMargin=8 * mm,
+                                topMargin=8 * mm, bottomMargin=8 * mm, title="Справки (График)")
+        # every column gets a share of the page; № is narrow (up to 32 columns fit an A3 landscape page)
+        unit = doc.width / (len(cols) - 0.6)
+        t = Table(data, repeatRows=1, colWidths=[unit * 0.4] + [unit] * (len(cols) - 1))
+        t.setStyle(TableStyle([
+            ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#C9CDD8")),
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#F0F1F5")),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+            ("LEFTPADDING", (0, 0), (-1, -1), 3), ("RIGHTPADDING", (0, 0), (-1, -1), 3),
+        ]))
+        doc.build([t])
+        buf.seek(0)
+        return send_file(buf, mimetype="application/pdf", as_attachment=True,
+                         download_name="spravki-grafik.pdf")
 
     def set_status(cid, new_status, by=None):
         """Manual status change: the only way a status moves. Writes the history row."""
@@ -418,6 +650,23 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         d.commit()
         return True
 
+    THUMB_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".pdf"}
+
+    @app.get("/schedule/<int:cid>/card")
+    def schedule_card(cid):
+        """The record card of the grid (⤢): main data and the worker's files, passport photos first."""
+        d = get_db()
+        r = _one("SELECT ca.*, co.name AS citizenship, e.name AS employer, p.title AS position FROM candidate ca"
+                 " LEFT JOIN country co ON co.id=ca.citizenship_id LEFT JOIN employer e ON e.id=ca.employer_id"
+                 " LEFT JOIN position p ON p.id=ca.position_id WHERE ca.id=?", cid)
+        files = {}
+        for a in d.execute("SELECT id, category, original_name FROM attachment WHERE owner_type='worker'"
+                           " AND owner_id=? ORDER BY uploaded_at, id", (cid,)):
+            files.setdefault(a["category"], []).append(
+                {"id": a["id"], "original_name": a["original_name"],
+                 "thumb": Path(a["original_name"]).suffix.lower() in THUMB_EXT})
+        return render_template("_card.html", r=r, files=files, categories=dbm.WORKER_ATTACHMENTS)
+
     @app.post("/schedule/<int:cid>")
     def schedule_update(cid):
         """Save one or more График fields (inline table edit sends JSON; the profile sends a form).
@@ -426,16 +675,24 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         data = request.get_json(silent=True) or request.form.to_dict()
         values, errors = {}, {}
         if "assigned_user_id" in data:
+            current_assigned = get_db().execute("SELECT assigned_user_id FROM candidate WHERE id=?",
+                                                (cid,)).fetchone()[0]
             raw = str(data["assigned_user_id"] or "").strip()
             if raw == "":
                 values["assigned_user_id"] = None
-            elif raw.isdigit() and any(u["id"] == int(raw) for u in auth.active_users()):
+            elif raw.isdigit() and (any(u["id"] == int(raw) for u in auth.active_users())
+                                    or int(raw) == current_assigned):   # unchanged: may be inactive by now
                 values["assigned_user_id"] = int(raw)
             else:
-                errors["assigned_user_id"] = "Assigned: изберете активен потребител"
+                errors["assigned_user_id"] = "Отговорник: изберете активен потребител"
         for k, v in data.items():
             if k in EDITABLE_TEXT:
                 values[k] = str(v).strip()
+            elif k == "visa_type":
+                if str(v).strip() in ("",) + dbm.VISA_TYPES:
+                    values["visa_type"] = str(v).strip()
+                else:
+                    errors["visa_type"] = "Тип виза: невалиден избор"
             elif k in EDITABLE_DATES:
                 try:
                     values[k] = parse_date(str(v).strip())
@@ -448,6 +705,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 errors["status"] = f"Статус: {exc}"
         if values and not errors:
             _update("candidate", cid, values)
+        if not errors:
+            airtable_sync.enqueue(cid)
         row = get_db().execute("SELECT * FROM candidate WHERE id=?", (cid,)).fetchone()
         info = sched.addition_info(row)
         if request.is_json:
@@ -472,7 +731,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         return d.execute("SELECT * FROM case_type WHERE is_extension=0 AND residence_period=? ORDER BY sort_order"
                          " LIMIT 1", (visa_type,)).fetchone()
 
-    def worker_doc_plan(cid):
+    def worker_doc_plan(cid, stage="main"):
         """What „Генерирай документи“ would do now: the case type from „Тип виза“, the existing case (if any),
         and each template of the set with its missing fields (задание 04, стъпки 01-03)."""
         d = get_db()
@@ -484,8 +743,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             return plan
         ct = _case_type_for_visa(w["visa_type"])
         if not ct:
-            plan["error"] = (f"За тип виза „{w['visa_type']}“ още няма зададен комплект бланки"
-                             " (в заданието списъкът за 1 година е за уточняване).")
+            plan["error"] = (f"За тип виза „{w['visa_type']}“ няма вид случай. В „Видове случаи“ добавете вид със "
+                             f"„Срок на пребиваване“ точно „{w['visa_type']}“ и отметнете бланките му в „Бланки“.")
             return plan
         plan["case_type"] = ct
         case = d.execute('SELECT id FROM "case" WHERE candidate_id=? AND case_type_id=? ORDER BY id DESC LIMIT 1',
@@ -498,16 +757,21 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         # the profile is the source of truth for employer and position; the case keeps the contract terms
         case_row = d.execute('SELECT * FROM "case" WHERE id=?', (case["id"],)).fetchone() if case else None
         ctx = _worker_context(d, w, ct, dict(case_row) if case_row else None)
-        for t in _templates_for_case_type(ct["id"], w["iso3"]):
+        for t in _templates_for_case_type(ct["id"], w["iso3"], stage=stage):
             used = set(filter(None, t["placeholders"].split(",")))
-            plan["templates"].append({"t": t, "missing": [(k, PLACEHOLDERS[k][0])
-                                                          for k in missing_fields(ctx, used)]})
+            miss = missing_fields(ctx, used)
+            plan["templates"].append({"t": t, "missing": [(k, PLACEHOLDERS[k][0]) for k in miss],
+                                      "no_text": text_missing(used, miss)})
+        plan["has_interview"] = case_type_has_interview(ct)
+        plan["salary"] = (str(ctx["case"]["salary"]), str(ctx["case"]["currency"] or ""),
+                          str(ctx["case"]["salary_source"] or ""))
+        plan["position_title"] = str(ctx["position"]["title"] or "")
         return plan
 
     def _worker_context(d, w, ct, case):
         """Preview context from the worker profile (employer, position) and the case terms; when the worker
         has no case yet, the defaults a new case would get. Writes nothing."""
-        from .context import assemble, housing_workers
+        from .context import agency_settings, assemble, housing_workers
         emp = d.execute("SELECT * FROM employer WHERE id=?", (w["employer_id"],)).fetchone()
         pos = d.execute("SELECT * FROM position WHERE id=?", (w["position_id"],)).fetchone() if w["position_id"] else None
 
@@ -515,37 +779,95 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             return d.execute("SELECT * FROM country WHERE id=?", (i,)).fetchone() if i else None
         case = case or {**CASE_DEFAULTS, "contract_months": CONTRACT_MONTHS.get(w["visa_type"], 36)}
         ctx = assemble(dict(w), dict(emp), dict(pos) if pos else {}, case, dict(ct),
-                       country(w["citizenship_id"]), country(w["birth_country_id"]))
+                       country(w["citizenship_id"]), country(w["birth_country_id"]), agency=agency_settings(d))
         ctx["housing_workers"] = housing_workers(d, w)
         return ctx
+
+    def _case_for_worker(cid, plan):
+        """The worker's case of the plan's case type, following the profile's employer and position (a change
+        is written to the history); a new case when there is none."""
+        d = get_db()
+        w = d.execute("SELECT * FROM candidate WHERE id=?", (cid,)).fetchone()
+        case_id = plan["case_id"]
+        if case_id:
+            # the case follows the worker's employer and position; a change is written to the history,
+            # like any other edit (the page tells the user that this button does it)
+            old = d.execute('SELECT * FROM "case" WHERE id=?', (case_id,)).fetchone()
+            label = auth.record_label("case", old)
+            for col in ("employer_id", "position_id"):
+                if old[col] != w[col]:
+                    auth.log("update", "case", case_id, label, col, "" if old[col] is None else str(old[col]),
+                             "" if w[col] is None else str(w[col]))
+            d.execute('UPDATE "case" SET employer_id=?, position_id=?, updated_at=datetime(\'now\',\'localtime\')'
+                      " WHERE id=?", (w["employer_id"], w["position_id"], case_id))
+            d.commit()
+            return case_id
+        return _insert("case", {**CASE_DEFAULTS, "contract_months": CONTRACT_MONTHS.get(w["visa_type"], 36),
+                                "candidate_id": cid, "employer_id": w["employer_id"],
+                                "position_id": w["position_id"], "case_type_id": plan["case_type"]["id"]})
 
     def _generate_for_worker(cid):
         """Pick the set by visa type, create or update the worker's case, fill the set.
         Returns (ok, message) for a flash; ok is False when nothing usable was generated."""
-        d = get_db()
         plan = worker_doc_plan(cid)
         if plan["error"]:
             return False, plan["error"]
-        w = d.execute("SELECT * FROM candidate WHERE id=?", (cid,)).fetchone()
-        case_id = plan["case_id"]
-        if case_id:
-            d.execute('UPDATE "case" SET employer_id=?, position_id=?, updated_at=datetime(\'now\',\'localtime\')'
-                      " WHERE id=?", (w["employer_id"], w["position_id"], case_id))
-            d.commit()
-        else:
-            case_id = _insert("case", {**CASE_DEFAULTS, "contract_months": CONTRACT_MONTHS.get(w["visa_type"], 36),
-                                       "candidate_id": cid, "employer_id": w["employer_id"],
-                                       "position_id": w["position_id"], "case_type_id": plan["case_type"]["id"]})
-        gen_id, errors = generate_case(case_id)
-        missing = sum(1 for t in plan["templates"] if t["missing"])
+        case_id = _case_for_worker(cid, plan)
+        gen_id, errors, skipped = generate_case(case_id)
+        missing = sum(1 for t in plan["templates"] if t["missing"] and not t["no_text"])
         if gen_id is None:
             return False, errors[0] if errors else "Нищо не е генерирано."
         if errors:
             return False, "Част от документите не са готови: " + "; ".join(errors)
-        msg = f"Документите са генерирани ({len(plan['templates'])}). Свалете ги в „Документи за Миграция“."
+        msg = (f"Документите са генерирани ({len(plan['templates']) - len(skipped)}). "
+               "Свалете ги в „Документи за Миграция“.")
         if missing:
             msg += f" В {missing} от тях има празни полета (излизат като „……“)."
+        if skipped:
+            msg += (" Не са генерирани, защото няма текст: " + ", ".join(skipped) +
+                    ". Текстът се пише при длъжността (бутон „Текст на обосновката и ДХ“).")
         return True, msg
+
+    def _generate_interview_for_worker(cid):
+        """„Генерирай документи интервю за виза“ (client, 29.11.2026): fill the templates marked for the visa
+        interview and attach the files to the worker's „Интервю виза“ group, so they show in that column of
+        the График. The set also stays in the generation history like any other. Returns (ok, message)."""
+        d = get_db()
+        plan = worker_doc_plan(cid, stage="interview")
+        if plan["error"]:
+            return False, plan["error"]
+        if not plan["has_interview"]:
+            return False, f"Тип виза „{plan['case_type']['name']}“ няма интервю за виза."
+        if not plan["templates"]:
+            return False, ("За този работник няма бланки за интервю за виза (меню Бланки, колона „За интервю“;"
+                           " Invitation Letter е само за Индия и Непал).")
+        case_id = _case_for_worker(cid, plan)
+        gen_id, errors, _skipped = generate_case(case_id, stage="interview")
+        if gen_id is None:
+            return False, errors[0] if errors else "Нищо не е генерирано."
+        g = d.execute("SELECT folder FROM generation WHERE id=?", (gen_id,)).fetchone()
+        folder = Path(dbm.data_dir()) / "generated" / g["folder"]
+        target_dir = Path(dbm.data_dir()) / "attachments"
+        target_dir.mkdir(parents=True, exist_ok=True)
+        attached = []
+        for n, f in enumerate(d.execute("SELECT * FROM generated_file WHERE generation_id=? ORDER BY id", (gen_id,)), 1):
+            name = f["pdf_name"] or f["docx_name"]          # the PDF to print; Word when there is no PDF
+            if not name:
+                continue
+            src = folder / name
+            stored = f"worker-{cid}-gen-{gen_id}-{n}{src.suffix.lower()}"
+            shutil.copy2(src, target_dir / stored)
+            aid = d.execute("INSERT INTO attachment (owner_type, owner_id, category, stored_name, original_name)"
+                            " VALUES ('worker', ?, 'visa_interview', ?, ?)", (cid, stored, src.name)).lastrowid
+            auth.log("create", "attachment", aid, _owner_label("worker", cid), "Документи интервю виза", "", src.name)
+            attached.append(src.name)
+        d.commit()
+        if not attached:
+            return False, "Нищо не е генерирано: " + "; ".join(errors)
+        msg = f"Документите за интервю за виза са генерирани и прикачени в „Интервю виза“ ({len(attached)})."
+        if errors:
+            msg += " Проблеми: " + "; ".join(errors)
+        return not errors, msg
 
     @app.post("/candidates/<int:cid>/generate")
     def worker_generate(cid):
@@ -554,6 +876,17 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         ok, msg = _generate_for_worker(cid)
         flash(msg, "ok" if ok else "error")
         return redirect(url_for("candidate", cid=cid) + "#documents")
+
+    @app.post("/candidates/<int:cid>/interview-docs")
+    def worker_interview_docs(cid):
+        """„Генерирай документи интервю за виза“ from the profile or from the График cell."""
+        _one("SELECT id FROM candidate WHERE id=?", cid)
+        ok, msg = _generate_interview_for_worker(cid)
+        flash(msg, "ok" if ok else "error")
+        nxt = request.form.get("next", "")
+        if nxt.startswith("/schedule") and "//" not in nxt:     # back to the same view of the График
+            return redirect(nxt)
+        return redirect(url_for("candidate", cid=cid) + "#attachments")
 
     # ------------------------------------------------------------ pipeline: „Следваща стъпка“
     def _pop_run(cid):
@@ -595,7 +928,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             return redirect(back)
         if step.blocked:
             missing = [c.label for c in step.checks if not c.ok and c.hard]
-            flash(f"„{step.next}“ още не може: " + "; ".join(missing), "error")
+            flash(f"Към „{step.next}“ още не може да се премине: " + "; ".join(missing), "error")
             return redirect(back)
         if step.generate:
             ok, msg = _generate_for_worker(cid)
@@ -629,7 +962,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         if not kinds:
             return []
         if not ai_text.ai_available():
-            return ["AI не е включен (няма ANTHROPIC_API_KEY в .env), затова обосновката и ДХ не са написани сами."]
+            return ["AI не е включен на сървъра, затова обосновката и ДХ не са написани автоматично. Напишете ги в длъжността."]
         emp = dict(d.execute("SELECT * FROM employer WHERE id=?", (w["employer_id"],)).fetchone() or {})
         out, names = [], {"obosnovka": "Обосновката", "obosnovka_ext": "Обосновката за удължаване",
                           "dh": "Длъжностната характеристика"}
@@ -704,8 +1037,10 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                                    " ORDER BY employer_id, sort_order, id").fetchall(),
         }
 
-    def _worker_links(form, errs) -> dict:
-        """Employer (required, must exist), position (employer's list or typed new), work address."""
+    def _worker_links(form, errs, row=None) -> dict:
+        """Employer (required, must exist), position (employer's list or typed new), work address.
+        The worker's saved address stays valid when sent back unchanged, even if the employer has since
+        removed it (the page shows it marked); only a newly chosen address must be in the employer's list."""
         d = get_db()
         out = {"employer_id": None, "position_id": None, "workplace_address": ""}
         raw = form.get("employer_id", "").strip()
@@ -730,42 +1065,36 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 errs["position_id"] = "Длъжност: не е на избрания работодател"
             else:
                 out["position_id"] = p["id"]
+        else:
+            # nothing chosen: when the employer has exactly one position, that is the worker's position
+            only = d.execute("SELECT id FROM position WHERE employer_id=?", (eid,)).fetchall()
+            if len(only) == 1:
+                out["position_id"] = only[0]["id"]
         addr = form.get("workplace_address", "").strip()
         if addr:
-            if not d.execute("SELECT 1 FROM employer_address WHERE employer_id=? AND address=?",
-                             (eid, addr)).fetchone():
+            unchanged = row is not None and addr == (row["workplace_address"] or "").strip()                 and row["employer_id"] == eid
+            if not unchanged and not d.execute("SELECT 1 FROM employer_address WHERE employer_id=? AND address=?",
+                                               (eid, addr)).fetchone():
                 errs["workplace_address"] = "Адрес на месторабота: не е от адресите на избрания работодател"
             out["workplace_address"] = addr
         return out
 
-    def _save_scan(cid, upload):
-        ext = Path(upload.filename).suffix.lower()
-        if ext not in (".jpg", ".jpeg", ".png", ".pdf", ".tif", ".tiff", ".bmp", ".webp"):
-            flash("Сканът не е записан: файлът трябва да е снимка (JPG, PNG) или PDF.", "error")
-            return None
-        name = f"candidate-{cid}-{datetime.now():%Y%m%d%H%M%S}{ext}"
-        upload.save(Path(dbm.data_dir()) / "scans" / name)
-        _update("candidate", cid, {"passport_scan": name}, touch=False)
-        return name
-
-    @app.get("/candidates/<int:cid>/scan")
-    def candidate_scan(cid):
-        row = _one("SELECT passport_scan FROM candidate WHERE id=?", cid)
-        if not row["passport_scan"]:
-            abort(404)
-        return send_file(Path(dbm.data_dir()) / "scans" / row["passport_scan"])
-
     @app.post("/mrz")
     def mrz_read():
-        """Return MRZ data as JSON for the candidate form (from a pasted text or an uploaded scan)."""
+        """Return MRZ data as JSON for the candidate form: from pasted lines, from a worker's stored passport
+        file (attachment_id) or from a file chosen on the new-worker form."""
         text = request.form.get("mrz_text", "").strip()
+        aid = request.form.get("attachment_id", type=int)
         try:
             if text:
                 res = mrz.parse_mrz(text)
+            elif aid:
+                a = _one("SELECT * FROM attachment WHERE id=? AND owner_type='worker'", aid)
+                res = mrz.read_mrz_from_file(Path(dbm.data_dir()) / "attachments" / a["stored_name"])
             else:
                 upload = request.files.get("scan")
                 if not upload or not upload.filename:
-                    return jsonify(error="Изберете скан на паспорта или поставете двата MRZ реда."), 400
+                    return jsonify(error="Изберете скан на паспорта или поставете двата реда с <<<."), 400
                 suffix = Path(upload.filename).suffix.lower() or ".jpg"
                 with tempfile.TemporaryDirectory() as tmp:
                     p = Path(tmp) / f"scan{suffix}"
@@ -827,6 +1156,9 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 else:
                     eid = _insert("employer", data)
                 _save_addresses(eid, new_addresses)
+                new_files = [f for f in request.files.getlist("company_files") if f and f.filename]
+                if new_files:
+                    _save_uploads("employer", eid, "company", new_files)
                 flash("Работодателят е записан.", "ok")
                 return redirect(url_for("employer", eid=eid))
             except forms.FormError as exc:
@@ -859,6 +1191,24 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
     attach_categories = {"worker": dict(dbm.WORKER_ATTACHMENTS), "employer": dict(dbm.EMPLOYER_ATTACHMENTS)}
     owner_page = {"worker": ("candidate", "cid", "candidate"), "employer": ("employer", "eid", "employer")}
 
+    def _save_uploads(owner_type, owner_id, category, files):
+        """Store uploaded files under data/attachments and write the attachment rows."""
+        d = get_db()
+        folder = Path(dbm.data_dir()) / "attachments"
+        n = 0
+        for f in files:
+            original = Path(f.filename.replace("\\", "/")).name[:200] or "файл"
+            ext = re.sub(r"[^a-z0-9.]", "", Path(original).suffix.lower())[:10]
+            stored = f"{owner_type}-{owner_id}-{datetime.now():%Y%m%d%H%M%S}-{secrets.token_hex(4)}{ext}"
+            f.save(folder / stored)
+            aid = d.execute("INSERT INTO attachment (owner_type, owner_id, category, stored_name, original_name)"
+                            " VALUES (?,?,?,?,?)", (owner_type, owner_id, category, stored, original)).lastrowid
+            auth.log("create", "attachment", aid, _owner_label(owner_type, owner_id),
+                     attach_categories[owner_type][category], "", original)
+            n += 1
+        d.commit()
+        return n
+
     @app.post("/attachments/<owner_type>/<int:owner_id>/<category>")
     def attachment_upload(owner_type, owner_id, category):
         if category not in attach_categories.get(owner_type, {}):
@@ -870,19 +1220,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         if not files:
             flash("Изберете поне един файл.", "error")
             return redirect(back)
-        d = get_db()
-        folder = Path(dbm.data_dir()) / "attachments"
-        for f in files:
-            original = Path(f.filename.replace("\\", "/")).name[:200] or "файл"
-            ext = re.sub(r"[^a-z0-9.]", "", Path(original).suffix.lower())[:10]
-            stored = f"{owner_type}-{owner_id}-{datetime.now():%Y%m%d%H%M%S}-{secrets.token_hex(4)}{ext}"
-            f.save(folder / stored)
-            aid = d.execute("INSERT INTO attachment (owner_type, owner_id, category, stored_name, original_name)"
-                            " VALUES (?,?,?,?,?)", (owner_type, owner_id, category, stored, original)).lastrowid
-            auth.log("create", "attachment", aid, _owner_label(owner_type, owner_id),
-                     attach_categories[owner_type][category], "", original)
-        d.commit()
-        flash(f"Качени файлове: {len(files)} в „{attach_categories[owner_type][category]}“.", "ok")
+        n = _save_uploads(owner_type, owner_id, category, files)
+        flash(f"Качени файлове: {n} в „{attach_categories[owner_type][category]}“.", "ok")
         return redirect(back)
 
     def _owner_label(owner_type, owner_id):
@@ -906,10 +1245,12 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         for a in d.execute("SELECT * FROM attachment WHERE owner_type='worker' AND owner_id=?", (cid,)).fetchall():
             (Path(dbm.data_dir()) / "attachments" / a["stored_name"]).unlink(missing_ok=True)
         d.execute("DELETE FROM attachment WHERE owner_type='worker' AND owner_id=?", (cid,))
+        airtable_sync.forget_deleted(d, cid, label)   # else the next Airtable read adds the worker again
         d.execute("DELETE FROM candidate WHERE id=?", (cid,))
         auth.log("delete", "candidate", cid, label, "", json.dumps(dict(row), ensure_ascii=False, default=str), "")
         d.commit()
-        flash(f"Работникът {label} е изтрит. Записът остава в историята на промените.", "ok")
+        flash(f"Работникът {label} е изтрит заедно със случаите, документите и файловете си. Записът остава в "
+              "историята на промените. Ако е в Airtable, четенето от Airtable няма да го добави отново.", "ok")
         return redirect(url_for("candidates"))
 
     @app.post("/employers/<int:eid>/delete")
@@ -934,11 +1275,51 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         flash(f"Работодателят {label} е изтрит. Записът остава в историята на промените.", "ok")
         return redirect(url_for("employers"))
 
+    # files the browser may show in place; anything else (HTML, SVG, Office...) is downloaded, so an uploaded
+    # file can never run as a page on this address
+    INLINE_TYPES = {".pdf", ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".txt"}
+
     @app.get("/attachments/<int:aid>")
     def attachment_get(aid):
         a = _one("SELECT * FROM attachment WHERE id=?", aid)
-        return send_file(Path(dbm.data_dir()) / "attachments" / a["stored_name"],
-                         download_name=a["original_name"], as_attachment=request.args.get("dl") == "1")
+        inline = Path(a["original_name"]).suffix.lower() in INLINE_TYPES and request.args.get("dl") != "1"
+        resp = send_file(Path(dbm.data_dir()) / "attachments" / a["stored_name"],
+                         download_name=a["original_name"], as_attachment=not inline)
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        return resp
+
+    @app.get("/attachments/<int:aid>/thumb")
+    def attachment_thumb(aid):
+        """Small preview for the record card: photos scaled down, PDFs from their first page. Cached."""
+        a = _one("SELECT * FROM attachment WHERE id=?", aid)
+        src = Path(dbm.data_dir()) / "attachments" / a["stored_name"]
+        cache = Path(dbm.data_dir()) / "thumbs" / f"{aid}.jpg"
+        if not cache.exists():
+            ext = Path(a["original_name"]).suffix.lower()
+            try:
+                from PIL import Image
+                if ext == ".pdf":
+                    import pypdfium2 as pdfium
+                    doc = pdfium.PdfDocument(str(src))
+                    try:
+                        page = doc[0]
+                        img = page.render(scale=480 / max(page.get_size())).to_pil()
+                    finally:
+                        doc.close()
+                elif ext in THUMB_EXT:
+                    img = Image.open(src)
+                else:
+                    abort(404)
+                img = img.convert("RGB")
+                img.thumbnail((480, 480))
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                img.save(cache, "JPEG", quality=80)
+            except Exception:  # noqa: BLE001 - a file that cannot be previewed just shows its name
+                abort(404)
+        resp = send_file(cache, mimetype="image/jpeg")
+        resp.headers["Cache-Control"] = "no-store"  # passport previews: no browser/proxy copy after logout
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        return resp
 
     @app.post("/attachments/<int:aid>/delete")
     def attachment_delete(aid):
@@ -990,7 +1371,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             return jsonify(error="Непознат вид текст."), 400
         pos = {f.name: request.form.get(f.name, "") for f in forms.POSITION}
         d = ai_text.draft(kind, pos, emp, hint=request.form.get("ai_hint", ""),
-                          recruitment_confirmed=request.form.get("ai_recruit") == "1")
+                          recruitment_confirmed=request.form.get("ai_recruit") == "1",
+                          template=request.form.get("template") == "1")
         return jsonify(fields=d.fields, source=d.source, warnings=d.warnings)
 
     # ------------------------------------------------------------ cases
@@ -1049,7 +1431,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 for k in CASE_LINKS:
                     v = request.form.get(k, "").strip()
                     links[k] = int(v) if v.isdigit() else None
-                missing = [lbl for k, lbl in (("candidate_id", "Кандидат"), ("employer_id", "Работодател"),
+                missing = [lbl for k, lbl in (("candidate_id", "Работник"), ("employer_id", "Работодател"),
                                               ("case_type_id", "Вид случай")) if not links[k]]
                 if missing:
                     raise forms.FormError({k: f"{m}: задължително поле" for k, m in zip(missing, missing)})
@@ -1088,7 +1470,10 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         for t in _templates_for_case_type(c["case_type_id"], _case_iso3(case_id)):
             used = set(filter(None, t["placeholders"].split(",")))
             miss = missing_fields(ctx, used)
-            tpls.append({"t": t, "missing": [(k, PLACEHOLDERS[k][0]) for k in miss]})
+            # a template that is only the position's text is skipped when that text is empty: say so here,
+            # like the worker page does, instead of counting it as a document that will be made
+            tpls.append({"t": t, "missing": [(k, PLACEHOLDERS[k][0]) for k in miss],
+                         "no_text": text_missing(used, miss)})
         gens = d.execute("SELECT * FROM generation WHERE case_id=? ORDER BY created_at DESC, id DESC",
                          (case_id,)).fetchall()
         files = {g["id"]: d.execute("SELECT * FROM generated_file WHERE generation_id=? ORDER BY id",
@@ -1099,18 +1484,22 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
     @app.post("/cases/<int:case_id>/delete")
     @auth.super_required
     def case_delete(case_id):
-        _one('SELECT id FROM "case" WHERE id=?', case_id)
+        row = _one('SELECT * FROM "case" WHERE id=?', case_id)
         if get_db().execute("SELECT 1 FROM generation WHERE case_id=?", (case_id,)).fetchone():
             flash("Случаят не се изтрива, защото има генерирани документи. Историята се пази.", "error")
             return redirect(url_for("case_view", case_id=case_id))
         get_db().execute('DELETE FROM "case" WHERE id=?', (case_id,))
+        auth.log("delete", "case", case_id, auth.record_label("case", row), "",
+                 json.dumps(dict(row), ensure_ascii=False, default=str), "")
         get_db().commit()
         flash("Случаят е изтрит.", "ok")
         return redirect(url_for("cases"))
 
     @app.post("/cases/<int:case_id>/generate")
     def case_generate(case_id):
-        gen_id, errors = generate_case(case_id)
+        gen_id, errors, skipped = generate_case(case_id)
+        if skipped:
+            flash("Не са генерирани, защото няма текст при длъжността: " + ", ".join(skipped) + ".", "error")
         if gen_id is None:
             flash(errors[0] if errors else "Нищо не е генерирано: няма бланки за този вид случай.", "error")
         elif errors:
@@ -1119,14 +1508,18 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             flash("Документите са генерирани. Отворете ги по-долу, в „История на генерираните документи“.", "ok")
         return redirect(url_for("case_view", case_id=case_id))
 
-    def generate_case(case_id):
-        """Fill every active template of the case type, convert to PDF, keep it as a new history entry."""
+    def generate_case(case_id, stage="main"):
+        """Fill the active templates of the case type (the main set, or the visa-interview documents), convert
+        to PDF, keep it as a new history entry."""
         d = get_db()
         c = _one('SELECT c.*, ca.name_cyr FROM "case" c JOIN candidate ca ON ca.id=c.candidate_id WHERE c.id=?',
                  case_id)
-        tpls = _templates_for_case_type(c["case_type_id"], _case_iso3(case_id))
+        tpls = _templates_for_case_type(c["case_type_id"], _case_iso3(case_id), stage=stage)
         if not tpls:
-            return None, ["Няма избрани бланки за този вид случай (Бланки → отметнете вида случай)."]
+            if stage == "interview":
+                return None, ["За този работник няма бланки за интервю за виза (меню Бланки, колона „За интервю“;"
+                              " Invitation Letter е само за Индия и Непал)."], []
+            return None, ["Няма избрани бланки за този вид случай (Бланки → отметнете вида случай)."], []
         ctx = build_context(d, case_id)
         stamp = datetime.now()
         rel = Path(str(case_id)) / f"{stamp:%Y-%m-%d_%H%M%S}"
@@ -1141,8 +1534,14 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                     for k, v in flatten(ctx).items()}
         gen_id = d.execute("INSERT INTO generation (case_id, folder, snapshot) VALUES (?,?,?)",
                            (case_id, rel.as_posix(), json.dumps(snapshot, ensure_ascii=False))).lastrowid
-        errors, made, used_names = [], [], set()
+        errors, made, used_names, skipped = [], [], set(), []
         for t in tpls:
+            used = set(filter(None, (t["placeholders"] or "").split(",")))
+            if text_missing(used, missing_fields(ctx, used)):
+                skipped.append(t["name"])
+                d.execute("INSERT INTO generated_file (generation_id, template_name, error) VALUES (?,?,?)",
+                          (gen_id, t["name"], "не е генериран: няма текст (пише се при длъжността)"))
+                continue
             base = f"{_safe_name(t['name'])} - {_safe_name(c['name_cyr'])}"
             if base.lower() in used_names:  # two templates with the same (sanitised) name
                 base = f"{base} ({t['id']})"
@@ -1155,6 +1554,9 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 errors.append(f"{t['name']}: {exc}")
                 d.execute("INSERT INTO generated_file (generation_id, template_name, error) VALUES (?,?,?)",
                           (gen_id, t["name"], str(exc)))
+        if not made and not errors:
+            # every template was skipped: no file came out, so this is not a success
+            errors.append("няма генериран документ (всички бланки чакат текст при длъжността)")
         pdfs = {}
         if made:
             try:
@@ -1171,7 +1573,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                       (gen_id, t["name"], pdf.name if pdf else "", f"docx/{out.name}",
                        "" if pdf else "няма PDF"))
         d.commit()
-        return gen_id, errors
+        return gen_id, errors, skipped
 
     app.generate_case = generate_case  # used by tests
 
@@ -1255,10 +1657,11 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         d = get_db()
         _one("SELECT id FROM doc_template WHERE id=?", tid)
         iso = lambda k: ",".join(sorted(_iso_set(request.form.get(k, ""))))  # noqa: E731
-        d.execute("UPDATE doc_template SET name=?, is_active=?, sort_order=?, countries=?, exclude_countries=?"
-                  " WHERE id=?",
+        d.execute("UPDATE doc_template SET name=?, is_active=?, sort_order=?, countries=?, exclude_countries=?,"
+                  " for_interview=? WHERE id=?",
                   (request.form.get("name", "").strip() or "Бланка", 1 if request.form.get("is_active") else 0,
-                   request.form.get("sort_order", type=int) or 100, iso("countries"), iso("exclude_countries"), tid))
+                   request.form.get("sort_order", type=int) or 100, iso("countries"), iso("exclude_countries"),
+                   1 if request.form.get("for_interview") else 0, tid))
         d.execute("DELETE FROM case_type_template WHERE template_id=?", (tid,))
         for ct in request.form.getlist("case_types"):
             d.execute("INSERT OR IGNORE INTO case_type_template VALUES (?,?)", (int(ct), tid))

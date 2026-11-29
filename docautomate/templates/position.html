@@ -2,39 +2,50 @@
 {% from '_macros.html' import field, error_box %}
 {% block title %}{{ row.title if row else 'Нова длъжност' }}{% endblock %}
 {% block body %}
-<p class="crumbs"><a href="{{ url_for('employers') }}">Работодатели</a> / <a href="{{ url_for('employer', eid=emp.id) }}">{{ emp.name }}</a> /</p>
+<p class="crumbs"><a href="{{ url_for('employers') }}">База Работодатели</a> / <a href="{{ url_for('employer', eid=emp.id) }}">{{ emp.name }}</a> /</p>
 <h1>{{ row.title if row else 'Нова длъжност' }}</h1>
-<p class="intro">Длъжност при {{ emp.name }}. Текстовете тук влизат в обосновката и длъжностната характеристика на всеки кандидат на тази длъжност.</p>
+<p class="intro">Длъжност при {{ emp.name }}. Данните тук (длъжност, НКПД, място на работа, обосновка, ДХ) влизат в документите на всеки работник на тази длъжност.</p>
 {% if not row and others %}
 <form method="get" class="inline-form">
-  <label for="copy">Копирай текстовете от друга длъжност:</label>
-  <select id="copy" name="copy">{% for o in others %}<option value="{{ o.id }}">{{ o.title }} – {{ o.employer }}</option>{% endfor %}</select>
-  <button class="btn" title="Попълва формуляра с текстовете на избраната длъжност. Нищо не се записва до „Запиши длъжността“.">Зареди текстовете</button>
+  <label for="copy">Копирай данните от друга длъжност:</label>
+  <select id="copy" name="copy" data-help="copy" title="Длъжността, от която да се копират данните">{% for o in others %}<option value="{{ o.id }}">{{ o.title }} – {{ o.employer }}</option>{% endfor %}</select>
+  <button class="btn" data-help="copy-load" title="Попълва всички полета (наименование, НКПД, място на работа, подчинение, обосновка, ДХ) от избраната длъжност. Въведеното дотук се губи. Нищо не се записва до „Запиши длъжността“.">Зареди данните</button>
 </form>
 {% endif %}
 {{ error_box(errors) }}
 <section class="panel" id="ai-panel">
-  <h2>Обосновка и ДХ: първа чернова</h2>
-  <p class="help">{% if ai_on %}Текстът се пише от AI (Claude) по реда от заданието: обосновка в 4 точки, при удължаване в 5; ДХ без изисквания за опит и образование. Към AI отиват само данните на длъжността и името на фирмата, без лични данни на работници.{% else %}AI не е включен (няма ключ ANTHROPIC_API_KEY в .env), затова текстът се прави от готови изречения по реда от заданието.{% endif %} Текстът само попълва полетата долу. Прочетете го, поправете го и натиснете „Запиши длъжността“.</p>
+  <h2>Текст на обосновката и длъжностната характеристика (ДХ)</h2>
+  <ol class="help">
+    <li>Текстът се пише <b>тук, веднъж за длъжността</b>, и влиза в документите на всички работници на тази длъжност при {{ emp.name }}.</li>
+    <li>Два начина: поставете свой текст в полетата „Обосновка – текст“ и „ДХ: I–VI“ по-долу (всеки ред е нов абзац или нова точка), или натиснете бутон „Напиши…“ отдолу – програмата предлага текст в същите полета (с AI, ако е включен).</li>
+    <li>Прегледайте текста и натиснете <b>„Запиши длъжността“</b>. Без запис нищо не влиза в документите.</li>
+    <li>После в профила на работника натиснете „Генерирай документи“. Докато текстът липсва, обосновката и ДХ не се генерират и програмата казва това.</li>
+  </ol>
+  {% if row %}<p>Сега: обосновка – {% if (row.obosnovka or '').strip() %}<span class="tag ok">има текст</span>{% else %}<span class="tag warn">няма текст</span>{% endif %}
+    · обосновка при удължаване – {% if (row.obosnovka_ext or '').strip() %}<span class="tag ok">има текст</span>{% else %}<span class="tag">ползва горния</span>{% endif %}
+    · ДХ – {% if (row.dh_duties or '').strip() %}<span class="tag ok">има текст</span>{% else %}<span class="tag warn">няма задължения (II)</span>{% endif %}</p>{% endif %}
+  <h3>Чернова с бутон (по желание)</h3>
+  <p class="help">{% if ai_on %}Текстът се пише от AI по точките от заданието: обосновка – дейност, нужда от работника (с конкретните му задължения), търсене на български персонал (само с отметката отдолу), без ограничаване на пазара на труда; при удължаване и „служителят е обучен“. ДХ – без изисквания за опит и образование. Ако в сведенията има адрес на сайт на фирмата или обекта, AI го прочита (само този сайт, до 3 страници). Към AI отиват само данните на длъжността и името на фирмата, без лични данни на работници. Ако AI не успее, полетата не се пипат и пише защо.{% else %}AI не е включен на сървъра, затова текстът се прави от готови изречения по реда от заданието. В тях има места в [квадратни скоби] – заменете ги със свой текст.{% endif %} Текстът само попълва полетата долу. Прочетете го, поправете го и натиснете „Запиши длъжността“.</p>
   <div class="field wide">
     <label for="ai-hint">Какво да знае AI за фирмата и работата (по желание)</label>
-    <textarea id="ai-hint" rows="2" placeholder="напр. строителна фирма, обекти в София, работа с кофраж"></textarea>
-    <p class="help">Не се записва. Влиза в първата точка на обосновката и в задълженията в ДХ.</p>
+    <textarea id="ai-hint" rows="2" placeholder="напр. ресторант в хотел, сайт: https://… ; или строителна фирма, обекти в София, работа с кофраж" data-help="ai-hint" title="Сведения за фирмата, обекта и работата за черновата; може и адрес на сайт. Не се записват"></textarea>
+    <p class="help">Текстът не се записва: AI го ползва като сведения за фирмата и работата и прочита сайта, ако има адрес. Без AI (готовите изречения) той влиза дословно в първия абзац на обосновката.</p>
   </div>
   <div class="field wide">
-    <label class="check"><input type="checkbox" id="ai-recruit" value="1"> Работодателят потвърди, че е търсил български персонал и няма желаещи</label>
-    <p class="help">Само тогава обосновката съдържа точката за търсене на български персонал (задание, раздел 04).</p>
+    <label class="check"><input type="checkbox" id="ai-recruit" value="1" data-help="ai-recruit" title="С отметка обосновката съдържа и абзаца за търсене на български персонал"> Работодателят потвърди, че е търсил български персонал и няма желаещи</label>
+    <p class="help">Само тогава обосновката съдържа абзаца за търсене на български персонал.</p>
   </div>
   <div class="ai-actions">
-    <button type="button" class="btn" data-ai="obosnovka" title="Попълва „Обосновка – текст“ с 4 абзаца: дейност, нужда от работника, търсене на български персонал, без ограничаване на пазара на труда. Нищо не се записва до „Запиши длъжността“.">Напиши обосновката (3 години)</button>
-    <button type="button" class="btn" data-ai="obosnovka_ext" title="Попълва „Обосновка при удължаване – текст“ с 5 абзаца: дейност, нужда от продължаване, служителят е обучен, търсене на български персонал, без ограничаване на пазара на труда. Нищо не се записва до „Запиши длъжността“.">Напиши обосновката при удължаване</button>
-    <button type="button" class="btn" data-ai="dh" title="Попълва шестте полета на длъжностната характеристика (I–VI), без изисквания за опит и образование. Нищо не се записва до „Запиши длъжността“.">Напиши длъжностната характеристика</button>
+    <button type="button" class="btn" data-ai="obosnovka" data-help="ai-obosnovka" title="Попълва „Обосновка – текст“ с 3 абзаца (дейност, нужда от работника, без ограничаване на пазара на труда); с отметката горе – 4 абзаца (добавя се абзацът за търсене на български персонал). Нищо не се записва до „Запиши длъжността“.">Напиши обосновката (3 години)</button>
+    <button type="button" class="btn" data-ai="obosnovka_ext" data-help="ai-obosnovka-ext" title="Попълва „Обосновка при удължаване – текст“ с 4 абзаца (дейност, нужда от продължаване, служителят е обучен, без ограничаване на пазара на труда); с отметката горе – 5 абзаца (добавя се абзацът за търсене на български персонал). Нищо не се записва до „Запиши длъжността“.">Напиши обосновката при удължаване</button>
+    <button type="button" class="btn" data-ai="dh" data-help="ai-dh" title="Попълва шестте полета на длъжностната характеристика (I–VI), без изисквания за опит и образование. Нищо не се записва до „Запиши длъжността“.">Напиши длъжностната характеристика</button>
+    {% if ai_on %}<label class="check small"><input type="checkbox" id="ai-template" data-help="ai-template" title="С отметка бутоните горе попълват готовите изречения вместо AI текст (с места в [квадратни скоби] за попълване)"> с готови изречения (без AI)</label>{% endif %}
   </div>
   <p id="ai-out" class="mrz-out" role="status" hidden></p>
 </section>
 <form method="post" class="grid-form" id="pos-form">
   {% for f in fields %}{{ field(f, values, errors) }}{% endfor %}
-  <div class="form-actions"><button class="btn primary" title="Записва длъжността и текстовете ѝ">Запиши длъжността</button></div>
+  <div class="form-actions"><button class="btn primary" data-help="save" title="Записва длъжността и текстовете ѝ. Влизат в документите на всички работници на тази длъжност, генерирани след това">Запиши длъжността</button></div>
 </form>
 <script>
 (function () {
@@ -46,29 +57,32 @@
       const kind = btn.dataset.ai;
       const targets = kind === 'dh' ? ['dh_purpose', 'dh_duties', 'dh_responsibilities', 'dh_rights', 'dh_requirements', 'dh_conditions'] : [kind];
       const filled = targets.filter(function (k) { const el = form.elements[k]; return el && el.value.trim(); });
-      if (filled.length && !confirm('Полетата вече имат текст. Да се заменят ли с новата чернова?')) return;
+      if (filled.length && !confirm('Вече има написан текст. Да се замени ли с новата чернова?')) return;
       const fd = new FormData(form);
       fd.append('kind', kind);
       fd.append('ai_hint', document.getElementById('ai-hint').value);
       if (document.getElementById('ai-recruit').checked) fd.append('ai_recruit', '1');
+      const tpl = document.getElementById('ai-template');
+      if (tpl && tpl.checked) fd.append('template', '1');
       document.querySelectorAll('[data-ai]').forEach(function (b) { b.disabled = true; });
-      show('Пиша текста… (с AI отнема до минута)');
+      show('Пиша текста… (с AI отнема до минута, а със сайт – до 2–3 минути)');
       try {
         const r = await fetch(url, {method: 'POST', body: fd});
         const data = await r.json();
-        if (!r.ok) return show(data.error || 'Текстът не се получи.', 'error');
+        if (!r.ok) return show(data.error || 'Текстът не можа да се напише. Опитайте пак.', 'error');
+        if (data.source === 'error') return show(data.warnings.join(' '), 'error');   // nothing filled
         Object.keys(data.fields).forEach(function (k) {
           const el = form.elements[k];
           if (el) { el.value = data.fields[k]; el.classList.add('from-mrz'); }
         });
-        let msg = (data.source === 'ai' ? 'Черновата е от AI.' : 'Черновата е от готови изречения.') +
+        let msg = (data.source === 'ai' ? 'Черновата е от AI.' : 'Черновата е от готови изречения – заменете текста в [квадратни скоби].') +
           ' Попълнените полета са жълти. Прочетете ги и натиснете „Запиши длъжността“.';
         if (data.warnings.length) msg += ' ' + data.warnings.join(' ');
         show(msg, data.source === 'ai' && !data.warnings.length ? 'ok' : 'warn');
         const first = form.elements[Object.keys(data.fields)[0]];
         if (first) first.scrollIntoView({behavior: 'smooth', block: 'center'});
       } catch (e) {
-        show('Няма връзка с програмата. Проверете дали черният прозорец е отворен и опитайте пак.', 'error');
+        show('Няма връзка със сървъра. Проверете интернета и опитайте пак.', 'error');
       } finally {
         document.querySelectorAll('[data-ai]').forEach(function (b) { b.disabled = false; });
       }

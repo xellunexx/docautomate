@@ -81,9 +81,15 @@ def super_required(view):
     return wrapped
 
 
-def active_users():
-    return get_db().execute("SELECT id, username, full_name FROM app_user WHERE is_active=1"
-                            " ORDER BY full_name, username").fetchall()
+def active_users(keep=()):
+    """Active users for a choice list. `keep` adds users already chosen (e.g. a worker's Отговорник) even if
+    they are inactive now, so the list shows the saved value and an unchanged save does not clear it;
+    templates mark them with is_active=0."""
+    keep = [int(k) for k in keep if k]
+    q = "SELECT id, username, full_name, is_active FROM app_user WHERE is_active=1"
+    if keep:
+        q += f" OR id IN ({','.join('?' * len(keep))})"
+    return get_db().execute(q + " ORDER BY full_name, username", keep).fetchall()
 
 
 # ---------------------------------------------------------------- change history
@@ -229,7 +235,7 @@ def register(app):
         is_super = 1 if request.form.get("is_super") else 0
         is_active = 1 if request.form.get("is_active") else 0
         if uid == current_user()["id"] and (not is_super or not is_active):
-            flash("Не може да спрете или да махнете супер правата на себе си.", "error")
+            flash("Не можете да спрете собствения си достъп или да махнете собствените си права на супер юзър.", "error")
             return redirect(url_for("users"))
         d.execute("UPDATE app_user SET full_name=?, email=?, is_super=?, is_active=? WHERE id=?",
                   (request.form.get("full_name", "").strip(), request.form.get("email", "").strip(),
@@ -250,7 +256,7 @@ def register(app):
         u = current_user()
         if request.method == "POST":
             if not check_password_hash(u["password_hash"], request.form.get("old_password", "")):
-                flash("Старата парола не е вярна.", "error")
+                flash("Сегашната парола не е вярна.", "error")
             elif len(request.form.get("password", "")) < 8:
                 flash("Новата парола трябва да е поне 8 знака.", "error")
             elif request.form.get("password") != request.form.get("password2"):
@@ -287,8 +293,9 @@ def register(app):
             sql += " WHERE " + " AND ".join(where)
         rows = d.execute(sql + " ORDER BY id DESC LIMIT 500", args).fetchall()
         names = [r[0] for r in d.execute("SELECT DISTINCT username FROM audit_log WHERE username<>'' ORDER BY 1")]
+        from . import forms
         return render_template("history.html", rows=rows, entities=ENTITY_LABELS, f_entity=f_entity,
-                               f_user=f_user, f_q=f_q, names=names)
+                               f_user=f_user, f_q=f_q, names=names, labels=forms.column_labels())
 
     @app.errorhandler(403)
     def _forbidden(_exc):

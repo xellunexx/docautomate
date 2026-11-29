@@ -170,3 +170,57 @@ def fmt_money(value) -> str:
         return f"{float(str(value).replace(',', '.')):.2f}"
     except ValueError:
         return str(value)
+
+
+# ---------------------------------------------------------------- Bulgarian -> Latin (English documents)
+# Official streamlined system (Bulgarian Transliteration Act, 2009): one Latin form per letter,
+# "ия" at the end of a word -> "ia", and "България" -> "Bulgaria". Deterministic, so the English half
+# of a document never prints Cyrillic for names, companies and addresses that have no stored English form.
+_TRANSLIT = {
+    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ж": "zh", "з": "z", "и": "i", "й": "y",
+    "к": "k", "л": "l", "м": "m", "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u",
+    "ф": "f", "х": "h", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "sht", "ъ": "a", "ь": "y", "ю": "yu", "я": "ya",
+}
+
+
+def _translit_word(word: str) -> str:
+    if word.lower() == "българия":
+        return "BULGARIA" if word.isupper() else "Bulgaria"
+    lower = word.lower()
+    tail = ""
+    if lower.endswith("ия") and len(lower) > 2:
+        tail = "IA" if word.isupper() else "ia"
+        word, lower = word[:-2], lower[:-2]
+    out = []
+    upper_word = word.isupper() and len([c for c in word if c.isalpha()]) > 1
+    for ch, lo in zip(word, lower):
+        lat = _TRANSLIT.get(lo)
+        if lat is None:
+            out.append(ch)
+        elif upper_word:
+            out.append(lat.upper())
+        elif ch != lo:                      # capital letter: Ж -> Zh, Щ -> Sht
+            out.append(lat[0].upper() + lat[1:])
+        else:
+            out.append(lat)
+    return "".join(out) + tail
+
+
+def translit_bg(text) -> str:
+    """Latin form of Bulgarian text (names, company names, addresses); other characters are kept."""
+    if not text:
+        return ""
+    import re as _re
+    return "".join(_translit_word(t) if _re.match(r"[А-Яа-яЁё]", t) else t
+                   for t in _re.split(r"([А-Яа-яЁё]+)", str(text)))
+
+
+# closed vocabularies: an unknown value stays empty (the document shows a blank line), never guessed
+CURRENCY_EN = {"евро": "euro", "eur": "euro", "euro": "euro", "лв": "BGN", "лв.": "BGN", "лева": "BGN", "bgn": "BGN"}
+ROLE_EN = {"управител": "Manager", "управителка": "Manager", "изпълнителен директор": "Executive Director",
+           "собственик": "Owner", "собственик и управител": "Owner and Manager",
+           "собственик управител": "Owner and Manager", "прокурист": "Procurator", "директор": "Director"}
+
+
+def lookup_en(table: dict, value) -> str:
+    return table.get(" ".join(str(value or "").lower().split()), "")

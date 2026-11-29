@@ -1,0 +1,89 @@
+# Docautomate on the server (tenderops VM)
+
+Since 2026-11-29 the working copy of Docautomate runs on the VM, at **https://staffconsult.tenderops.io**.
+The office PC copy is stopped; the database, attachments, generated documents and `.env` were moved.
+
+## What runs
+
+| Service | What | Listens on |
+|---|---|---|
+| `docautomate.service` | Docautomate (Flask + waitress), folder `/opt/docautomate/app`, user `docautomate` | 127.0.0.1:5000 |
+| `docautomate-synchro.service` | **Docautomate's own Synchro** (`app/synchro`, "docautomate-erp"), data `app/data/erp`, reads `app/data/docautomate.db` | 127.0.0.1:4810 |
+| `synchro.service` | the other, older Synchro (synchro.tenderops.io, user `devops`) – separate, not touched | 0.0.0.0:4800 |
+| `caddy` | HTTPS (Let's Encrypt) for all tenderops.io sites | :80, :443 |
+
+DNS: `staffconsult.tenderops.io` A → the VM, Cloudflare "DNS only" (grey cloud): Caddy holds the certificate,
+like the other tenderops.io sites.
+
+## Address and portal
+
+`staffconsult.tenderops.io` opens the "Къде отивате?" page (Docautomate or Synchro). The portal knows the request
+came from the internet because Caddy runs on the same machine and the host name is listed in `PORTAL_HOSTS`
+(environment of `docautomate.service`). `SYNCHRO_URL=http://127.0.0.1:4810` points the portal at Docautomate's
+own Synchro.
+
+Caddy site (in `/etc/caddy/Caddyfile`; backups `Caddyfile.bak_*`):
+
+```
+staffconsult.tenderops.io {
+	request_body {
+		max_size 60MB
+	}
+	reverse_proxy 127.0.0.1:5000
+}
+```
+
+## Units
+
+`/etc/systemd/system/docautomate.service`:
+
+```
+[Service]
+User=docautomate
+WorkingDirectory=/opt/docautomate/app
+Environment=HOME=/opt/docautomate
+Environment=PORTAL_HOSTS=staffconsult.tenderops.io
+Environment=SYNCHRO_URL=http://127.0.0.1:4810
+Environment=TZ=Europe/Sofia
+ExecStart=/opt/docautomate/app/.venv/bin/python -m docautomate --no-browser --host 127.0.0.1 --port 5000
+Restart=on-failure
+```
+
+`TZ=Europe/Sofia`: the server clock is UTC, but the program counts days, delays, „today“ and the e-mail send
+hour in Bulgarian time, and SQLite's `localtime` stamps (history, status history) follow `TZ` too.
+
+`/etc/systemd/system/docautomate-synchro.service`:
+
+```
+[Service]
+User=docautomate
+WorkingDirectory=/opt/docautomate/app/synchro
+Environment=NODE_ENV=production ERP_HOST=127.0.0.1 ERP_PORT=4810
+Environment=ERP_DATA=/opt/docautomate/app/data/erp
+Environment=DOCAUTOMATE_DB=/opt/docautomate/app/data/docautomate.db
+ExecStart=/usr/bin/node server/index.js
+Restart=on-failure
+```
+
+PDF: LibreOffice (headless, `libreoffice-writer-nogui`) with `fonts-liberation` (metric-compatible with Times New
+Roman and Arial). Passport OCR: `requirements-ocr.txt` is installed.
+
+## Everyday commands (on the VM)
+
+```
+sudo systemctl status docautomate docautomate-synchro
+sudo journalctl -u docautomate -n 50
+sudo systemctl restart docautomate
+```
+
+## Updating the code
+
+Pack the changed code on a development PC (never `data/`, `.env`, `.venv`, `node_modules`), copy it to the VM,
+unpack it over `/opt/docautomate/app` as user `docautomate`, run `.venv/bin/pip install -r requirements.txt`
+(and `npm ci --omit=dev` in `synchro/` when its packages changed), then `sudo systemctl restart docautomate
+docautomate-synchro`. Back up `data/` first.
+
+## Airtable
+
+The Airtable sync runs on the VM now (token in `.env`) and **only reads** – writing is locked in the code
+(`airtable_sync.AIRTABLE_WRITES_ALLOWED = False`).

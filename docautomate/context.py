@@ -101,9 +101,25 @@ PLACEHOLDERS: dict[str, tuple[str, str]] = {
     # position
     "position.title": ("Длъжност", "Общ работник"),
     "position.title_ru": ("Длъжност на руски (ако няма – българската)", "Подсобный рабочий"),
+    "position.title_en": ("EN: длъжност на английски (при длъжността)", "General worker"),
+    "position.workplace_en": ("EN: място на работа на латиница", "gr. Sofia, ul. Rabotna 5"),
+    "employer.name_en": ("EN: име на фирмата на латиница", "PRIMER OOD"),
+    "employer.address_en": ("EN: седалище на латиница", "gr. Sofia, ul. Primerna 1"),
+    "employer.rep_name_en": ("EN: МОЛ на латиница", "Georgi Ivanov Petrov"),
+    "employer.rep_role_en": ("EN: длъжност на МОЛ на английски", "Manager"),
+    "case.currency_en": ("EN: валута", "euro"),
+    "case.doc_city_en": ("EN: град на подписване на латиница", "Sofia"),
+    "case.salary_source": ("Откъде е заплатата (минимална / въведена)", "минимална"),
     "position.nkpd": ("Код по НКПД", "96220001"),
     "position.occupation_class": ("Клас професии", "неквалифицирани работници"),
-    "position.workplace": ("Място на работа (адресът от профила на работника; ако няма – от длъжността)",
+    # agency (the consulting firm — always the same in the Заявление; edited on the Консултант page)
+    "agency.rep_name": ("Консултант – упълномощено лице", "Мария Иванова Петрова"),
+    "agency.phone": ("Консултант – телефон", "0000"),
+    "agency.email": ("Консултант – електронна поща", "office@example.bg"),
+    "agency.notification_email": ("Консултант – е-поща за съобщения от Миграция", "office@example.bg"),
+    "employer.workplace": ("Адрес на месторабота на фирмата (първият от профила; ако няма – седалището)",
+                           "гр. София, ул. Работна 5"),
+    "position.workplace": ("Място на работа (на работника; ако няма – на длъжността, на фирмата, седалището)",
                            "гр. София, ул. Работна 5"),
     "position.reporting_line": ("Пряко подчинение", "Управителя"),
     "position.obosnovka": ("Обосновка – целият текст (при удължаване – текстът за удължаване, ако има)", "…"),
@@ -170,6 +186,19 @@ LIST_FIELDS = {
 }
 BOOL_FIELDS = {"candidate.female", "case.is_extension"}
 
+# The free text of the Обосновка and the Длъжностна характеристика (written once per position).
+# A document whose ONLY content is this text is useless when the text is empty, unlike a dotted line.
+BODY_FIELDS = {
+    "position.obosnovka", "position.obosnovka_paragraphs", "position.dh_purpose", "position.dh_duties",
+    "position.dh_responsibilities", "position.dh_rights", "position.dh_requirements", "position.dh_conditions",
+}
+
+
+def text_missing(used: set[str], missing) -> bool:
+    """True when a template prints position free text and all of that text is empty."""
+    body = set(used) & BODY_FIELDS
+    return bool(body) and body <= set(missing)
+
 
 def _country(conn, cid):
     if not cid:
@@ -189,14 +218,24 @@ def build_context(conn: sqlite3.Connection, case_id: int) -> dict:
     if case is None:
         raise LookupError(f"Няма случай №{case_id}")
     cand = conn.execute("SELECT * FROM candidate WHERE id=?", (case["candidate_id"],)).fetchone()
-    emp = conn.execute("SELECT * FROM employer WHERE id=?", (case["employer_id"],)).fetchone()
+    emp = dict(conn.execute("SELECT * FROM employer WHERE id=?", (case["employer_id"],)).fetchone())
+    first = conn.execute("SELECT address FROM employer_address WHERE employer_id=? ORDER BY sort_order, id LIMIT 1",
+                         (case["employer_id"],)).fetchone()
+    emp["workplace"] = first["address"] if first else ""
     pos = conn.execute("SELECT * FROM position WHERE id=?", (case["position_id"],)).fetchone() \
         if case["position_id"] else None
     ctype = conn.execute("SELECT * FROM case_type WHERE id=?", (case["case_type_id"],)).fetchone()
-    ctx = assemble(dict(cand), dict(emp), dict(pos) if pos else {}, dict(case), dict(ctype),
-                   _country(conn, cand["citizenship_id"]), _country(conn, cand["birth_country_id"]))
+    ctx = assemble(dict(cand), emp, dict(pos) if pos else {}, dict(case), dict(ctype),
+                   _country(conn, cand["citizenship_id"]), _country(conn, cand["birth_country_id"]),
+                   agency=agency_settings(conn))
     ctx["housing_workers"] = housing_workers(conn, cand)
     return ctx
+
+
+def agency_settings(conn) -> dict:
+    """The consulting firm's constants (edited on the Консултант settings page)."""
+    return {r["key"][7:]: r["value"] for r in
+            conn.execute("SELECT key, value FROM settings WHERE key LIKE 'agency.%'")}
 
 
 def housing_workers(conn, cand) -> list[str]:
@@ -212,9 +251,11 @@ def housing_workers(conn, cand) -> list[str]:
 
 
 def assemble(cand: dict, emp: dict, pos: dict, case: dict, ctype: dict,
-             citizenship=None, birth_country=None, today: _dt.date | None = None) -> dict:
+             citizenship=None, birth_country=None, today: _dt.date | None = None,
+             agency: dict | None = None) -> dict:
     """Pure function: rows -> template context. Kept separate so tests need no database."""
     today = today or _dt.date.today()
+    agency = agency or {}
     g = cand.get("gender") or ""
     cforms = grammar.gender_forms(g, grammar.CANDIDATE_FORMS)
     rforms = grammar.gender_forms(emp.get("rep_gender") or "", grammar.REPRESENTATIVE_FORMS)
@@ -255,8 +296,13 @@ def assemble(cand: dict, emp: dict, pos: dict, case: dict, ctype: dict,
     }
     employer = {
         "name": emp.get("name"),
+        "name_en": emp.get("name_en") or grammar.translit_bg(emp.get("name")),
         "eik": emp.get("eik"),
         "address": emp.get("address"),
+        "address_en": emp.get("address_en") or grammar.translit_bg(emp.get("address")),
+        "rep_name_en": emp.get("rep_name_en") or grammar.translit_bg(emp.get("rep_name")),
+        "rep_role_en": emp.get("rep_role_en") or grammar.lookup_en(grammar.ROLE_EN, emp.get("rep_role")),
+        "workplace": emp.get("workplace") or emp.get("address"),
         "rep_name": emp.get("rep_name"),
         "rep_role": emp.get("rep_role"),
         "rep_egn": emp.get("rep_egn"),
@@ -271,9 +317,12 @@ def assemble(cand: dict, emp: dict, pos: dict, case: dict, ctype: dict,
     position = {
         "title": pos.get("title"),
         "title_ru": pos.get("title_ru") or pos.get("title"),
+        # a job title is translated, never transliterated: empty stays empty (blank line + "липсва")
+        "title_en": pos.get("title_en"),
         "nkpd": pos.get("nkpd"),
         "occupation_class": pos.get("occupation_class"),
-        "workplace": cand.get("workplace_address") or pos.get("workplace"),
+        # where the work is done: the worker's address, else the position's, else the employer's, else the seat
+        "workplace": cand.get("workplace_address") or pos.get("workplace") or emp.get("workplace") or emp.get("address"),
         "reporting_line": pos.get("reporting_line"),
         "obosnovka": obosnovka,
         "obosnovka_paragraphs": _paragraphs(obosnovka),
@@ -288,6 +337,15 @@ def assemble(cand: dict, emp: dict, pos: dict, case: dict, ctype: dict,
     pm = _int(case.get("probation_months"))
     nm = _int(case.get("notice_months"))
     xl = _int(case.get("extra_leave_days"))
+    if (case.get("salary") or "").strip() if isinstance(case.get("salary"), str) else case.get("salary"):
+        salary, salary_source, currency = case.get("salary"), "въведена в случая", case.get("currency")
+    elif (cand.get("salary") or "").strip():
+        salary, salary_source, currency = cand.get("salary"), "въведена при работника", case.get("currency")
+    elif (agency.get("min_wage") or "").strip():
+        salary, salary_source = agency.get("min_wage"), "минимална"
+        currency = agency.get("min_wage_currency") or case.get("currency")
+    else:
+        salary, salary_source, currency = None, "", case.get("currency")
     case_ctx = {
         "type": ctype.get("name"),
         "legal_ground": ctype.get("legal_ground"),
@@ -312,8 +370,11 @@ def assemble(cand: dict, emp: dict, pos: dict, case: dict, ctype: dict,
         "notice_words_en": grammar.words_en(nm) if nm is not None else None,
         "notice_unit_en": grammar.months_en(nm) if nm is not None else None,
         "extra_leave_words_en": grammar.words_en(xl) if xl is not None else None,
-        "salary": grammar.fmt_money(case.get("salary")),
-        "currency": case.get("currency"),
+        # the case's own amount wins, then the worker's, then the minimum wage set on the Консултант page
+        "salary": grammar.fmt_money(salary),
+        "salary_source": salary_source,
+        "currency": currency,
+        "currency_en": grammar.lookup_en(grammar.CURRENCY_EN, currency),
         "pay_day": case.get("pay_day"),
         "leave_days": _int(case.get("leave_days")),
         "extra_leave_days": xl,
@@ -326,10 +387,12 @@ def assemble(cand: dict, emp: dict, pos: dict, case: dict, ctype: dict,
         "contract_date": grammar.fmt_date(case.get("contract_date")),
         "start_date": grammar.fmt_date(case.get("start_date")),
         "directorate": case.get("directorate"),
-        "notification_email": case.get("notification_email"),
+        # the per-case value wins; the agency constant fills it when the case field is left empty
+        "notification_email": case.get("notification_email") or agency.get("notification_email"),
         "staff_count": case.get("staff_count"),
         "foreign_staff_count": case.get("foreign_staff_count"),
         "doc_city": case.get("doc_city"),
+        "doc_city_en": grammar.translit_bg(case.get("doc_city")),
         "doc_date": grammar.fmt_date(case.get("doc_date")),
         # the incoming number and filing date live in the График now; a value typed on the case wins
         "reg_no": case.get("reg_no") or cand.get("in_no"),
@@ -338,12 +401,15 @@ def assemble(cand: dict, emp: dict, pos: dict, case: dict, ctype: dict,
 
     def norm(d):
         return {k: (v if isinstance(v, (bool, list)) else _v(v)) for k, v in d.items()}
+    position["workplace_en"] = grammar.translit_bg(position["workplace"])
 
     return {
         "candidate": norm(candidate),
         "employer": norm(employer),
         "position": norm(position),
         "case": norm(case_ctx),
+        "agency": norm({k: agency.get(k) for k in
+                        ("rep_name", "phone", "email", "notification_email")}),
         "today": today.strftime("%d.%m.%Y"),
         "housing_workers": [candidate["names"]] if candidate["names"] else [],
     }
@@ -383,9 +449,10 @@ def sample_context() -> dict:
         "qualification": "", "residence_address": "гр. София, ж.к. Примерен, бл. 1", "ref_no": 1001,
     }
     emp = {"name": "ПРИМЕР ЕООД", "eik": "200000000", "address": "гр. София, ул. Примерна 10",
+           "workplace": "гр. София, ул. Работна 5",
            "rep_name": "Георги Иванов Петров", "rep_role": "управител", "rep_gender": "M",
            "rep_egn": "0000000000", "phone": "+359888000000", "email": "office@example.bg"}
-    pos = {"title": "Общ работник", "nkpd": "96220001", "occupation_class": "неквалифицирани работници",
+    pos = {"title": "Общ работник", "nkpd": "96220001", "occupation_class": "неквалифицирани работници", "title_en": "General worker",
            "workplace": "гр. София, ул. Работна 5", "reporting_line": "Управителя",
            "obosnovka": "Първи абзац.\nВтори абзац.", "dh_purpose": "Цел.", "dh_duties": "Едно\nДве",
            "dh_responsibilities": "Едно", "dh_rights": "Едно", "dh_requirements": "Едно",
@@ -398,4 +465,6 @@ def sample_context() -> dict:
     uzb = {"name": "Узбекистан", "name_official": "Република Узбекистан",
            "name_ru_gen": "Республики Узбекистан", "name_ru_instr": "Республикой Узбекистан",
            "name_en": "Republic of Uzbekistan", "embassy": "Tashkent, Uzbekistan"}
-    return assemble(cand, emp, pos, case, ctype, uzb, uzb)
+    agency = {"rep_name": "Мария Иванова Петрова", "phone": "0000",
+              "email": "office@example.bg", "notification_email": "office@example.bg"}
+    return assemble(cand, emp, pos, case, ctype, uzb, uzb, agency=agency)

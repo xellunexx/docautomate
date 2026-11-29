@@ -26,7 +26,7 @@ THRESHOLDS = {
 }
 
 # Columns of the График that the team edits (задание раздел 03), in display order.
-TEXT_FIELDS = (("in_no", "Входящ номер"),)
+TEXT_FIELDS = (("in_no", "Входящ номер"), ("contact", "Контакт"),)
 DATE_FIELDS = (
     ("filed_date", "Дата на входиране"),
     ("permit_date", "Получено разрешение Миграция"),
@@ -40,6 +40,50 @@ DATE_FIELDS = (
     ("residence_until", "Срок на пребиваване"),
 )
 EDITABLE = dict(TEXT_FIELDS + DATE_FIELDS)
+
+# Client, 29.11.2026: the columns of Справки (График) in her order. The same list is the order of the Excel
+# and PDF exports. № stays frozen in front of Име and is not in the list; „Самолетен билет“ and „Срок на
+# пребиваване“ were not in her list and stay at the end (operator decision). (key, header, kind, header hover)
+GRID_COLUMNS = (
+    ("name_cyr", "Име", "name", ""),
+    ("employer", "Фирма", "chip", "Работодател. „Фирма“ е името на колоната в Airtable"),
+    ("citizenship", "Държава", "chip", "Страна на произход. „Държава“ е името на колоната в Airtable"),
+    ("position", "Позиция", "chip", "Длъжност. „Позиция“ е името на колоната в Airtable"),
+    ("status", "Статус", "status", ""),
+    ("visa_type", "Тип виза", "visa", ""),
+    ("contact", "Контакт", "text", ""),
+    ("days", "Дни в статус", "days",
+     "Изчислено: дни, откакто работникът е в статуса. „Подаден Миграция“ (или „Подаден АЗ“, когато е първото "
+     "подаване), „Получено разрешение“ и „Преминал интервю“ се броят от датата в своята колона; другите – от "
+     "смяната на статуса в програмата"),
+    ("delay", "Забавяне", "delay", "Изчислено: оранжево или червено, ако работникът стои в статуса по-дълго от позволеното"),
+    ("res", "Дни до изтичане", "res", "Изчислено: дни до „Срок на пребиваване“"),
+    ("in_no", "Входящ номер", "text", ""),
+    ("filed_date", "Дата на входиране", "date", ""),
+    ("permit_date", "Получено разрешение", "date", ""),
+    ("visa_interview_date", "Интервю за виза", "date", ""),
+    ("visa_date", "Получена виза", "date", ""),
+    ("arrival_date", "Пристигане", "date", ""),
+    ("migration_reg_date", "Регистрация Миграция", "date", ""),
+    ("lk_submit_date", "Подаване на ЛК", "date", ""),
+    ("lk_pickup_date", "Взимане на ЛК", "date", ""),
+    ("assigned", "Отговорник (Assigned)", "assigned", ""),
+    ("att_passport", "Паспорт и свидетелство", "att", ""),
+    ("att_invitation", "Invitation Letter", "att", ""),
+    ("att_documents", "Документи", "att", ""),
+    ("att_permit", "Разрешение", "att", ""),
+    ("att_insurance", "Мед.застраховка", "att", ""),
+    ("att_visa_interview", "Интервю виза", "att", ""),
+    ("att_nap", "НАП", "att", ""),
+    ("name_lat", "Име лат", "plain", "Име на латиница. „Име лат“ е името на колоната в Airtable"),
+    ("birth_date", "Дата на раждане", "plain_date", ""),
+    ("passport_no", "Номер паспорт", "plain", "Номер на паспорт (името на колоната в Airtable)"),
+    ("ticket_date", "Самолетен билет", "date", ""),
+    ("residence_until", "Срок на пребиваване", "date", ""),
+)
+# columns that exist only in the program (not in the client's Airtable): the „Addition info“ shortcut
+APP_ONLY = frozenset({"visa_date", "arrival_date", "migration_reg_date", "lk_submit_date", "lk_pickup_date",
+                      "days", "delay", "res"})
 
 # задание раздел 08: days left until „Срок на пребиваване“
 RESIDENCE_BANDS = (("red", 0, 60), ("orange", 61, 90), ("yellow", 91, 120))
@@ -57,17 +101,55 @@ def _day(value) -> date | None:
 
 
 def status_start(status: str, status_changed_at, created_at) -> date | None:
-    """Day the current status clock starts: creation for „Нов“, else the manual change."""
+    """Day the status was set in the program: creation for „Нов“, else the manual change."""
     if status == "Нов":
         return _day(created_at) or _day(status_changed_at)
     return _day(status_changed_at) or _day(created_at)
 
 
 def days_in_status(status, status_changed_at, created_at, today: date | None = None) -> int | None:
+    """Days since the status was set in the program (the „Без движение“ warning counts this)."""
     start = status_start(status, status_changed_at, created_at)
     if start is None:
         return None
     return ((today or date.today()) - start).days
+
+
+# Client, 29.11.2026: for these statuses the delay counts from the date typed in the column (the day it
+# really happened), not from the day the status was switched in the program. The workers that came from
+# Airtable all had their status set on the import day, so their real waiting time is only in these dates.
+DATE_CLOCK = {"Получено разрешение": "permit_date", "Преминал интервю": "visa_interview_date"}
+FILING_STATUSES = ("Подаден Миграция", "Подаден АЗ")
+
+
+def clock_column(status: str, visa_type: str = "") -> str:
+    """The date column the delay of `status` counts from, or '' when it counts from the status change.
+    „Дата на входиране“ records the worker's FIRST filing (Миграция; АЗ on a path without Миграция, as the
+    3-month visa): only that filing status counts from it. The second filing has no date column."""
+    if status in DATE_CLOCK:
+        return DATE_CLOCK[status]
+    if status in FILING_STATUSES:
+        from .pipeline import path_for   # pipeline imports this module
+        first = next((s for s in path_for(visa_type) if s in FILING_STATUSES), "")
+        return "filed_date" if status == first else ""
+    return ""
+
+
+def _get(row, key):
+    try:
+        return row[key]
+    except (KeyError, IndexError):
+        return None
+
+
+def clock_start(row, today: date | None = None) -> tuple[date | None, str]:
+    """(day the delay clock starts, the column it came from or ''). The column date wins when filled in and
+    not in the future; otherwise the day the status was set in the program."""
+    col = clock_column(row["status"] or "", _get(row, "visa_type") or "")
+    day = _day(_get(row, col)) if col else None
+    if day and day <= (today or date.today()):
+        return day, col
+    return status_start(row["status"], row["status_changed_at"], row["created_at"]), ""
 
 
 def delay(status: str, days: int | None) -> str:
@@ -109,16 +191,60 @@ def residence_band(days: int | None) -> str:
 
 def addition_info(row, today: date | None = None) -> dict:
     """The automatic "Addition info" values for one worker row."""
-    d = days_in_status(row["status"], row["status_changed_at"], row["created_at"], today)
+    start, col = clock_start(row, today)
+    d = None if start is None else ((today or date.today()) - start).days
     colour = delay(row["status"], d)
     rd = residence_days(row["residence_until"], today)
     return {
         "created": _day(row["created_at"]),
         "status_changed": _day(row["status_changed_at"]),
-        "status_start": status_start(row["status"], row["status_changed_at"], row["created_at"]),
+        "status_start": start,
+        "clock": col,
         "days_in_status": d,
         "delay": colour,
         "days_over": days_over(row["status"], d, colour),
         "residence_days": rd,
         "residence_band": residence_band(rd),
     }
+
+
+# ---------------------------------------------------------------- Airtable-like colour chips (Справки)
+# Airtable's light palette (approximate hex values of its select-option colours). Statuses and visa types use
+# the colours of the client's own Airtable base; other values (company, country, position) get a stable colour
+# from their name, so the same company always has the same colour.
+AT_PALETTE = {
+    "blueLight2": "#cfdfff", "cyanLight2": "#d0f0fd", "tealLight2": "#c2f5e9", "greenLight2": "#d1f7c4",
+    "yellowLight2": "#ffeab6", "orangeLight2": "#fee2d5", "redLight2": "#ffdce5", "pinkLight2": "#ffdaf6",
+    "purpleLight2": "#ede2fe", "grayLight2": "#eeeeee",
+    "blueLight1": "#9cc7ff", "orangeLight1": "#ffa981", "redBright": "#f82b60",
+}
+STATUS_COLOR = {
+    "Нов": "yellowLight2", "Изпратен легализация": "blueLight2", "Готови документи": "tealLight2",
+    "Подаден Миграция": "cyanLight2", "Подаден АЗ": "blueLight2", "Получено разрешение": "orangeLight1",
+    "Интервю за виза": "orangeLight2", "Преминал интервю": "redLight2", "Получена виза": "grayLight2",
+    "Пристигане България": "purpleLight2", "Работещ": "greenLight2", "Отказ": "redBright",
+    "Уволнен": "cyanLight2", "Избягал": "tealLight2",
+}
+VISA_COLOR = {"3 години": "greenLight2", "1 година": "blueLight2", "Удължаване": "cyanLight2",
+              "3 месеца": "tealLight2"}
+_ROTATION = ("blueLight2", "cyanLight2", "tealLight2", "greenLight2", "yellowLight2", "orangeLight2",
+             "redLight2", "pinkLight2", "purpleLight2", "grayLight2")
+
+
+def chip_color(value, kind: str = "") -> str:
+    """Background colour (hex) for a value shown as a chip."""
+    if not value:
+        return ""
+    if kind == "status" and value in STATUS_COLOR:
+        name = STATUS_COLOR[value]
+    elif kind == "visa" and value in VISA_COLOR:
+        name = VISA_COLOR[value]
+    else:
+        import zlib
+        name = _ROTATION[zlib.crc32(str(value).encode("utf-8")) % len(_ROTATION)]
+    return AT_PALETTE[name]
+
+
+def chip_ink(bg: str) -> str:
+    """Text colour that stays readable on the chip (white only on the strong red)."""
+    return "#ffffff" if bg == AT_PALETTE["redBright"] else "#1d1f25"

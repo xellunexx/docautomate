@@ -204,17 +204,19 @@ def close_db(_exc=None):
 
 VISA_TYPES = ("1 година", "3 години", "3 месеца", "Удължаване")
 
-# The seven attachment fields of a worker (задание, раздел 02) and the employer's one.
+# The seven attachment fields of a worker (задание, раздел 02) and the employer's one. The order is the order
+# of the boxes on the worker page (the client's order, 2026-11-29).
 WORKER_ATTACHMENTS = (
     ("passport", "Паспорт и свидетелство за съдимост"),
+    ("invitation", "Invitation Letter"),
     ("documents", "Документи"),
-    ("nap", "НАП"),
-    ("visa_interview", "Документи интервю виза"),
     ("permit", "Разрешение Миграция"),
     ("insurance", "Медицинска застраховка"),
-    ("invitation", "Invitation Letter"),
+    ("visa_interview", "Документи интервю виза"),
+    ("nap", "НАП"),
 )
-EMPLOYER_ATTACHMENTS = (("company", "Фирмени документи"),)
+# „Заявки“: the employer's request files (copied from Airtable's requests table or uploaded here)
+EMPLOYER_ATTACHMENTS = (("company", "Фирмени документи"), ("requests", "Заявки"))
 
 # Unique record numbers start here and never go back, even after a delete.
 REF_START = {"worker": 1001, "employer": 101}
@@ -262,6 +264,47 @@ CREATE TABLE IF NOT EXISTS applied_step (
 );
 """
 
+# Two-way Airtable sync (Справки) and the agency constants used by the Заявление.
+STAGE2_SCHEMA = """
+-- Agency profile: values that are always the same in the generated documents
+-- (the consulting firm's representative, phone, e-mail, notification e-mail).
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL DEFAULT ''
+);
+
+-- Last-synced snapshot per Airtable record: the third point of the three-way
+-- merge (remote now vs snapshot vs local now).
+CREATE TABLE IF NOT EXISTS sync_state (
+    airtable_id TEXT PRIMARY KEY,
+    candidate_id INTEGER NOT NULL,
+    snapshot TEXT NOT NULL DEFAULT '{}',
+    synced_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS ix_sync_state_candidate ON sync_state(candidate_id);
+
+-- Airtable records whose worker was deleted HERE: reading Airtable skips them, so a deleted worker does
+-- not come back as a new one (Airtable itself is never written to).
+CREATE TABLE IF NOT EXISTS sync_deleted (
+    airtable_id TEXT PRIMARY KEY,
+    label TEXT NOT NULL DEFAULT '',
+    deleted_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS sync_log (
+    id INTEGER PRIMARY KEY,
+    ts TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    direction TEXT NOT NULL,             -- pull | push | create | conflict | error
+    candidate_id INTEGER,
+    airtable_id TEXT,
+    field TEXT NOT NULL DEFAULT '',
+    local_val TEXT NOT NULL DEFAULT '',
+    remote_val TEXT NOT NULL DEFAULT '',
+    message TEXT NOT NULL DEFAULT '',
+    seen INTEGER NOT NULL DEFAULT 0       -- conflict banner: cleared by „Разбрано“
+);
+"""
+
 # Columns added after v1. ALTER TABLE keeps existing databases and their data.
 _ADDED_COLUMNS = {
     "candidate": [
@@ -285,9 +328,18 @@ _ADDED_COLUMNS = {
         ("lk_pickup_date", "TEXT"),
         ("residence_until", "TEXT"),
         ("status_changed_at", "TEXT"),
+        # Airtable read-only mirror (aiText/attachment fields kept for display, not editable)
+        ("airtable_extra", "TEXT NOT NULL DEFAULT '{}'"),
+        # monthly salary when it is not the minimum wage (empty = the minimum wage from the Консултант page)
+        ("salary", "TEXT NOT NULL DEFAULT ''"),
     ],
     "employer": [
         ("ref_no", "INTEGER"),
+        # English forms for the English half of the documents; empty = transliterated from the Bulgarian
+        ("name_en", "TEXT NOT NULL DEFAULT ''"),
+        ("address_en", "TEXT NOT NULL DEFAULT ''"),
+        ("rep_name_en", "TEXT NOT NULL DEFAULT ''"),
+        ("rep_role_en", "TEXT NOT NULL DEFAULT ''"),
     ],
     "country": [
         ("name_en", "TEXT NOT NULL DEFAULT ''"),
@@ -298,9 +350,19 @@ _ADDED_COLUMNS = {
     "doc_template": [
         ("countries", "TEXT NOT NULL DEFAULT ''"),
         ("exclude_countries", "TEXT NOT NULL DEFAULT ''"),
+        # 1 = a document for the visa interview: made by „Генерирай документи интервю за виза“ and attached
+        # to the worker's „Интервю виза“ files, not part of the main set (on paths that have the interview)
+        ("for_interview", "INTEGER NOT NULL DEFAULT 0"),
     ],
     "position": [
         ("obosnovka_ext", "TEXT NOT NULL DEFAULT ''"),
+        # job title in English (a translation, typed once per position; not transliterated)
+        ("title_en", "TEXT NOT NULL DEFAULT ''"),
+    ],
+    # when the worker was first merged with this Airtable record: a person's edit counts as the program's own
+    # change (kept over Airtable) only when it is newer than this (airtable_sync._person_changed)
+    "sync_state": [
+        ("linked_at", "TEXT"),
     ],
 }
 
@@ -343,6 +405,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
         # existing master rows get their key in app.install_masters (matched by file or name)
 
     conn.executescript(STAGE1_SCHEMA)
+    conn.executescript(STAGE2_SCHEMA)
     added = set()
     for table, columns in _ADDED_COLUMNS.items():
         have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
@@ -350,6 +413,13 @@ def _migrate(conn: sqlite3.Connection) -> None:
             if name not in have:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
                 added.add((table, name))
+    # records merged before linked_at existed: the moment they were linked (the "new worker" / "linked" line
+    # of the sync log), else the first read ever (every older record was merged in it)
+    conn.execute(
+        "UPDATE sync_state SET linked_at=coalesce("
+        "(SELECT min(l.ts) FROM sync_log l WHERE l.airtable_id=sync_state.airtable_id AND l.message IN"
+        " ('Нов работник, дошъл от Airtable', 'Свързан със съществуващ запис')),"
+        " (SELECT min(ts) FROM sync_log), synced_at) WHERE linked_at IS NULL")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_candidate_ref ON candidate(ref_no)")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_employer_ref ON employer(ref_no)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_candidate_employer ON candidate(employer_id)")
@@ -402,6 +472,11 @@ END;
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
     _migrate(conn)
+    # a worker deleted before sync_deleted existed left an Airtable link pointing at nobody: treat it as
+    # deleted here, so reading Airtable does not create the worker again
+    conn.execute("INSERT OR IGNORE INTO sync_deleted (airtable_id, label) SELECT airtable_id, '(изтрит по-рано)'"
+                 " FROM sync_state WHERE candidate_id NOT IN (SELECT id FROM candidate)")
+    conn.execute("DELETE FROM sync_state WHERE candidate_id NOT IN (SELECT id FROM candidate)")
     for iso3, name, official, ru_gen, ru_instr, aliases in COUNTRIES:
         conn.execute(
             "INSERT OR IGNORE INTO country (iso3, name, name_official, name_ru_gen, name_ru_instr, aliases)"

@@ -2,20 +2,20 @@
 {% block title %}Потребители{% endblock %}
 {% block body %}
 <h1>Потребители</h1>
-<p class="intro">Всеки активен потребител вижда и редактира трите бази и може да бъде Assigned. Само супер юзърът трие записи, вижда историята на промените и управлява потребителите. Спрян потребител не може да влезе, но остава в историята.</p>
+<p class="intro">Всеки активен потребител вижда и редактира работниците, работодателите и случаите и може да бъде отговорник на работници. Само супер юзърът трие работници, работодатели и случаи, чете от Airtable, вижда историята на промените, имейл рапортите и управлява потребителите. Прикачени файлове може да трие всеки. Спрян потребител не може да влезе, но остава в историята.</p>
 <table class="list">
-  <thead><tr><th>Потребител</th><th>Име и фамилия</th><th>Имейл</th><th class="center">Супер юзър</th><th class="center">Активен</th><th>Нова парола</th><th class="num" title="Работници, на които е отговорник">Assigned</th><th></th></tr></thead>
+  <thead><tr><th>Потребител</th><th>Име и фамилия</th><th>Имейл</th><th class="center">Супер юзър</th><th class="center">Активен</th><th>Нова парола</th><th class="num" title="Брой работници, на които е отговорник">Отговорник на</th><th></th></tr></thead>
   <tbody>
   {% for u in rows %}
   <tr class="{{ 'inactive' if not u.is_active }}">
     <td><form method="post" action="{{ url_for('user_update', uid=u.id) }}" id="uf-{{ u.id }}"></form><b>{{ u.username }}</b></td>
-    <td><input form="uf-{{ u.id }}" name="full_name" value="{{ u.full_name }}" aria-label="Име и фамилия"></td>
-    <td><input form="uf-{{ u.id }}" name="email" value="{{ u.email }}" type="email" aria-label="Имейл"></td>
-    <td class="center"><input form="uf-{{ u.id }}" type="checkbox" name="is_super" value="1" {{ 'checked' if u.is_super }} aria-label="Супер юзър"></td>
-    <td class="center"><input form="uf-{{ u.id }}" type="checkbox" name="is_active" value="1" {{ 'checked' if u.is_active }} aria-label="Активен"></td>
-    <td><input form="uf-{{ u.id }}" name="password" type="password" autocomplete="new-password" placeholder="без промяна" aria-label="Нова парола"></td>
+    <td><input form="uf-{{ u.id }}" name="full_name" value="{{ u.full_name }}" aria-label="Име и фамилия" data-help="u-name" title="Показва се като отговорник и в историята"></td>
+    <td><input form="uf-{{ u.id }}" name="email" value="{{ u.email }}" type="email" aria-label="Имейл" data-help="u-email" title="На супер юзърите с имейл се пращат имейл рапортите"></td>
+    <td class="center"><input form="uf-{{ u.id }}" type="checkbox" name="is_super" value="1" {{ 'checked' if u.is_super }} aria-label="Супер юзър" data-help="u-super" title="Супер юзърът трие работници, работодатели и случаи, чете от Airtable, вижда историята и управлява потребителите"></td>
+    <td class="center"><input form="uf-{{ u.id }}" type="checkbox" name="is_active" value="1" {{ 'checked' if u.is_active }} aria-label="Активен" data-help="u-active" title="Без отметка потребителят не може да влезе. Дайте на работниците му нов отговорник"></td>
+    <td><input form="uf-{{ u.id }}" name="password" type="password" autocomplete="new-password" placeholder="без промяна" aria-label="Нова парола" data-help="u-pass" title="Нова парола (поне 8 знака). Празно = без промяна"></td>
     <td class="num">{{ u.nassigned }}</td>
-    <td><button form="uf-{{ u.id }}" class="btn small" title="Записва промените на този ред">Запиши</button></td>
+    <td><button form="uf-{{ u.id }}" class="btn small" data-help="u-save" title="Записва промените на този ред">Запиши</button></td>
   </tr>
   {% endfor %}
   </tbody>
@@ -23,12 +23,12 @@
 <section class="panel">
   <h2>Нов потребител</h2>
   <form method="post" class="grid-form">
-    <div class="field {{ 'has-error' if errors.username }}"><label for="n-user">Потребителско име</label><input id="n-user" name="username" value="{{ values.get('username', '') }}" required>{% if errors.username %}<p class="err">{{ errors.username }}</p>{% endif %}</div>
-    <div class="field"><label for="n-name">Име и фамилия</label><input id="n-name" name="full_name" value="{{ values.get('full_name', '') }}"></div>
-    <div class="field"><label for="n-mail">Имейл</label><input id="n-mail" name="email" type="email" value="{{ values.get('email', '') }}"></div>
-    <div class="field {{ 'has-error' if errors.password }}"><label for="n-pass">Парола (поне 8 знака)</label><input id="n-pass" name="password" type="password" autocomplete="new-password" required>{% if errors.password %}<p class="err">{{ errors.password }}</p>{% endif %}<p class="help">Кажете я на колегата; той може да я смени от „парола“ горе.</p></div>
-    <div class="field"><label class="check"><input type="checkbox" name="is_super" value="1"> Супер юзър</label></div>
-    <div class="form-actions"><button class="btn primary" title="Създава потребителя">Добави потребител</button></div>
+    <div class="field {{ 'has-error' if errors.username }}"><label for="n-user">Потребителско име</label><input id="n-user" name="username" value="{{ values.get('username', '') }}" required data-help="n-user" title="С него колегата влиза. Не се променя после">{% if errors.username %}<p class="err">{{ errors.username }}</p>{% endif %}</div>
+    <div class="field"><label for="n-name">Име и фамилия</label><input id="n-name" name="full_name" value="{{ values.get('full_name', '') }}" data-help="u-name" title="Показва се като отговорник и в историята"></div>
+    <div class="field"><label for="n-mail">Имейл</label><input id="n-mail" name="email" type="email" value="{{ values.get('email', '') }}" data-help="u-email" title="На супер юзърите с имейл се пращат имейл рапортите"></div>
+    <div class="field {{ 'has-error' if errors.password }}"><label for="n-pass">Парола (поне 8 знака)</label><input id="n-pass" name="password" type="password" autocomplete="new-password" required data-help="n-pass" title="Поне 8 знака">{% if errors.password %}<p class="err">{{ errors.password }}</p>{% endif %}<p class="help">Кажете я на колегата; той може да я смени от „парола“ в менюто.</p></div>
+    <div class="field"><label class="check"><input type="checkbox" name="is_super" value="1" data-help="u-super" title="Супер юзърът трие работници, работодатели и случаи, чете от Airtable, вижда историята и управлява потребителите"> Супер юзър</label></div>
+    <div class="form-actions"><button class="btn primary" data-help="n-add" title="Създава потребителя. Кажете му паролата">Добави потребител</button></div>
   </form>
 </section>
 {% endblock %}

@@ -1,0 +1,23 @@
+{% extends 'base.html' %}
+{% block title %}Помощ – цялото ръководство{% endblock %}
+{% block body %}
+<div class="head-row"><h1>Помощ – цялото ръководство</h1>
+  <div class="actions"><button type="button" class="btn" onclick="window.print()" data-help="print" title="Отпечатва ръководството или го записва като PDF">Печат / PDF</button></div>
+</div>
+<p class="muted">Всяка страница на програмата: за какво е, обичайният ред на работа и какво прави всеки бутон, поле и отметка. На самата страница бутонът „Помощ“ вляво показва същото и може да посочи всеки бутон с разходка стъпка по стъпка.</p>
+<input type="search" id="help-hub-q" class="hub-q" placeholder="Търсене: напр. изтрия, PDF, статус, Airtable…" aria-label="Търсене в ръководството" data-help="hub-search" title="Показва само частите, в които се срещат написаните думи">
+<div id="help-hub">
+  <section class="panel" data-hub-page>
+    <h2>Менюто вляво</h2>
+    <dl class="help-list">{% for c in layout %}<div data-hub-item><dt>{{ c.label }}</dt><dd>{{ c.text }}</dd></div>{% endfor %}</dl>
+  </section>
+  {% for p in pages %}
+  <section class="panel" data-hub-page id="help-{{ p.id }}">
+    <h2>{% if p.url %}<a href="{{ p.url }}" title="Отваря страницата">{{ p.title }}</a>{% else %}{{ p.title }}{% endif %}</h2>
+    <p data-hub-item>{{ p.purpose }}</p>
+    {% if p.steps %}<ol class="help-steps" data-hub-item>{% for s in p.steps %}<li>{{ s }}</li>{% endfor %}</ol>{% endif %}
+    <dl class="help-list">{% for c in p.controls %}<div data-hub-item><dt>{{ c.label }}</dt><dd>{{ c.text }}</dd></div>{% endfor %}</dl>
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

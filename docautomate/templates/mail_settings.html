@@ -2,22 +2,22 @@
 {% block title %}Имейл рапорти{% endblock %}
 {% block body %}
 <h1>Имейл рапорти</h1>
-<p class="intro">Програмата праща три рапорта до супер юзърите: <b>забавяне по статус</b> всеки ден, <b>движение</b> всеки понеделник и <b>изтичащо пребиваване</b> на 1-во число. Праща ги, докато програмата е пусната. {{ 'Готово за изпращане.' if ready else 'Още не е настроено: попълнете пощата и имейл на поне един супер юзър (меню Потребители).' }}</p>
-<p class="muted small">Пощата може да е и във файла <code>.env</code> на програмата (виж README); попълненото тук е с предимство. Празно поле = стойността от <code>.env</code>.</p>
+<p class="intro">Програмата праща три рапорта до супер юзърите с имейл и до допълнителните получатели: <b>забавяне по статус</b> всеки ден, <b>движение</b> всеки понеделник и <b>изтичащо пребиваване</b> на 1-во число, без филтри. {{ 'Готово за изпращане.' if ready else 'Още не е настроено: попълнете сървъра за поща, „Адрес на подателя“ и поне един получател (имейл на супер юзър в Потребители или „Допълнителни получатели“).' }}</p>
+<p class="muted small">Пощата може да е настроена и на сървъра; попълненото тук е с предимство. Празно поле = стойността от сървъра.</p>
 <p class="muted small">Получатели сега: {{ to|join(', ') or 'няма' }}</p>
 <form method="post" class="grid-form">
   {% for k, label, help in fields %}
   <div class="field">
     <label for="m-{{ k }}">{{ label }}</label>
-    {% if k == 'smtp_password' %}<input id="m-{{ k }}" name="{{ k }}" type="password" autocomplete="new-password" placeholder="{{ 'записана – празно = без промяна' if s.get(k) else '' }}">
-    {% elif k == 'smtp_security' %}<select id="m-{{ k }}" name="{{ k }}">{% for v in ('ssl', 'starttls') %}<option {{ 'selected' if s.get(k) == v }}>{{ v }}</option>{% endfor %}</select>
-    {% else %}<input id="m-{{ k }}" name="{{ k }}" value="{{ s.get(k, '') }}">{% endif %}
+    {% if k == 'smtp_password' %}<input id="m-{{ k }}" name="{{ k }}" type="password" autocomplete="new-password" placeholder="{{ 'записана – празно = без промяна' if s.get(k) else '' }}" data-help="m:{{ k }}" title="{{ label }}. {{ help }}">
+    {% elif k == 'smtp_security' %}<select id="m-{{ k }}" name="{{ k }}" data-help="m:{{ k }}" title="{{ label }}. {{ help }}">{% for v in ('ssl', 'starttls') %}<option {{ 'selected' if s.get(k) == v }}>{{ v }}</option>{% endfor %}</select>
+    {% else %}<input id="m-{{ k }}" name="{{ k }}" value="{{ s.get(k, '') }}" data-help="m:{{ k }}" title="{{ label }}. {{ help }}">{% endif %}
     <p class="help">{{ help }}</p>
   </div>
   {% endfor %}
   <div class="form-actions">
-    <button class="btn primary" title="Записва настройките">Запиши</button>
-    <button class="btn" name="test" value="1" title="Записва и праща веднага рапорта за забавяне до получателите">Запиши и изпрати тестов рапорт</button>
+    <button class="btn primary" data-help="save" title="Записва настройките">Запиши</button>
+    <button class="btn" name="test" value="1" data-help="test" title="Записва и праща веднага рапорта за забавяне до получателите">Запиши и изпрати тестов рапорт</button>
   </div>
 </form>
 <h2>Последни изпращания</h2>

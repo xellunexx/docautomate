@@ -1,26 +1,27 @@
 {% extends 'base.html' %}
 {% block title %}Бланки{% endblock %}
 {% block body %}
-<div class="head-row"><h1>Бланки</h1><a class="btn" href="{{ url_for('placeholders') }}" title="Всички полета {{ '{{…}}' }}, които може да ползвате в Word бланка, с пример">Списък на полетата {{ '{{…}}' }}</a></div>
-<p class="intro">Word файловете, от които се правят документите. Отметката в колона на вид случай значи: тази бланка се генерира за този вид. „Държави“ избира бланката по страната на произход: например трудовият договор на руски е само за UZB,KGZ, а на английски е за всички без UZB,KGZ. След промяна натиснете „Запиши реда“ на същия ред. Старите генерирани PDF не се променят.</p>
+<div class="head-row"><h1>Бланки</h1><a class="btn" href="{{ url_for('placeholders') }}" data-help="placeholders" title="Всички полета {{ '{{…}}' }}, които може да ползвате в Word бланка, с пример">Списък на полетата {{ '{{…}}' }}</a></div>
+<p class="intro">Word файловете, от които се правят документите. Отметката в колона на вид случай значи: тази бланка се генерира за този вид. „Държави“ избира бланката по страната на произход (кодът от паспорта): например трудовият договор на руски е само за UZB, KGZ, а на английски – за всички без UZB, KGZ. След промяна натиснете „Запиши реда“ на същия ред. Вече генерираните документи не се променят.</p>
 {% if rows %}
 <table class="list tpl-table">
-  <thead><tr><th>Бланка (името излиза във файла)</th>{% for t in types %}<th class="center" title="Отметнато = генерира се за „{{ t.name }}“">{{ t.name }}</th>{% endfor %}<th title="За кои държави на произход (кодове от паспорта, напр. UZB,KGZ). „само“ = само за тях; „без“ = за всички освен тях. Празно = за всички.">Държави</th><th class="center" title="Неактивна бланка не се генерира никъде, но не се изтрива">Активна</th><th class="num" title="Подредба в списъците: по-малкото число е по-горе">Ред</th><th>Действие</th></tr></thead>
+  <thead><tr><th>Бланка (името излиза във файла)</th>{% for t in types %}<th class="center" title="Отметнато = генерира се за „{{ t.name }}“">{{ t.name }}</th>{% endfor %}<th title="За кои държави на произход (кодове от паспорта, напр. UZB,KGZ). „само“ = само за тях; „без“ = за всички освен тях. Празно = за всички.">Държави</th><th class="center" title="Отметнато = бланката е документ за интервю за виза: прави се с бутона „Генерирай документи интервю за виза“ и се прикачва в „Интервю виза“, а не с основния комплект. При „Удължаване“ (без интервю) остава в основния комплект">За интервю</th><th class="center" title="Неактивна бланка не се генерира никъде, но не се изтрива">Активна</th><th class="num" title="Подредба в списъците: по-малкото число е по-горе">Ред</th><th>Действие</th></tr></thead>
   <tbody>
   {% for r in rows %}
   <tr class="{{ 'inactive' if not r.is_active }}">
     <td>
       <form method="post" action="{{ url_for('template_settings', tid=r.id) }}" id="tf-{{ r.id }}"></form>
-      <input form="tf-{{ r.id }}" name="name" value="{{ r.name }}" aria-label="Име на бланката" class="name-input">
+      <input form="tf-{{ r.id }}" name="name" value="{{ r.name }}" aria-label="Име на бланката" class="name-input" data-help="t-name" title="Името на бланката. Така се казват и генерираните файлове">
       <div class="small muted">{{ 'основна бланка' if r.is_master else 'качена от вас' }} · {{ r.uploaded_at[:10]|bgdate }} · {{ r.placeholders.split(',')|select|list|length }} полета ·
-        <a href="{{ url_for('template_download', tid=r.id) }}" title="Сваля бланката с полетата, за да я промените в Word и качите обратно">свали за промяна (.docx)</a></div>
+        <a href="{{ url_for('template_download', tid=r.id) }}" data-help="t-download" title="Сваля бланката с полетата, за да я промените в Word и качите обратно">свали за промяна (.docx)</a></div>
     </td>
-    {% for t in types %}<td class="center"><input form="tf-{{ r.id }}" type="checkbox" name="case_types" value="{{ t.id }}" {{ 'checked' if (t.id, r.id) in links }} aria-label="{{ t.name }}"></td>{% endfor %}
-    <td class="countries-cell"><label class="small">само <input form="tf-{{ r.id }}" name="countries" value="{{ r.countries }}" size="9" placeholder="всички" aria-label="Само за тези държави"></label>
-      <label class="small">без <input form="tf-{{ r.id }}" name="exclude_countries" value="{{ r.exclude_countries }}" size="9" aria-label="За всички освен тези държави"></label></td>
-    <td class="center"><input form="tf-{{ r.id }}" type="checkbox" name="is_active" value="1" {{ 'checked' if r.is_active }} aria-label="Активна"></td>
-    <td class="num"><input form="tf-{{ r.id }}" name="sort_order" value="{{ r.sort_order }}" size="3" aria-label="Подредба"></td>
-    <td><button form="tf-{{ r.id }}" class="btn small" title="Записва името, отметките, активността и подредбата на този ред">Запиши реда</button></td>
+    {% for t in types %}<td class="center"><input form="tf-{{ r.id }}" type="checkbox" name="case_types" value="{{ t.id }}" {{ 'checked' if (t.id, r.id) in links }} aria-label="{{ t.name }}" data-help="t-type" title="Отметнато = бланката се генерира за „{{ t.name }}“"></td>{% endfor %}
+    <td class="countries-cell"><label class="small">само <input form="tf-{{ r.id }}" name="countries" value="{{ r.countries }}" size="9" placeholder="всички" aria-label="Само за тези държави" data-help="t-only" title="Кодове от паспорта със запетая, напр. UZB, KGZ – бланката е само за тях"></label>
+      <label class="small">без <input form="tf-{{ r.id }}" name="exclude_countries" value="{{ r.exclude_countries }}" size="9" aria-label="За всички освен тези държави" data-help="t-except" title="Кодове от паспорта – бланката е за всички освен тях"></label></td>
+    <td class="center"><input form="tf-{{ r.id }}" type="checkbox" name="for_interview" value="1" {{ 'checked' if r.for_interview }} aria-label="За интервю за виза" data-help="t-interview" title="Отметнато = документ за интервю за виза: прави се с отделния бутон и се прикачва в „Интервю виза“"></td>
+    <td class="center"><input form="tf-{{ r.id }}" type="checkbox" name="is_active" value="1" {{ 'checked' if r.is_active }} aria-label="Активна" data-help="t-active" title="Без отметка бланката не се генерира никъде, но не се изтрива"></td>
+    <td class="num"><input form="tf-{{ r.id }}" name="sort_order" value="{{ r.sort_order }}" size="3" aria-label="Подредба" data-help="t-order" title="Подредба в списъците: по-малкото число е по-горе"></td>
+    <td><button form="tf-{{ r.id }}" class="btn small" data-help="t-save" title="Записва името, отметките, държавите, „За интервю“, активността и подредбата на този ред">Запиши реда</button></td>
   </tr>
   {% endfor %}
   </tbody>
@@ -35,14 +36,14 @@
     <li>Качете файла тук. Програмата проверява всяко поле и показва грешките, преди да запише бланката.</li>
   </ol>
   <form method="post" action="{{ url_for('template_upload') }}" enctype="multipart/form-data" class="grid-form">
-    <div class="field"><label for="u-file">Word файл с полета (.docx)</label><input type="file" id="u-file" name="file" accept=".docx" required></div>
-    <div class="field"><label for="u-name">Име на бланката</label><input id="u-name" name="name" placeholder="напр. Трудов договор"><p class="help">Така ще се казват PDF файловете. Празно = името на файла.</p></div>
+    <div class="field"><label for="u-file">Word файл с полета (.docx)</label><input type="file" id="u-file" name="file" accept=".docx" required data-help="u-file" title="Word файл (.docx) с полета"></div>
+    <div class="field"><label for="u-name">Име на бланката</label><input id="u-name" name="name" placeholder="напр. Трудов договор" data-help="u-name" title="Името на бланката и на генерираните файлове"><p class="help">Така ще се казват генерираните файлове (Word и PDF), заедно с името на работника. Празно = името на файла; при замяна – старото име.</p></div>
     <div class="field"><label for="u-replace">Замени съществуваща</label>
-      <select id="u-replace" name="replace_id" title="Ако изберете бланка, новият файл я заменя за всички бъдещи документи. Старите PDF остават."><option value="">— не, нова бланка —</option>
+      <select id="u-replace" name="replace_id" data-help="u-replace" title="Ако изберете бланка, новият файл я заменя за всички бъдещи документи. Вече генерираните остават."><option value="">— не, нова бланка —</option>
       {% for r in rows %}<option value="{{ r.id }}">{{ r.name }}</option>{% endfor %}</select></div>
     <div class="field wide"><span class="label">Генерирай за видове случаи (само за нова бланка; при замяна отметките се запазват)</span>
-      {% for t in types %}<label class="check"><input type="checkbox" name="case_types" value="{{ t.id }}"> {{ t.name }}</label>{% endfor %}</div>
-    <div class="form-actions"><button class="btn primary" title="Проверява всяко поле във файла. Ако има грешка, показва я и не качва нищо.">Провери и качи бланката</button></div>
+      {% for t in types %}<label class="check"><input type="checkbox" name="case_types" value="{{ t.id }}" data-help="u-type" title="Новата бланка да се генерира за „{{ t.name }}“"> {{ t.name }}</label>{% endfor %}</div>
+    <div class="form-actions"><button class="btn primary" data-help="u-upload" title="Проверява всяко поле във файла. Ако има грешка, показва я и не качва нищо.">Провери и качи бланката</button></div>
   </form>
 </section>
 {% endblock %}

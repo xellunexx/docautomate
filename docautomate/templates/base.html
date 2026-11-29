@@ -9,47 +9,56 @@
 </head>
 <body>
 <header class="top">
-  <a class="brand" href="{{ url_for('home') }}" title="Начална страница: преглед и бърз старт"><span class="brand-mark" aria-hidden="true">D</span><span class="brand-text">Docautomate<small>Документи за чужденци</small></span></a>
+  <a class="brand" href="{{ url_for('home') }}" data-help="brand" title="Отваря таблото – началната страница"><span class="brand-mark" aria-hidden="true">D</span><span class="brand-text">Docautomate<small>Документи за чужденци</small></span></a>
+  {# the two programs on this address: on every page, signed in or not (also on the login page) #}
+  {% block apps %}
+  <div class="apps" role="group" aria-label="Програма">
+    <span class="app on" aria-current="page">Docautomate</span>
+    <a class="app" href="/portal/go/synchro" data-help="app-synchro" title="Отваря Synchro (офис: заявки, договори, счетоводство). Изборът се помни на това устройство. Обратно – с бутона „Docautomate“ в Synchro или от /portal">Synchro →</a>
+  </div>
+  {% endblock %}
+  <button type="button" class="help-btn" id="help-open" data-help="help" aria-label="Помощ" aria-expanded="false" title="За какво е тази страница и какво прави всеки бутон и поле. Разходка стъпка по стъпка и търсене"><span class="help-q" aria-hidden="true">?</span>Помощ</button>
   {% if current_user %}
   <nav aria-label="Главно меню">
     {% set ep = request.endpoint or '' %}
-    <a href="{{ url_for('home') }}" class="{{ 'on' if ep == 'home' }}"
-       title="Управленско табло: забавяния, работници по статус, изтичащо пребиваване и календар.">Табло</a>
-    <a href="{{ url_for('employers') }}" class="{{ 'on' if ep.startswith('employer') or ep == 'position' }}"
-       title="База Работодатели: фирмите, техните адреси, длъжности и документи.">База Работодатели</a>
-    <a href="{{ url_for('candidates') }}" class="{{ 'on' if ep.startswith('candidate') }}"
-       title="База Работници: лични и паспортни данни, работодател, тип виза и прикачени документи.">База Работници</a>
-    <a href="{{ url_for('schedule') }}" class="{{ 'on' if ep.startswith('schedule') }}"
-       title="Справки (График): статуси и дати на всички работници, оцветяване при забавяне.">Справки (График)</a>
-    <a href="{{ url_for('board') }}" class="{{ 'on' if ep == 'board' }}"
-       title="Изглед по статуси: колона за всеки статус с картите на работниците.">По статуси</a>
-    <a href="{{ url_for('reports_page') }}" class="{{ 'on' if ep == 'reports_page' }}"
-       title="Рапорти: забавяне, движение за седмицата, изтичащо пребиваване, време между етапите, справка за работодател.">Рапорти</a>
-    <a href="{{ url_for('cases') }}" class="{{ 'on' if ep.startswith('case') and ep != 'case_types' }}"
-       title="Случаи: оттук се генерират документите за работник при работодател.">Случаи</a>
-    <a href="{{ url_for('templates') }}" class="{{ 'on' if ep.startswith('template') or ep == 'placeholders' }}"
-       title="Бланки: Word файловете, от които се правят документите. Качване и избор за всеки вид случай.">Бланки</a>
+    <a href="{{ url_for('home') }}" data-help="nav-home" class="{{ 'on' if ep == 'home' }}"
+       title="{{ layout_help['nav-home'] }}">Табло</a>
+    <a href="{{ url_for('employers') }}" data-help="nav-employers" class="{{ 'on' if ep.startswith('employer') or ep == 'position' }}"
+       title="{{ layout_help['nav-employers'] }}">База Работодатели</a>
+    <a href="{{ url_for('candidates') }}" data-help="nav-candidates" class="{{ 'on' if ep.startswith('candidate') }}"
+       title="{{ layout_help['nav-candidates'] }}">База Работници</a>
+    <a href="{{ url_for('schedule') }}" data-help="nav-schedule" class="{{ 'on' if ep.startswith('schedule') }}"
+       title="{{ layout_help['nav-schedule'] }}">Справки (График)</a>
+    <a href="{{ url_for('board') }}" data-help="nav-board" class="{{ 'on' if ep == 'board' }}"
+       title="{{ layout_help['nav-board'] }}">По статуси</a>
+    <a href="{{ url_for('reports_page') }}" data-help="nav-reports" class="{{ 'on' if ep == 'reports_page' }}"
+       title="{{ layout_help['nav-reports'] }}">Рапорти</a>
+    <a href="{{ url_for('cases') }}" data-help="nav-cases" class="{{ 'on' if ep.startswith('case') and ep != 'case_types' }}"
+       title="{{ layout_help['nav-cases'] }}">Случаи</a>
+    <a href="{{ url_for('templates') }}" data-help="nav-templates" class="{{ 'on' if ep.startswith('template') or ep == 'placeholders' }}"
+       title="{{ layout_help['nav-templates'] }}">Бланки</a>
     <span class="sep">Настройки</span>
-    <a href="{{ url_for('case_types') }}" class="minor {{ 'on' if ep == 'case_types' }}"
-       title="Видове случаи: например 3 години, 3 месеца, удължаване. Видът избира кои бланки се генерират.">Видове случаи</a>
-    <a href="{{ url_for('countries') }}" class="minor {{ 'on' if ep == 'countries' }}"
-       title="Държави: имената на гражданството на български и руски, както влизат в документите.">Държави</a>
-    <a href="{{ url_for('import_page') }}" class="minor {{ 'on' if ep == 'import_page' }}"
-       title="Импорт: еднократно прехвърляне на кандидатите от Airtable.">Импорт</a>
+    <a href="{{ url_for('agency') }}" data-help="nav-agency" class="minor {{ 'on' if ep == 'agency' }}"
+       title="{{ layout_help['nav-agency'] }}">Консултант</a>
+    <a href="{{ url_for('case_types') }}" data-help="nav-case-types" class="minor {{ 'on' if ep == 'case_types' }}"
+       title="{{ layout_help['nav-case-types'] }}">Видове случаи</a>
+    <a href="{{ url_for('countries') }}" data-help="nav-countries" class="minor {{ 'on' if ep == 'countries' }}"
+       title="{{ layout_help['nav-countries'] }}">Държави</a>
+    <a href="{{ url_for('import_page') }}" data-help="nav-import" class="minor {{ 'on' if ep == 'import_page' }}"
+       title="{{ layout_help['nav-import'] }}">Импорт</a>
     {% if current_user.is_super %}
-    <a href="{{ url_for('users') }}" class="minor {{ 'on' if ep == 'users' }}"
-       title="Потребители: кой има достъп, супер юзъри, нови пароли. Само за супер юзър.">Потребители</a>
-    <a href="{{ url_for('mail_settings') }}" class="minor {{ 'on' if ep == 'mail_settings' }}"
-       title="Имейл рапорти: пощата, от която програмата праща рапортите, и часът. Само за супер юзър.">Имейл рапорти</a>
-    <a href="{{ url_for('history') }}" class="minor {{ 'on' if ep == 'history' }}"
-       title="История на промените: кой, кога и какво е променил. Само за супер юзър.">История на промените</a>
+    <a href="{{ url_for('users') }}" data-help="nav-users" class="minor {{ 'on' if ep == 'users' }}"
+       title="{{ layout_help['nav-users'] }}">Потребители</a>
+    <a href="{{ url_for('mail_settings') }}" data-help="nav-mail" class="minor {{ 'on' if ep == 'mail_settings' }}"
+       title="{{ layout_help['nav-mail'] }}">Имейл рапорти</a>
+    <a href="{{ url_for('history') }}" data-help="nav-history" class="minor {{ 'on' if ep == 'history' }}"
+       title="{{ layout_help['nav-history'] }}">История на промените</a>
     {% endif %}
   </nav>
   <div class="who">
     <span title="Влезли сте като този потребител">{{ current_user.full_name or current_user.username }}{% if current_user.is_super %} · супер юзър{% endif %}</span>
-    <a href="{{ url_for('account') }}" title="Смяна на собствената парола">парола</a>
-    <a href="/portal" title="Избор между Docautomate и Synchro (офис: заявки, договори, счетоводство)">смени</a>
-    <form method="post" action="{{ url_for('logout') }}" class="inline"><button class="btn link" title="Излиза от програмата на този компютър">изход</button></form>
+    <a href="{{ url_for('account') }}" data-help="account" title="Смяна на собствената ви парола">парола</a>
+    <form method="post" action="{{ url_for('logout') }}" class="inline"><button class="btn link" data-help="logout" title="Излиза от програмата в този браузър">изход</button></form>
   </div>
   {% endif %}
 </header>
@@ -60,5 +69,7 @@
   {% block body %}{% endblock %}
 </main>
 {% block scripts %}{% endblock %}
+<script id="help-data" type="application/json">{{ help_data|tojson }}</script>
+<script src="{{ url_for('static', filename='help.js') }}"></script>
 </body>
 </html>

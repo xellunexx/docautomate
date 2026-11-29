@@ -45,10 +45,20 @@ def synchro_url() -> str:
     return os.environ.get("SYNCHRO_URL", "http://127.0.0.1:4810").rstrip("/")
 
 
+def portal_hosts() -> set[str]:
+    """Public addresses served by a web server on this machine (e.g. Caddy): PORTAL_HOSTS=a.example,b.example"""
+    return {h.strip().lower() for h in os.environ.get("PORTAL_HOSTS", "").split(",") if h.strip()}
+
+
 def via_tunnel() -> bool:
-    """Cloudflare marks every request it forwards; the tunnel connects from this machine."""
-    return bool(request.headers.get("Cf-Connecting-Ip") or request.headers.get("Cf-Ray")) and \
-        (request.remote_addr or "").startswith(("127.", "::1", "::ffff:127."))
+    """Opened from the internet: through the Cloudflare tunnel (Cloudflare marks every request), or through a
+    web server on this machine for one of the public addresses in PORTAL_HOSTS. Both connect from this machine,
+    so a browser on the network cannot fake it."""
+    if not (request.remote_addr or "").startswith(("127.", "::1", "::ffff:127.")):
+        return False
+    if request.headers.get("Cf-Connecting-Ip") or request.headers.get("Cf-Ray"):
+        return True
+    return (request.host or "").split(":")[0].lower() in portal_hosts()
 
 
 def synchro_alive(timeout: float = 0.8) -> bool:
@@ -96,7 +106,11 @@ def proxy() -> Response:
             upstream = e
         data = upstream.read()
     except (urllib.error.URLError, http.client.HTTPException, OSError):  # incl. a cut-off body or a read timeout
-        return make_response(render_template("portal_down.html", url=synchro_url()), 502)
+        # 503, not 502: Cloudflare replaces an origin's 502 with its own "Bad gateway / Host Error" page,
+        # so the visitor would never see this page or its way back to Docautomate.
+        resp = make_response(render_template("portal_down.html", url=synchro_url()), 503)
+        resp.headers["Retry-After"] = "60"
+        return resp
     finally:
         if upstream is not None:
             upstream.close()

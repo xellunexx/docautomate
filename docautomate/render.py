@@ -1,8 +1,10 @@
 """Word template checking, filling and PDF conversion."""
 from __future__ import annotations
 
+import logging
 import os
 import platform
+import re
 import shutil
 import subprocess
 import tempfile
@@ -16,7 +18,9 @@ from docxtpl import DocxTemplate
 
 from .context import PLACEHOLDERS, sample_context
 
-TOP_LEVEL = {"candidate", "employer", "position", "case", "today"}
+log = logging.getLogger(__name__)
+
+TOP_LEVEL = {"candidate", "employer", "position", "case", "today", "agency"}
 _XML_PARTS = ("word/document.xml", "word/header", "word/footer")
 
 
@@ -162,7 +166,97 @@ def converter_name() -> str | None:
     return None
 
 
+FURNITURE_BAND = 0.09   # top and bottom share of the page where headers, footers and page numbers sit
+# The only text a page may hold and still count as blank: a page number ("6", "- 6 -", "6/7", "Стр. 6 от 7").
+PAGE_NUMBER_ONLY = re.compile(r"^\s*(?:(?:стр\.?|страница|page)\s*)?[-–—\s]*\d+(?:\s*(?:/|от|of)\s*\d+)?[-–—\s]*$",
+                              re.IGNORECASE)
+
+
+def _objects(page):
+    """(is_text, (left, bottom, right, top)) for every object on the page; bounds None when unknown."""
+    import ctypes
+    import pypdfium2.raw as raw
+    out = []
+    for i in range(raw.FPDFPage_CountObjects(page.raw)):
+        obj = raw.FPDFPage_GetObject(page.raw, i)
+        lo, b, r, t = (ctypes.c_float() for _ in range(4))
+        ok = raw.FPDFPageObj_GetBounds(obj, lo, b, r, t)
+        kind = raw.FPDFPageObj_GetType(obj)
+        out.append((kind == raw.FPDF_PAGEOBJ_TEXT, kind,
+                    (lo.value, b.value, r.value, t.value) if ok else None))
+    return out
+
+
+def _page_is_blank(page, previous=None, number=None) -> bool:
+    """Nothing but page furniture, positively identified:
+    - text: at most a page number that IS this page's number (a "2026" in the footer is not), and only
+      inside the header or footer band;
+    - a drawing or image: inside the band AND repeated (same kind, same place) on the previous page (a letterhead
+      logo or footer line is on every page; a signature or a stamp is not).
+    Anything else keeps the page."""
+    textpage = page.get_textpage()
+    try:
+        text = textpage.get_text_range()
+    finally:
+        textpage.close()
+    if text.strip():
+        m = PAGE_NUMBER_ONLY.match(text)
+        if not m or number is None or int(re.search(r"\d+", text).group()) != number:
+            return False
+    _, height = page.get_size()
+    top, bottom = height * (1 - FURNITURE_BAND), height * FURNITURE_BAND
+    in_band = lambda bx: bx[1] >= top or bx[3] <= bottom
+    before = [(k, bx) for is_text, k, bx in (_objects(previous) if previous is not None else [])
+              if not is_text and bx]
+    for is_text, kind, bx in _objects(page):
+        if bx is None or not in_band(bx):
+            return False                      # cannot place it, or it sits in the body of the page
+        if not is_text and not any(k == kind and all(abs(a - c) <= 1 for a, c in zip(bx, o)) for k, o in before):
+            return False                      # a drawing/image that the page before does not repeat
+    return True
+
+
+def trim_trailing_blank_pages(pdf: Path) -> int:
+    """Remove empty pages at the END of a PDF. A converter may push the last empty paragraph of a
+    document (Word always keeps one after a final table) onto a page of its own when its fonts measure a
+    little differently from Word's. Blank pages inside the document are left alone; the first page is
+    never removed. Returns how many pages were removed."""
+    try:
+        import pypdfium2 as pdfium
+    except ImportError:          # optional dependency (requirements-ocr.txt): leave the PDF as it is
+        return 0
+    doc = pdfium.PdfDocument(str(pdf))
+    removed = 0
+    try:
+        while len(doc) > 1 and _page_is_blank(doc[len(doc) - 1], doc[len(doc) - 2], len(doc)):
+            doc.del_page(len(doc) - 1)
+            removed += 1
+        if removed:
+            tmp = pdf.with_suffix(".trim.pdf")
+            doc.save(str(tmp))
+    finally:
+        doc.close()
+    if removed:
+        tmp.replace(pdf)
+    return removed
+
+
 def to_pdf(docx_files: list[Path], outdir: Path) -> dict[Path, Path]:
+    """Convert .docx files to PDF (see _convert), then drop blank pages a converter adds at the end."""
+    result = _convert(docx_files, outdir)
+    for pdf in result.values():
+        try:
+            trim_trailing_blank_pages(pdf)
+        except Exception as exc:  # noqa: BLE001 - trimming is cosmetic: keep the converted PDF as it is
+            log.warning("could not trim blank pages of %s: %s", pdf.name, exc)
+            try:
+                pdf.with_suffix(".trim.pdf").unlink(missing_ok=True)
+            except OSError as exc2:   # e.g. still locked: a stray temp file must not lose the PDFs
+                log.warning("could not remove %s: %s", pdf.with_suffix(".trim.pdf").name, exc2)
+    return result
+
+
+def _convert(docx_files: list[Path], outdir: Path) -> dict[Path, Path]:
     """Convert .docx files to PDF. Returns {docx: pdf} for every file that converted (may be partial;
     the caller reports the missing ones). Raises PdfConverterMissing, or RuntimeError if nothing converted."""
     outdir.mkdir(parents=True, exist_ok=True)
