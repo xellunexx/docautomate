@@ -10,3 +10,5 @@ anthropic>=2.14,<3
 # Справки (График): Excel and PDF export
 xlsxwriter>=3.2,<4
 reportlab>=4.4,<5
+# PDF: remove blank pages a converter adds at the end (also used for reading passport scans)
+pypdfium2>=4

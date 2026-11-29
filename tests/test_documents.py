@@ -216,3 +216,33 @@ def test_bg_en_contract_names_english_in_both_halves(tmp_path):
     bg, en = "\n".join(p.text for p in left.paragraphs), "\n".join(p.text for p in right.paragraphs)
     assert "на български и английски език" in bg and "руски" not in bg
     assert "Bulgarian and English" in en and "Republic of Uzbekistan" in en
+
+
+def _pdf(path, pages):
+    """pages: list of 'text' | 'blank' | 'line' (a drawn line, no text)."""
+    from reportlab.pdfgen import canvas
+    c = canvas.Canvas(str(path))
+    for kind in pages:
+        if kind == "text":
+            c.drawString(72, 720, "Page with text")
+        elif kind == "line":
+            c.line(72, 700, 300, 700)
+        elif kind == "number":                # only a page number in the footer
+            c.drawString(290, 30, str(c.getPageNumber()))
+        c.showPage()
+    c.save()
+    return path
+
+
+def test_blank_pages_at_the_end_are_removed_but_not_inside(tmp_path):
+    import pypdfium2 as pdfium
+    end = _pdf(tmp_path / "end.pdf", ["text", "text", "blank", "blank"])
+    assert render.trim_trailing_blank_pages(end) == 2 and len(pdfium.PdfDocument(str(end))) == 2
+    inside = _pdf(tmp_path / "inside.pdf", ["text", "blank", "text"])
+    assert render.trim_trailing_blank_pages(inside) == 0 and len(pdfium.PdfDocument(str(inside))) == 3
+    drawn = _pdf(tmp_path / "drawn.pdf", ["text", "line"])          # a page with only a drawing is not blank
+    assert render.trim_trailing_blank_pages(drawn) == 0 and len(pdfium.PdfDocument(str(drawn))) == 2
+    numbered = _pdf(tmp_path / "numbered.pdf", ["text", "number"])   # empty except its footer page number
+    assert render.trim_trailing_blank_pages(numbered) == 1 and len(pdfium.PdfDocument(str(numbered))) == 1
+    only = _pdf(tmp_path / "only.pdf", ["blank"])                    # the first page is never removed
+    assert render.trim_trailing_blank_pages(only) == 0 and len(pdfium.PdfDocument(str(only))) == 1

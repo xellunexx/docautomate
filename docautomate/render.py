@@ -162,7 +162,60 @@ def converter_name() -> str | None:
     return None
 
 
+FURNITURE_BAND = 0.09   # top and bottom share of the page where headers, footers and page numbers sit
+
+
+def _page_is_blank(page) -> bool:
+    """Nothing in the body of the page: every object (text, image, line) lies in the header or footer band,
+    e.g. only the page number. An empty page that still prints "6" in its footer counts as blank."""
+    import ctypes
+    import pypdfium2.raw as raw
+    _, height = page.get_size()
+    top, bottom = height * (1 - FURNITURE_BAND), height * FURNITURE_BAND
+    for i in range(raw.FPDFPage_CountObjects(page.raw)):
+        obj = raw.FPDFPage_GetObject(page.raw, i)
+        lo, b, r, t = (ctypes.c_float() for _ in range(4))
+        if not raw.FPDFPageObj_GetBounds(obj, lo, b, r, t):
+            return False                      # cannot place it: treat as content
+        if b.value < top and t.value > bottom:
+            return False                      # reaches into the body of the page
+    return True
+
+
+def trim_trailing_blank_pages(pdf: Path) -> int:
+    """Remove empty pages at the END of a PDF. A converter may push the last empty paragraph of a
+    document (Word always keeps one after a final table) onto a page of its own when its fonts measure a
+    little differently from Word's. Blank pages inside the document are left alone; the first page is
+    never removed. Returns how many pages were removed."""
+    try:
+        import pypdfium2 as pdfium
+    except ImportError:          # optional dependency (requirements-ocr.txt): leave the PDF as it is
+        return 0
+    doc = pdfium.PdfDocument(str(pdf))
+    removed = 0
+    try:
+        while len(doc) > 1 and _page_is_blank(doc[len(doc) - 1]):
+            doc.del_page(len(doc) - 1)
+            removed += 1
+        if removed:
+            tmp = pdf.with_suffix(".trim.pdf")
+            doc.save(str(tmp))
+    finally:
+        doc.close()
+    if removed:
+        tmp.replace(pdf)
+    return removed
+
+
 def to_pdf(docx_files: list[Path], outdir: Path) -> dict[Path, Path]:
+    """Convert .docx files to PDF (see _convert), then drop blank pages a converter adds at the end."""
+    result = _convert(docx_files, outdir)
+    for pdf in result.values():
+        trim_trailing_blank_pages(pdf)
+    return result
+
+
+def _convert(docx_files: list[Path], outdir: Path) -> dict[Path, Path]:
     """Convert .docx files to PDF. Returns {docx: pdf} for every file that converted (may be partial;
     the caller reports the missing ones). Raises PdfConverterMissing, or RuntimeError if nothing converted."""
     outdir.mkdir(parents=True, exist_ok=True)
