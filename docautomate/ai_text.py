@@ -253,7 +253,7 @@ def _ai_reason(exc: Exception) -> str:
     except ImportError:  # pragma: no cover
         return str(exc)
     if isinstance(exc, anthropic.AuthenticationError):
-        return "ключът за AI не е приет (проверете ANTHROPIC_API_KEY в .env)"
+        return "AI не приема ключа – обърнете се към супер юзъра"
     if isinstance(exc, anthropic.RateLimitError):
         return "AI е претоварен, опитайте след минута"
     if isinstance(exc, anthropic.APIConnectionError):
@@ -294,7 +294,7 @@ def draft(kind: str, pos: dict, emp: dict, hint: str = "", client=None,
         except Exception as exc:  # any AI failure falls back to the templates
             warnings.append(f"AI не успя ({_ai_reason(exc)}). Текстът е от готови изречения.")
     elif api_key():
-        warnings.append("Пакетът за AI не е инсталиран. Пуснете start.bat отново. Текстът е от готови изречения.")
+        warnings.append("Пакетът за AI не е инсталиран на сървъра. Текстът е от готови изречения.")
     if kind == "dh":
         return Draft(template_dh(pos, emp), "template", warnings)
     return Draft({kind: template_obosnovka(pos, emp, extension, recruitment_confirmed, hint)}, "template", warnings)

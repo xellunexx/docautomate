@@ -281,6 +281,14 @@ CREATE TABLE IF NOT EXISTS sync_state (
 );
 CREATE INDEX IF NOT EXISTS ix_sync_state_candidate ON sync_state(candidate_id);
 
+-- Airtable records whose worker was deleted HERE: reading Airtable skips them, so a deleted worker does
+-- not come back as a new one (Airtable itself is never written to).
+CREATE TABLE IF NOT EXISTS sync_deleted (
+    airtable_id TEXT PRIMARY KEY,
+    label TEXT NOT NULL DEFAULT '',
+    deleted_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+
 CREATE TABLE IF NOT EXISTS sync_log (
     id INTEGER PRIMARY KEY,
     ts TEXT NOT NULL DEFAULT (datetime('now','localtime')),
@@ -447,6 +455,11 @@ END;
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
     _migrate(conn)
+    # a worker deleted before sync_deleted existed left an Airtable link pointing at nobody: treat it as
+    # deleted here, so reading Airtable does not create the worker again
+    conn.execute("INSERT OR IGNORE INTO sync_deleted (airtable_id, label) SELECT airtable_id, '(изтрит по-рано)'"
+                 " FROM sync_state WHERE candidate_id NOT IN (SELECT id FROM candidate)")
+    conn.execute("DELETE FROM sync_state WHERE candidate_id NOT IN (SELECT id FROM candidate)")
     for iso3, name, official, ru_gen, ru_instr, aliases in COUNTRIES:
         conn.execute(
             "INSERT OR IGNORE INTO country (iso3, name, name_official, name_ru_gen, name_ru_instr, aliases)"

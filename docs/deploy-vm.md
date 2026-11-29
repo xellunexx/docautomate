@@ -44,9 +44,13 @@ WorkingDirectory=/opt/docautomate/app
 Environment=HOME=/opt/docautomate
 Environment=PORTAL_HOSTS=staffconsult.tenderops.io
 Environment=SYNCHRO_URL=http://127.0.0.1:4810
+Environment=TZ=Europe/Sofia
 ExecStart=/opt/docautomate/app/.venv/bin/python -m docautomate --no-browser --host 127.0.0.1 --port 5000
 Restart=on-failure
 ```
+
+`TZ=Europe/Sofia`: the server clock is UTC, but the program counts days, delays, „today“ and the e-mail send
+hour in Bulgarian time, and SQLite's `localtime` stamps (history, status history) follow `TZ` too.
 
 `/etc/systemd/system/docautomate-synchro.service`:
 

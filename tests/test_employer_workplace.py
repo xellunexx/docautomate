@@ -54,3 +54,52 @@ def test_a_case_document_gets_the_employer_workplace(client, app):
     assert ctx["position"]["workplace"] == ctx["employer"]["workplace"] == "гр. Варна, обект 3"
     assert ctx["employer"]["address"] == "гр. София, ул. Тестова 1"
     conn.close()
+
+
+WORKER = {"name_cyr": "Тестова Анна", "name_lat": "Testova Anna", "gender": "F", "birth_date": "05.06.1990",
+          "birth_place": "Tashkent", "passport_no": "XX1234567", "passport_issue_date": "01.02.2020",
+          "passport_expiry": "31.01.2030"}
+
+
+def _db(app):
+    from pathlib import Path
+    from docautomate.db import connect
+    return connect(Path(app.config["DATABASE"]))
+
+
+def test_an_address_removed_at_the_employer_stays_with_the_worker_until_changed(client, app):
+    """Bug found in the UI-text audit: after „махни“ at the employer, the worker's list had no such option,
+    so the next „Запиши работника“ silently emptied the address."""
+    from test_app import _employer, _id_from
+    eid = _id_from(client.post("/employers/new", data={**_employer("ОБЕКТИ ЕООД"), "addresses": ["Обект А", "Обект Б"]}))
+    uzb = _db(app).execute("SELECT id FROM country WHERE iso3='UZB'").fetchone()[0]
+    worker = {**WORKER, "citizenship_id": str(uzb), "employer_id": str(eid), "workplace_address": "Обект А"}
+    cid = _id_from(client.post("/candidates/new", data=worker))
+    client.post(f"/employers/{eid}", data={**_employer("ОБЕКТИ ЕООД"), "addresses": ["Обект Б"]})
+    page = client.get(f"/candidates/{cid}").get_data(as_text=True)
+    assert "Обект А (вече не е в адресите на работодателя)" in page
+    assert client.post(f"/candidates/{cid}", data=worker).status_code == 302          # saved unchanged
+    assert _db(app).execute("SELECT workplace_address FROM candidate WHERE id=?", (cid,)).fetchone()[0] == "Обект А"
+    r = client.post(f"/candidates/{cid}", data={**worker, "workplace_address": "Обект В"})
+    assert "не е от адресите на избрания работодател" in r.get_data(as_text=True)    # a new foreign address: no
+
+
+def test_an_inactive_responsible_user_stays_until_changed(client, app):
+    """Bug found in the UI-text audit: a deactivated user was missing from the list, so saving the
+    profile's График cleared the worker's Отговорник."""
+    from conftest import make_user
+    from test_app import _setup_case
+    eid, pid, cid, case_id = _setup_case(client, app)
+    make_user(app, "ivana", "Ивана Колева")
+    make_user(app, "petar", "Петър Петров")
+    conn = _db(app)
+    ivana, petar = (conn.execute("SELECT id FROM app_user WHERE username=?", (u,)).fetchone()[0] for u in ("ivana", "petar"))
+    assert client.post(f"/schedule/{cid}", json={"assigned_user_id": ivana}).json["ok"]
+    conn.execute("UPDATE app_user SET is_active=0 WHERE id IN (?,?)", (ivana, petar))
+    conn.commit()
+    page = client.get(f"/candidates/{cid}").get_data(as_text=True)
+    assert "Ивана Колева (неактивен)" in page
+    r = client.post(f"/schedule/{cid}", data={"assigned_user_id": str(ivana), "status": "Нов"})
+    assert r.status_code in (200, 302)
+    assert conn.execute("SELECT assigned_user_id FROM candidate WHERE id=?", (cid,)).fetchone()[0] == ivana
+    assert not client.post(f"/schedule/{cid}", json={"assigned_user_id": petar}).json["ok"]   # newly chosen: no

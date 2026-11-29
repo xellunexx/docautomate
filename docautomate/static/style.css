@@ -486,6 +486,7 @@ td.run-cell { white-space: nowrap; } td.run-cell form { display: block; margin-t
 .agrid-wrap { overflow: auto; max-height: calc(100vh - 240px); border: 1px solid var(--line);
   border-radius: var(--r-sm); background: var(--surface); }
 .agrid { border-collapse: separate; border-spacing: 0; font-size: .83rem; min-width: 100%; }
+.agrid tr.search-miss { display: none; }
 .agrid th, .agrid td { border-right: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft);
   padding: 0 8px; height: 34px; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 .agrid th { position: sticky; top: 0; z-index: 3; background: var(--sunken); font-weight: 600; font-size: .78rem;
@@ -549,3 +550,47 @@ details.extra-fields .grid-form.inner { margin-top: 10px; }
 .agrid select.pill-sel { width: auto; min-width: 0; height: auto; padding: 2px 24px 2px 10px; font-weight: 500; }
 .agrid td[data-col="name_cyr"] a, .agrid td[data-col="ref"] a { text-decoration: none; }
 .agrid td[data-col="name_cyr"] a:hover, .agrid td[data-col="ref"] a:hover { text-decoration: underline; }
+
+/* ---------------------------------------------------------------- Помощ (static/help.js) */
+.help-btn { margin: 0 4px; padding: 8px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,.14);
+  background: rgba(255,255,255,.04); color: #fff; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.help-btn:hover { background: rgba(255,255,255,.1); }
+.help-btn .help-q { display: inline-grid; place-items: center; width: 20px; height: 20px; margin-right: 8px;
+  border-radius: 50%; background: var(--accent); font-size: .8rem; }
+.help-hint { margin: 6px 4px 0; padding: 8px 10px; border-radius: 8px; background: var(--accent-soft); color: var(--ink);
+  font-size: .82rem; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.help-x { border: 0; background: transparent; color: inherit; font-size: 1rem; cursor: pointer; padding: 2px 6px; line-height: 1; }
+.help-panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(420px, 100vw); z-index: 60; overflow-y: auto;
+  background: var(--surface); border-left: 1px solid var(--line); box-shadow: -12px 0 32px rgba(15,27,45,.12);
+  padding: 16px 20px 32px; font-size: .92rem; }
+.help-panel h2 { margin: 6px 0 6px; font-size: 1.15rem; }
+.help-panel-head { display: flex; justify-content: space-between; align-items: center; color: var(--muted); }
+.help-sub { margin: 18px 0 6px; font-size: .74rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.help-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.help-panel input[type=search] { width: 100%; }
+.help-steps { margin: 4px 0 0; padding-left: 20px; }
+.help-steps li { margin: 2px 0; }
+.help-list dt { font-weight: 700; margin-top: 10px; }
+.help-list dd { margin: 2px 0 0; color: var(--ink-2); }
+.help-hit { border-top: 1px solid var(--line-soft); padding: 8px 0; }
+.help-hit-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.help-hit-page { font-size: .74rem; color: var(--muted); }
+.help-more { margin-top: 14px; }
+.help-hub-link { display: inline-block; margin-top: 20px; }
+.help-dim { position: fixed; inset: 0; z-index: 70; background: rgba(15,27,45,.45); }
+.help-dim.clear { background: transparent; }
+.help-ring { position: fixed; z-index: 71; border-radius: 10px; pointer-events: none;
+  box-shadow: 0 0 0 9999px rgba(15,27,45,.45), 0 0 0 3px #7d93f0, 0 0 18px 4px rgba(125,147,240,.6);
+  transition: left .18s, top .18s, width .18s, height .18s; }
+.help-card { position: fixed; z-index: 72; width: min(360px, calc(100vw - 24px)); background: var(--surface);
+  border-radius: 14px; padding: 14px 16px; box-shadow: 0 18px 48px rgba(15,27,45,.28); font-size: .92rem; }
+.help-card-head { display: flex; justify-content: space-between; align-items: center; }
+.help-kicker { font-size: .7rem; font-weight: 700; letter-spacing: .05em; color: var(--accent); }
+.help-card-title { margin: 4px 0 6px; font-size: 1.02rem; }
+.help-card-body { margin: 0 0 6px; color: var(--ink-2); line-height: 1.5; }
+.help-card-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 10px; }
+.help-count { font-size: .78rem; color: var(--muted); }
+.help-nav { display: flex; gap: 6px; }
+body.help-pick, body.help-pick * { cursor: help !important; }
+.help-pick-hover { outline: 2px dashed #7d93f0 !important; outline-offset: 2px; }
+@media print { .help-btn, .help-hint, .help-panel, .help-card, .help-ring, .help-dim { display: none !important; } }

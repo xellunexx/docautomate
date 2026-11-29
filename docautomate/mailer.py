@@ -41,10 +41,12 @@ FIELDS = (
     ("smtp_security", "Защита", "ssl или starttls"),
     ("smtp_user", "Потребител", "обикновено целият имейл адрес"),
     ("smtp_password", "Парола", "за Gmail: „парола за приложение“"),
-    ("mail_from", "От адрес", "адресът, от който излизат рапортите"),
-    ("mail_extra", "Допълнителни получатели", "със запетая; супер юзърите с имейл получават винаги"),
-    ("send_hour", "Час на изпращане", "0–23, българско време"),
-    ("base_url", "Адрес на програмата за линковете", "напр. http://127.0.0.1:5000 или Cloudflare линка"),
+    ("mail_from", "Адрес на подателя", "адресът, от който излизат рапортите"),
+    ("mail_extra", "Допълнителни получатели", "Имейли, разделени със запетая. Супер юзърите с имейл получават рапортите винаги"),
+    ("send_hour", "Час на изпращане", "0–23, българско време. Рапортите тръгват в началото на този час"),
+    ("base_url", "Адрес на програмата (за връзките в писмата)",
+     "Адресът, на който колегите отварят програмата, напр. https://staffconsult.tenderops.io. Празно = публичният "
+     "адрес на сървъра. Без верен адрес връзките в писмата не се отварят"),
 )
 DEFAULTS = {"smtp_port": "465", "smtp_security": "ssl", "send_hour": "8", "base_url": "http://127.0.0.1:5000"}
 # Values the office can keep in the local .env instead of the screen (the password stays out of the
@@ -60,6 +62,11 @@ def init(conn) -> None:
 
 def settings(conn) -> dict:
     out = dict(DEFAULTS)
+    # on the server the program has a public address (PORTAL_HOSTS, the same one the portal uses): the links
+    # in the e-mails point there unless a different address is saved; 127.0.0.1 works only on that computer
+    public = next((h.strip() for h in os.environ.get("PORTAL_HOSTS", "").split(",") if h.strip()), "")
+    if public:
+        out["base_url"] = "https://" + public
     for key, name in ENV.items():
         value = os.environ.get("DOCAUTOMATE_" + name, "").strip()
         if value:

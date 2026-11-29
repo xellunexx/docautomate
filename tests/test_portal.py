@@ -106,7 +106,7 @@ def test_choosing_synchro_passes_everything_on(app, synchro):
 def test_synchro_down_shows_a_way_back(app, monkeypatch):
     monkeypatch.setenv("SYNCHRO_URL", "http://127.0.0.1:9")
     c = app.test_client()
-    assert "не работи" in c.get("/portal").get_data(as_text=True)
+    assert "не отговаря" in c.get("/portal").get_data(as_text=True)
     c.get("/portal/go/synchro")
     r = c.get("/")
     assert r.status_code == 503 and "/portal/go/docautomate" in r.get_data(as_text=True)

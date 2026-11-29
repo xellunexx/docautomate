@@ -211,9 +211,24 @@ def _fit_to_employer(conn, cid, title):
         apply_remote(conn, cid, "workplace_address", "")
 
 
+def forget_deleted(conn, cid, label=""):
+    """The worker is being deleted here: remember every Airtable record linked to them, so the next read
+    does not create them again, and drop their snapshots (nothing is sent to Airtable)."""
+    aids = {r["airtable_id"] for r in conn.execute("SELECT airtable_id FROM sync_state WHERE candidate_id=?", (cid,))}
+    own = conn.execute("SELECT airtable_id FROM candidate WHERE id=?", (cid,)).fetchone()
+    if own and own["airtable_id"]:
+        aids.add(own["airtable_id"])
+    for aid in aids:
+        conn.execute("INSERT OR IGNORE INTO sync_deleted (airtable_id, label) VALUES (?,?)", (aid, label))
+    conn.execute("DELETE FROM sync_state WHERE candidate_id=?", (cid,))
+    return len(aids)
+
+
 def _pull_record(conn, rec, stats):
     """Merge one Airtable record into the local database."""
     aid = rec["_id"]
+    if conn.execute("SELECT 1 FROM sync_deleted WHERE airtable_id=?", (aid,)).fetchone():
+        return  # the worker was deleted here on purpose: reading Airtable does not bring them back
     remote = {a: _norm(rec.get(a)) for a in SYNCED}
     cand = conn.execute("SELECT * FROM candidate WHERE airtable_id=?", (aid,)).fetchone()
     if cand is None:

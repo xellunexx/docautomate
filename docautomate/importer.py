@@ -90,23 +90,23 @@ class ImportStats:
 
     def summary(self) -> str:
         lines = [
-            f"Кандидати: {self.candidates_new} нови, {self.candidates_updated} допълнени, "
+            f"Работници: {self.candidates_new} нови, {self.candidates_updated} допълнени, "
             f"{self.candidates_unchanged} без промяна",
-            f"Работодатели: {self.employers_new} нови; позиции: {self.positions_new} нови; "
+            f"Работодатели: {self.employers_new} нови; длъжности: {self.positions_new} нови; "
             f"случаи: {self.cases_new} нови",
         ]
         if self.countries_unmatched:
-            lines.append("Неразпознати държави (оправете ги в „Държави“): " +
+            lines.append("Неразпознати държави (поправете ги в меню „Държави“): " +
                          ", ".join(f"{k} ({v})" for k, v in self.countries_unmatched.items()))
         if self.skipped:
             lines.append(f"Пропуснати записи: {len(self.skipped)}")
             lines += [f"  - {s}" for s in self.skipped[:20]]
         if self.visa_unknown:
-            lines.append("Тип виза, който го няма в заданието (профилът остава без тип виза,"
+            lines.append("Непознат тип виза (профилът остава без тип виза,"
                          " текстът е в „Бележки“): " +
                          ", ".join(f"{k} ({v})" for k, v in self.visa_unknown.items()))
         if self.status_unknown:
-            lines.append("Статус, който го няма в програмата (записан е „Нов“, текстът е в „Бележки“): " +
+            lines.append("Непознат статус (записан е „Нов“, текстът е в „Бележки“): " +
                          ", ".join(f"{k} ({v})" for k, v in self.status_unknown.items()))
         if self.latin_with_cyrillic:
             lines.append(f"Име на латиница с букви на кирилица: {len(self.latin_with_cyrillic)}")
@@ -129,8 +129,9 @@ class ImportNeedsMapping(Exception):
         self.suggestions = suggestions
         pairs = "; ".join(f"„{k}“ ~ " + " / ".join(f"„{n}“ (№ {i})" for i, n in v)
                           for k, v in suggestions.items())
-        super().__init__("Имена на работодатели, които приличат на съществуващи – решете за всяко"
-                         " (същата фирма или нова) във файл за съответствие и пуснете отново: " + pairs)
+        super().__init__("Нищо не е записано: някои работодатели във файла приличат на вече въведени, а програмата "
+                         "не гадае дали са същите. Обърнете се към супер юзъра – той решава за всеки (същата "
+                         "фирма или нова) с файл за съответствие. Прилики: " + pairs)
 
 
 # ---------------------------------------------------------------- sources

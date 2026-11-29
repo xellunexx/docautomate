@@ -302,3 +302,21 @@ def test_mapped_employer_id_wins_over_a_same_key_twin(tmp_path):
         assert conn.execute("SELECT employer_id FROM candidate WHERE airtable_id='recT'").fetchone()[0] == chosen
     finally:
         airtable_sync.load_employer_aliases(conn, {})
+
+
+def test_a_worker_deleted_here_does_not_come_back_from_airtable(app, client):
+    """Bug found in the UI-text audit: deleting a worker left the Airtable link behind, so the next read
+    created the worker again (without cases or files)."""
+    from pathlib import Path
+    conn = connect(Path(app.config["DATABASE"]))
+    cid = conn.execute("INSERT INTO candidate (name_cyr, passport_no, airtable_id) VALUES ('Изтрит', 'DD1', 'recDel')"
+                       ).lastrowid
+    airtable_sync._save_snapshot(conn, "recDel", cid, {"Име": "Изтрит"})
+    airtable_sync._save_snapshot(conn, "recDelTwin", cid, {"Име": "Изтрит"})   # same person twice in Airtable
+    conn.commit()
+    assert client.post(f"/candidates/{cid}/delete").status_code == 302
+    for aid in ("recDel", "recDelTwin"):
+        airtable_sync._pull_record(conn, {"_id": aid, "Име": "Изтрит", "Номер паспорт": "DD1"}, _stats())
+    conn.commit()
+    assert conn.execute("SELECT count(*) FROM candidate").fetchone()[0] == 0
+    assert conn.execute("SELECT count(*) FROM sync_state").fetchone()[0] == 0

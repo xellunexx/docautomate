@@ -59,6 +59,17 @@ def test_plain_user_works_but_cannot_delete_or_see_history(client, app):
     assert c.post(f"/candidates/{cid}/delete").status_code == 403
     assert c.post(f"/employers/{eid}/delete").status_code == 403
     assert _db(app).execute("SELECT count(*) FROM candidate").fetchone()[0] == 1
+    # a button the user may not use is not shown (it used to lead to the "no permission" page)
+    assert "Изтрий случая" not in c.get(f"/cases/{case_id}/edit").data.decode()
+    assert "Изтрий случая" in client.get(f"/cases/{case_id}/edit").data.decode()
+
+
+def test_deleting_a_case_is_in_the_history(client, app):
+    eid, pid, cid, case_id = _setup_case(client, app)
+    r = client.post(f"/cases/{case_id}/delete", follow_redirects=True)
+    assert "Случаят е изтрит" in r.data.decode()
+    html = client.get("/history?entity=case").data.decode()
+    assert "изтриване" in html
 
 
 def test_super_user_deletes_and_history_keeps_it(client, app):
@@ -133,7 +144,7 @@ def test_user_admin_and_own_password(client, app):
     # nobody can take super rights or access away from themselves
     me = c.execute("SELECT id FROM app_user WHERE username='test'").fetchone()[0]
     r = client.post(f"/users/{me}", data={"full_name": "Тест", "is_active": "1"}, follow_redirects=True)
-    assert "на себе си" in r.data.decode()
+    assert "собствения си достъп" in r.data.decode()
     assert c.execute("SELECT is_super FROM app_user WHERE id=?", (me,)).fetchone()[0] == 1
 
 
@@ -144,3 +155,18 @@ def test_login_redirect_only_to_own_pages(app):
     assert r.headers["Location"] == "/"
     r = app.test_client().post("/login?next=/schedule", data={"username": "u1", "password": "parola-123"})
     assert r.headers["Location"] == "/schedule"
+
+
+def test_profile_generate_records_the_case_change_in_the_history(client, app):
+    """Found in the UI-text audit: „Генерирай документи“ on the worker page moved the case to the worker's
+    employer/position with raw SQL - the case changed and the history did not show it."""
+    eid, pid, cid, case_id = _setup_case(client, app)
+    r = client.post(f"/employers/{eid}/positions/new", data={"title": "Втора длъжност", "nkpd": "96220002"})
+    pid2 = int(r.headers["Location"].rstrip("/").split("/")[-1])
+    c = _db(app)
+    c.execute("UPDATE candidate SET position_id=?, visa_type='3 години' WHERE id=?", (pid2, cid))
+    c.commit()
+    client.post(f"/candidates/{cid}/generate")
+    row = _db(app).execute("SELECT old_value, new_value FROM audit_log WHERE entity='case' AND entity_id=?"
+                           " AND field='position_id'", (case_id,)).fetchone()
+    assert row is not None and (row[0], row[1]) == (str(pid), str(pid2))

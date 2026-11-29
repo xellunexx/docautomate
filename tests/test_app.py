@@ -284,3 +284,24 @@ def test_same_template_names_do_not_overwrite_and_partial_pdf_kept(client, app, 
     assert len({r["docx_name"] for r in rows}) == N_3Y_UZB  # distinct files despite the same name
     assert sum(1 for r in rows if r["pdf_name"]) == 1  # the converted one is kept
     conn.close()
+
+
+def test_error_pages_are_in_bulgarian(app):
+    """Found in the UI-text audit: a missing page, an upload over the limit and a program error showed
+    Flask's English pages."""
+    from conftest import make_user
+
+    @app.get("/boom-test")
+    def boom():
+        raise RuntimeError("test")
+    app.config["PROPAGATE_EXCEPTIONS"] = False
+    client = app.test_client()
+    make_user(app, "test", "Тест", is_super=True)
+    client.post("/login", data={"username": "test", "password": "parola-123"})
+    r = client.get("/no-such-page")
+    assert r.status_code == 404 and "Няма такава страница" in r.data.decode() and "Not Found" not in r.data.decode()
+    big = b"x" * (app.config["MAX_CONTENT_LENGTH"] + 1)
+    r = client.post("/import", data=big, content_type="application/octet-stream")
+    assert r.status_code == 413 and "30 MB" in r.data.decode() and "Too Large" not in r.data.decode()
+    r = client.get("/boom-test")
+    assert r.status_code == 500 and "Нещо се обърка" in r.data.decode()

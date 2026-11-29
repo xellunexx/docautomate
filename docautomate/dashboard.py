@@ -11,7 +11,7 @@ from .db import get_db
 
 MONTHS_BG = ("", "януари", "февруари", "март", "април", "май", "юни", "юли", "август", "септември", "октомври",
              "ноември", "декември")
-DAYS_BG = ("пон", "вто", "сря", "чет", "пет", "съб", "нед")
+DAYS_BG = ("пн", "вт", "ср", "чт", "пт", "сб", "нд")
 
 
 def _filters():
@@ -41,15 +41,20 @@ def register(app):
         rows = reports.workers(get_db(), f)
         view = request.args.get("view", "week")
         anchor = reports.parse_day(request.args.get("at"), today)
+        start, end = reports.month_bounds(anchor) if view == "month" else reports.week_bounds(anchor)
+        custom = False
+        # От/До are always filled in on the page, so they make a custom period only when they differ from
+        # the period of the chosen view; otherwise „Покажи“ would lose the ‹ днес › navigation
         if request.args.get("from") or request.args.get("to"):
-            start = reports.parse_day(request.args.get("from"), reports.week_bounds(today)[0])
-            end = reports.parse_day(request.args.get("to"), start + timedelta(days=6))
-            if end < start:
-                start, end = end, start
-        elif view == "month":
-            start, end = reports.month_bounds(anchor)
-        else:
-            start, end = reports.week_bounds(anchor)
+            s = reports.parse_day(request.args.get("from"), start)
+            e = reports.parse_day(request.args.get("to"), s + timedelta(days=6))
+            if e < s:
+                s, e = e, s
+            if (s, e) != (start, end):
+                start, end, custom = s, e, True
+        # filters (работодател, тип виза, статус, отговорник, вид събитие) without the period: kept by the
+        # navigation links, so moving the calendar does not drop them
+        keep = {k: request.args.getlist(k) for k in request.args if k not in ("from", "to", "at", "view")}
         kinds = [k for k in request.args.getlist("kind") if k in reports.EVENT_LABEL]
         evs = reports.events(rows, start, end, kinds or None)
         if view == "month":
@@ -63,7 +68,7 @@ def register(app):
             residence=reports.residence(rows, today), events=evs,
             event_counts={k: sum(1 for e in evs if e["field"] == k) for k, _ in reports.EVENTS},
             weeks=reports.calendar_weeks(start, end, evs), prev_at=prev_at, next_at=next_at,
-            custom=bool(request.args.get("from") or request.args.get("to")), pdf=render.converter_name(),
+            custom=custom, keep_args=keep, pdf=render.converter_name(),
             **_choices())
 
     @app.get("/board")
@@ -102,7 +107,7 @@ def register(app):
             mailer.save_settings(d, request.form.to_dict())
             if request.form.get("test"):
                 ok, err = mailer.send(d, "delays", date.today().isoformat(), log_kind="test")
-                flash("Тестовият рапорт е изпратен." if ok else f"Изпращането не успя: {err}", "ok" if ok else "error")
+                flash("Тестовият рапорт е изпратен." if ok else f"Изпращането не успя. Проверете сървъра, порта, потребителя и паролата. Техническа причина: {err}", "ok" if ok else "error")
             else:
                 flash("Настройките са записани.", "ok")
             return redirect(url_for("mail_settings"))

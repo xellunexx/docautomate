@@ -208,3 +208,11 @@ def test_exports_keep_text_as_text_and_every_chosen_employer(client, app):
     html = client.get(f"/schedule?employer={a}&employer={b}").get_data(as_text=True)
     for name in ("schedule.xlsx", "schedule.pdf"):
         assert f"/{name}?employer={a}&amp;employer={b}" in html
+
+
+def test_filters_keep_the_chosen_grouping(client):
+    """Bug found in the UI-text audit: „Покажи“ in Филтри reset „Без групиране“ back to grouping by status."""
+    html = client.get("/schedule?group=none").data.decode()
+    form = html[html.index('aria-label="Филтри"'):]
+    form = form[:form.index("</form>")]
+    assert 'name="group" value="none"' in form

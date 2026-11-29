@@ -160,3 +160,36 @@ def test_mail_settings_can_come_from_env_and_the_screen_wins(client, app, monkey
     mailer.save_settings(c, {"mail_from": "other@example.com", "smtp_host": ""})
     s = mailer.settings(c)
     assert s["mail_from"] == "other@example.com" and s["smtp_host"] == "smtp.example.com"  # empty on screen = .env
+
+
+def test_filter_button_keeps_the_period_navigation_and_the_view(client):
+    """Bug found in the UI-text audit: the От/До fields are always filled, so „Покажи“ made every period
+    'custom' and the ‹ днес › arrows disappeared; the links днес/Седмица/Месец dropped the filters."""
+    from datetime import date
+    from docautomate import reports
+    s, e = reports.month_bounds(date.today())
+    html = client.get(f"/?view=month&from={s:%d.%m.%Y}&to={e:%d.%m.%Y}&visa=3+години").data.decode()
+    assert 'data-help="cal-prev"' in html                     # still the month view with arrows
+    assert 'name="view" value="month"' in html                 # the filter form keeps the view
+    for label in ("днес", "Седмица", "Месец"):                 # navigation keeps the visa filter
+        link = [ln for ln in html.splitlines() if f">{label}</a>" in ln][0]
+        assert "visa=3" in link, label
+    # a really different period is still a custom one
+    html = client.get("/?from=01.01.2026&to=15.01.2026").data.decode()
+    assert 'data-help="cal-prev"' not in html
+
+
+def test_mail_links_default_to_the_public_address(app, monkeypatch):
+    """Found in the UI-text audit: without a saved address the e-mail links pointed at 127.0.0.1, which a
+    colleague's computer cannot open. On the server the public address (PORTAL_HOSTS) is the default."""
+    from pathlib import Path
+    from docautomate import mailer
+    from docautomate.db import connect
+    monkeypatch.setenv("PORTAL_HOSTS", "staff.example.bg, other.example.bg")
+    conn = connect(Path(app.config["DATABASE"]))
+    assert mailer.settings(conn)["base_url"] == "https://staff.example.bg"
+    conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('base_url', 'https://own.example.bg')")
+    assert mailer.settings(conn)["base_url"] == "https://own.example.bg"      # the screen still wins
+    monkeypatch.delenv("PORTAL_HOSTS")
+    conn.execute("DELETE FROM setting WHERE key='base_url'")
+    assert mailer.settings(conn)["base_url"] == "http://127.0.0.1:5000"       # office PC: as before

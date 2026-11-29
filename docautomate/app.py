@@ -19,6 +19,7 @@ from werkzeug.utils import secure_filename
 from . import db as dbm
 from . import ai_text, airtable_sync, auth, dashboard, forms, mailer, mrz, pipeline, portal, render
 from . import schedule as sched
+from . import help as help_
 from .grammar import parse_date
 from .context import LIST_FIELDS, PLACEHOLDERS, build_context, flatten, missing_fields, text_missing
 from .db import get_db
@@ -63,6 +64,7 @@ def create_app(data_dir: Path | None = None, testing: bool = False) -> Flask:
     portal.register(app)  # before auth: Synchro requests are passed on without Docautomate's login
     auth.register(app)
     dashboard.register(app)
+    help_.register(app)   # Помощ: panel, tour, „Какво е това?“, search, /help
     _register(app)
     if not testing and not os.environ.get("DOCAUTOMATE_NO_MAILER"):
         mailer.start_scheduler(app, lambda: dbm.connect(Path(app.config["DATABASE"])))
@@ -221,7 +223,7 @@ def _integrity_message(exc) -> str:
         return "Вече има държава с това име или код."
     if "FOREIGN KEY" in msg:
         return "Записът се използва другаде и не може да бъде изтрит."
-    return f"Грешка в базата: {msg}"
+    return "Записът не е приет, защото противоречи на друг запис. Нищо не е записано. Проверете полетата и опитайте пак."
 
 
 # ---------------------------------------------------------------- routes
@@ -244,6 +246,24 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
     def _bgdate(v):
         from .grammar import fmt_date
         return fmt_date(v)
+
+    # Flask's own error pages are in English: every error the user can meet gets a Bulgarian page
+    ERRORS = {
+        404: ("Няма такава страница", "Адресът е грешен или записът е изтрит. Върнете се назад или отворете таблото."),
+        405: ("Тази страница не се отваря така", "Опитайте пак от бутона в програмата, не от адреса."),
+        413: ("Файлът е твърде голям", "Наведнъж може да се качат файлове до 30 MB общо. Качете ги на части "
+                                       "или намалете снимките."),
+        500: ("Нещо се обърка", "Програмата срещна грешка и действието не е завършено. Опитайте пак; ако се "
+                                "повтаря, кажете на супер юзъра какво натиснахте."),
+    }
+
+    def _error_page(exc):
+        code = getattr(exc, "code", 500) or 500
+        heading, text = ERRORS.get(code, ERRORS[500])
+        return render_template("error.html", heading=heading, text=text), code
+
+    for _code in ERRORS:
+        app.register_error_handler(_code, _error_page)
 
     @app.errorhandler(sqlite3.IntegrityError)
     def _integrity(exc):
@@ -312,7 +332,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                     data = forms.parse_form(forms.CANDIDATE, request.form)
                 except forms.FormError as exc:
                     errs.update(exc.errors)
-                data.update(_worker_links(request.form, errs))
+                data.update(_worker_links(request.form, errs, row))
                 if errs:
                     raise forms.FormError(errs)
                 if row:
@@ -341,7 +361,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                                sched_dates=sched.DATE_FIELDS,
                                history=d.execute("SELECT * FROM status_history WHERE candidate_id=?"
                                                  " ORDER BY id DESC", (cid or 0,)).fetchall(),
-                               plan=worker_doc_plan(cid) if row else None, users=auth.active_users(),
+                               plan=worker_doc_plan(cid) if row else None, users=auth.active_users([row["assigned_user_id"]] if row else []),
                                gens=_worker_generations(cid) if row else ([], {}), pdf=render.converter_name(),
                                step=worker_step(cid) if row else None, run=_pop_run(cid))
 
@@ -422,7 +442,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         return render_template(
             "schedule.html", rows=rows, groups=groups, group=group, sort=sort, desc=desc,
             f_emps=f_emps, f_visa=f_visa, f_status=f_status, f_delay=f_delay, f_assigned=f_assigned,
-            users=auth.active_users(),
+            users=auth.active_users({x["r"]["assigned_user_id"] for x in rows}),
             employers=d.execute("SELECT id, name FROM employer ORDER BY name").fetchall(),
             statuses=sched.ALL_STATUSES, main_statuses=sched.STATUSES, date_fields=sched.DATE_FIELDS,
             chip_colors={"status": {v: sched.chip_color(v, "status") for v in sched.ALL_STATUSES},
@@ -438,7 +458,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
     def schedule_sync_now():
         """Manual two-way sync: pull Airtable changes, then push every dirty local row."""
         if not airtable_sync.enabled():
-            flash("Няма AIRTABLE_TOKEN – синхронизацията не е включена.", "error")
+            flash("Връзката с Airtable не е настроена на сървъра – четенето не е включено.", "error")
             return redirect(url_for("schedule", **request.args.to_dict()))
         d = get_db()
         stats = airtable_sync.pull(d)
@@ -448,8 +468,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 pushed += airtable_sync.push_record(d, cid)
         sent = (f"изпратени записи: {pushed}" if airtable_sync.AIRTABLE_WRITES_ALLOWED
                 else "към Airtable не се изпраща нищо (само четене)")
-        flash(f"Airtable синхронизация: {stats['applied']} нови стойности, {stats['created']} нови работници,"
-              f" {stats['conflicts']} конфликта, {stats['errors']} грешки; {sent}.", "ok")
+        flash(f"Четене от Airtable – нови стойности: {stats['applied']}, нови работници: {stats['created']},"
+              f" разлики: {stats['conflicts']}, грешки: {stats['errors']}; {sent}.", "ok")
         return redirect(url_for("schedule"))
 
     @app.post("/schedule/sync/ack")
@@ -459,19 +479,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         return redirect(url_for("schedule"))
 
     # ------------------------------------------------------------ Консултант (agency constants)
-    AGENCY_KEYS = [
-        ("agency.rep_name", "Упълномощено лице", "Представляващо или упълномощено лице в Заявлението"),
-        ("agency.phone", "Телефон", "„contact phone“ и „Телефон и електронна поща“ в Заявлението"),
-        ("agency.email", "Електронна поща", "„Телефон и електронна поща“ в Заявлението"),
-        ("agency.notification_email", "Е-поща за съобщения",
-         "Раздел „връчване на съобщенията“ – ползва се, когато на случая не е избрана друга"),
-        # the amount changes by law; it is typed here, never written into the program
-        ("agency.min_wage", "Минимална работна заплата – сума",
-         "Основна месечна заплата в договорите, когато при работника не е въведена друга. Напр. 620.20"),
-        ("agency.min_wage_currency", "Минимална работна заплата – валута", "Напр. евро"),
-        ("agency.min_wage_from", "Минимална работна заплата – в сила от",
-         "Само за справка: от коя дата е тази сума (напр. 01.01.2026)"),
-    ]
+    AGENCY_KEYS = forms.AGENCY
 
     @app.route("/agency", methods=["GET", "POST"])
     def agency():
@@ -495,9 +503,9 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         return [("ref_no", "№"), ("name_cyr", "Име"), ("name_lat", "Име лат"),
                 ("employer", "Фирма"), ("citizenship", "Държава"), ("position", "Позиция"),
                 ("status", "Статус"), ("visa_type", "Тип виза"), ("contact", "Контакт"),
-                ("assigned", "Assigned"), ("in_no", "Вх.номер"), ("filed_date", "Дата на входиране"),
-                ("permit_date", "Получено разрешение на"), ("visa_interview_date", "Интервю"),
-                ("ticket_date", "Билет"), ("residence_until", "Срок"),
+                ("assigned", "Отговорник"), ("in_no", "Входящ номер"), ("filed_date", "Дата на входиране"),
+                ("permit_date", "Получено разрешение"), ("visa_interview_date", "Интервю за виза"),
+                ("ticket_date", "Самолетен билет"), ("residence_until", "Срок на пребиваване"),
                 ("birth_date", "Дата на раждане"), ("passport_no", "Номер паспорт")]
 
     def _xl_write(ws, i, j, v, fmt):
@@ -632,13 +640,16 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         data = request.get_json(silent=True) or request.form.to_dict()
         values, errors = {}, {}
         if "assigned_user_id" in data:
+            current_assigned = get_db().execute("SELECT assigned_user_id FROM candidate WHERE id=?",
+                                                (cid,)).fetchone()[0]
             raw = str(data["assigned_user_id"] or "").strip()
             if raw == "":
                 values["assigned_user_id"] = None
-            elif raw.isdigit() and any(u["id"] == int(raw) for u in auth.active_users()):
+            elif raw.isdigit() and (any(u["id"] == int(raw) for u in auth.active_users())
+                                    or int(raw) == current_assigned):   # unchanged: may be inactive by now
                 values["assigned_user_id"] = int(raw)
             else:
-                errors["assigned_user_id"] = "Assigned: изберете активен потребител"
+                errors["assigned_user_id"] = "Отговорник: изберете активен потребител"
         for k, v in data.items():
             if k in EDITABLE_TEXT:
                 values[k] = str(v).strip()
@@ -697,8 +708,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             return plan
         ct = _case_type_for_visa(w["visa_type"])
         if not ct:
-            plan["error"] = (f"За тип виза „{w['visa_type']}“ още няма зададен комплект бланки"
-                             " (в заданието списъкът за 1 година е за уточняване).")
+            plan["error"] = (f"За тип виза „{w['visa_type']}“ няма вид случай. В „Видове случаи“ добавете вид със "
+                             f"„Срок на пребиваване“ точно „{w['visa_type']}“ и отметнете бланките му в „Бланки“.")
             return plan
         plan["case_type"] = ct
         case = d.execute('SELECT id FROM "case" WHERE candidate_id=? AND case_type_id=? ORDER BY id DESC LIMIT 1',
@@ -746,6 +757,14 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         w = d.execute("SELECT * FROM candidate WHERE id=?", (cid,)).fetchone()
         case_id = plan["case_id"]
         if case_id:
+            # the case follows the worker's employer and position; a change is written to the history,
+            # like any other edit (the page tells the user that this button does it)
+            old = d.execute('SELECT * FROM "case" WHERE id=?', (case_id,)).fetchone()
+            label = auth.record_label("case", old)
+            for col in ("employer_id", "position_id"):
+                if old[col] != w[col]:
+                    auth.log("update", "case", case_id, label, col, "" if old[col] is None else str(old[col]),
+                             "" if w[col] is None else str(w[col]))
             d.execute('UPDATE "case" SET employer_id=?, position_id=?, updated_at=datetime(\'now\',\'localtime\')'
                       " WHERE id=?", (w["employer_id"], w["position_id"], case_id))
             d.commit()
@@ -816,7 +835,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             return redirect(back)
         if step.blocked:
             missing = [c.label for c in step.checks if not c.ok and c.hard]
-            flash(f"„{step.next}“ още не може: " + "; ".join(missing), "error")
+            flash(f"Към „{step.next}“ още не може да се премине: " + "; ".join(missing), "error")
             return redirect(back)
         if step.generate:
             ok, msg = _generate_for_worker(cid)
@@ -850,7 +869,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         if not kinds:
             return []
         if not ai_text.ai_available():
-            return ["AI не е включен (няма ANTHROPIC_API_KEY в .env), затова обосновката и ДХ не са написани сами."]
+            return ["AI не е включен на сървъра, затова обосновката и ДХ не са написани автоматично. Напишете ги в длъжността."]
         emp = dict(d.execute("SELECT * FROM employer WHERE id=?", (w["employer_id"],)).fetchone() or {})
         out, names = [], {"obosnovka": "Обосновката", "obosnovka_ext": "Обосновката за удължаване",
                           "dh": "Длъжностната характеристика"}
@@ -925,8 +944,10 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                                    " ORDER BY employer_id, sort_order, id").fetchall(),
         }
 
-    def _worker_links(form, errs) -> dict:
-        """Employer (required, must exist), position (employer's list or typed new), work address."""
+    def _worker_links(form, errs, row=None) -> dict:
+        """Employer (required, must exist), position (employer's list or typed new), work address.
+        The worker's saved address stays valid when sent back unchanged, even if the employer has since
+        removed it (the page shows it marked); only a newly chosen address must be in the employer's list."""
         d = get_db()
         out = {"employer_id": None, "position_id": None, "workplace_address": ""}
         raw = form.get("employer_id", "").strip()
@@ -958,8 +979,9 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 out["position_id"] = only[0]["id"]
         addr = form.get("workplace_address", "").strip()
         if addr:
-            if not d.execute("SELECT 1 FROM employer_address WHERE employer_id=? AND address=?",
-                             (eid, addr)).fetchone():
+            unchanged = row is not None and addr == (row["workplace_address"] or "").strip()                 and row["employer_id"] == eid
+            if not unchanged and not d.execute("SELECT 1 FROM employer_address WHERE employer_id=? AND address=?",
+                                               (eid, addr)).fetchone():
                 errs["workplace_address"] = "Адрес на месторабота: не е от адресите на избрания работодател"
             out["workplace_address"] = addr
         return out
@@ -991,7 +1013,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             else:
                 upload = request.files.get("scan")
                 if not upload or not upload.filename:
-                    return jsonify(error="Изберете скан на паспорта или поставете двата MRZ реда."), 400
+                    return jsonify(error="Изберете скан на паспорта или поставете двата реда с <<<."), 400
                 suffix = Path(upload.filename).suffix.lower() or ".jpg"
                 with tempfile.TemporaryDirectory() as tmp:
                     p = Path(tmp) / f"scan{suffix}"
@@ -1142,10 +1164,12 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         for a in d.execute("SELECT * FROM attachment WHERE owner_type='worker' AND owner_id=?", (cid,)).fetchall():
             (Path(dbm.data_dir()) / "attachments" / a["stored_name"]).unlink(missing_ok=True)
         d.execute("DELETE FROM attachment WHERE owner_type='worker' AND owner_id=?", (cid,))
+        airtable_sync.forget_deleted(d, cid, label)   # else the next Airtable read adds the worker again
         d.execute("DELETE FROM candidate WHERE id=?", (cid,))
         auth.log("delete", "candidate", cid, label, "", json.dumps(dict(row), ensure_ascii=False, default=str), "")
         d.commit()
-        flash(f"Работникът {label} е изтрит. Записът остава в историята на промените.", "ok")
+        flash(f"Работникът {label} е изтрит заедно със случаите, документите и файловете си. Записът остава в "
+              "историята на промените. Ако е в Airtable, четенето от Airtable няма да го добави отново.", "ok")
         return redirect(url_for("candidates"))
 
     @app.post("/employers/<int:eid>/delete")
@@ -1325,7 +1349,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 for k in CASE_LINKS:
                     v = request.form.get(k, "").strip()
                     links[k] = int(v) if v.isdigit() else None
-                missing = [lbl for k, lbl in (("candidate_id", "Кандидат"), ("employer_id", "Работодател"),
+                missing = [lbl for k, lbl in (("candidate_id", "Работник"), ("employer_id", "Работодател"),
                                               ("case_type_id", "Вид случай")) if not links[k]]
                 if missing:
                     raise forms.FormError({k: f"{m}: задължително поле" for k, m in zip(missing, missing)})
@@ -1364,7 +1388,10 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         for t in _templates_for_case_type(c["case_type_id"], _case_iso3(case_id)):
             used = set(filter(None, t["placeholders"].split(",")))
             miss = missing_fields(ctx, used)
-            tpls.append({"t": t, "missing": [(k, PLACEHOLDERS[k][0]) for k in miss]})
+            # a template that is only the position's text is skipped when that text is empty: say so here,
+            # like the worker page does, instead of counting it as a document that will be made
+            tpls.append({"t": t, "missing": [(k, PLACEHOLDERS[k][0]) for k in miss],
+                         "no_text": text_missing(used, miss)})
         gens = d.execute("SELECT * FROM generation WHERE case_id=? ORDER BY created_at DESC, id DESC",
                          (case_id,)).fetchall()
         files = {g["id"]: d.execute("SELECT * FROM generated_file WHERE generation_id=? ORDER BY id",
@@ -1375,11 +1402,13 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
     @app.post("/cases/<int:case_id>/delete")
     @auth.super_required
     def case_delete(case_id):
-        _one('SELECT id FROM "case" WHERE id=?', case_id)
+        row = _one('SELECT * FROM "case" WHERE id=?', case_id)
         if get_db().execute("SELECT 1 FROM generation WHERE case_id=?", (case_id,)).fetchone():
             flash("Случаят не се изтрива, защото има генерирани документи. Историята се пази.", "error")
             return redirect(url_for("case_view", case_id=case_id))
         get_db().execute('DELETE FROM "case" WHERE id=?', (case_id,))
+        auth.log("delete", "case", case_id, auth.record_label("case", row), "",
+                 json.dumps(dict(row), ensure_ascii=False, default=str), "")
         get_db().commit()
         flash("Случаят е изтрит.", "ok")
         return redirect(url_for("cases"))

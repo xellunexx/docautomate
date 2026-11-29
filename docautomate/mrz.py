@@ -105,7 +105,7 @@ def find_mrz_lines(text: str) -> tuple[str, str] | None:
 def parse_mrz(text: str) -> MrzResult:
     found = find_mrz_lines(text)
     if not found:
-        return MrzResult(warnings=["Не е намерена MRZ зона (двата реда с <<< в долната част на паспорта)."],
+        return MrzResult(warnings=["Не са намерени двата реда с <<< в долната част на паспорта."],
                          raw=text)
     l1, l2 = found
     res = MrzResult(raw=f"{l1}\n{l2}", found=True)

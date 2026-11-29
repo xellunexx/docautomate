@@ -3,29 +3,29 @@
   <dl class="card-fields">
     <dt>Име на латиница</dt><dd>{{ r.name_lat or '—' }}</dd>
     <dt>Статус</dt><dd>{% if r.status %}<span class="pill" {{ r.status|chip('status') }}>{{ r.status }}</span>{% else %}—{% endif %}</dd>
-    <dt>Фирма</dt><dd>{% if r.employer %}<span class="pill" {{ r.employer|chip }}>{{ r.employer }}</span>{% else %}—{% endif %}</dd>
-    <dt>Държава</dt><dd>{% if r.citizenship %}<span class="pill" {{ r.citizenship|chip }}>{{ r.citizenship }}</span>{% else %}—{% endif %}</dd>
-    <dt>Позиция</dt><dd>{% if r.position %}<span class="pill" {{ r.position|chip }}>{{ r.position }}</span>{% else %}—{% endif %}</dd>
+    <dt>Работодател</dt><dd>{% if r.employer %}<span class="pill" {{ r.employer|chip }}>{{ r.employer }}</span>{% else %}—{% endif %}</dd>
+    <dt>Страна на произход</dt><dd>{% if r.citizenship %}<span class="pill" {{ r.citizenship|chip }}>{{ r.citizenship }}</span>{% else %}—{% endif %}</dd>
+    <dt>Длъжност</dt><dd>{% if r.position %}<span class="pill" {{ r.position|chip }}>{{ r.position }}</span>{% else %}—{% endif %}</dd>
     <dt>Тип виза</dt><dd>{% if r.visa_type %}<span class="pill" {{ r.visa_type|chip('visa') }}>{{ r.visa_type }}</span>{% else %}—{% endif %}</dd>
     <dt>Контакт</dt><dd>{{ r.contact or '—' }}</dd>
     <dt>Дата на раждане</dt><dd>{{ r.birth_date|bgdate or '—' }}</dd>
-    <dt>Номер паспорт</dt><dd>{{ r.passport_no or '—' }}</dd>
-    <dt>Вх. номер</dt><dd>{{ r.in_no or '—' }}</dd>
+    <dt>Номер на паспорт</dt><dd>{{ r.passport_no or '—' }}</dd>
+    <dt>Входящ номер</dt><dd>{{ r.in_no or '—' }}</dd>
     <dt>Дата на входиране</dt><dd>{{ r.filed_date|bgdate or '—' }}</dd>
     <dt>Получено разрешение</dt><dd>{{ r.permit_date|bgdate or '—' }}</dd>
-    <dt>Интервю</dt><dd>{{ r.visa_interview_date|bgdate or '—' }}</dd>
-    <dt>Билет</dt><dd>{{ r.ticket_date|bgdate or '—' }}</dd>
-    <dt>Срок</dt><dd>{{ r.residence_until|bgdate or '—' }}</dd>
+    <dt>Интервю за виза</dt><dd>{{ r.visa_interview_date|bgdate or '—' }}</dd>
+    <dt>Самолетен билет</dt><dd>{{ r.ticket_date|bgdate or '—' }}</dd>
+    <dt>Срок на пребиваване</dt><dd>{{ r.residence_until|bgdate or '—' }}</dd>
   </dl>
   {% for key, label in categories %}{% set items = files.get(key, []) %}
   {% if items or key == 'passport' %}
   <h3>{{ label }} <span class="muted small">({{ items|length }})</span></h3>
   {% if items %}<div class="thumbs">
-    {% for a in items %}<a class="thumb" href="{{ url_for('attachment_get', aid=a.id) }}" target="_blank" title="{{ a.original_name }}">
+    {% for a in items %}<a class="thumb" href="{{ url_for('attachment_get', aid=a.id) }}" target="_blank" data-help="card-file" title="{{ a.original_name }} – отваря файла в нов раздел">
       {% if a.thumb %}<img src="{{ url_for('attachment_thumb', aid=a.id) }}" alt="{{ a.original_name }}" loading="lazy">
       {% else %}<span class="thumb-file">{{ a.original_name.rsplit('.', 1)[-1]|upper if '.' in a.original_name else 'ФАЙЛ' }}</span>{% endif %}
       <span class="thumb-name">{{ a.original_name }}</span></a>{% endfor %}
   </div>{% else %}<p class="muted small">Няма качени файлове.</p>{% endif %}
   {% endif %}{% endfor %}
-  <p><a class="btn" href="{{ url_for('candidate', cid=r.id) }}" title="Отваря целия профил на работника">Отвори профила</a></p>
+  <p><a class="btn" href="{{ url_for('candidate', cid=r.id) }}" data-help="card-open" title="Отваря целия профил на работника">Отвори профила</a></p>
 </div>
