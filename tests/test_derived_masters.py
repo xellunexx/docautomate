@@ -67,3 +67,17 @@ def test_replace_span_puts_the_value_in_the_run_of_its_first_letter():
     dm.replace_span(p, start, end, "{{ employer.name }}")
     assert p.text == "We, {{ employer.name }}, rest"
     assert [r.text for r in p.runs if r.bold] == ["{{ employer.name }}"]
+
+
+def test_housing_declaration_keeps_her_layout_after_filling(tmp_path):
+    ctx = sample_context()
+    out = render.fill_docx(ROOT / "masters" / "deklaracia-zhilishte.docx", ctx, tmp_path / "zh.docx")
+    d = Document(str(out))
+    text = "\n".join(p.text for p in d.paragraphs)
+    assert "{{" not in text and "ДЕКЛАРАТОР" in text and "чл.313 от НК" in text
+    sig = dm.layout_signature(d)
+    assert sig["paragraphs"][0]["jc"] == "center" and sig["paragraphs"][2]["jc"] == "center"   # title, intro
+    bold = {r.text for p in d.paragraphs for r in p.runs if r.bold}
+    for value in (ctx["employer"]["rep_name"], ctx["employer"]["name"], ctx["candidate"]["passport_no"]):
+        assert any(value in b for b in bold), value          # the data is bold, as in her declaration
+    assert "Аз, " + ctx["employer"]["rep_dolupodpisan"].lower() in text   # lower case after "Аз,"

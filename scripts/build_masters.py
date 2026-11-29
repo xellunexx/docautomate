@@ -480,9 +480,8 @@ if __name__ == "__main__":
     build_bg_en_contract()
     build_90_day(RU_90, "bg-ru")
     build_90_day(EN_90, "bg-en")
-    build_housing_single()
     build_housing_seasonal()
-    # The Invitation Letter is now made from the client's own file (scripts/derive_master.py,
-    # masters/derive/invitation-letter.json); re-typing it here would throw her formatting away again.
-    # build_invitation() is kept only for reference and is no longer run.
+    # The Invitation Letter and the single-worker housing declaration are now made from the client's own
+    # files (scripts/derive_master.py, masters/derive/*.json); re-typing them here would throw her
+    # formatting away again. build_invitation() and build_housing_single() are kept only for reference.
     print("masters written to", MASTERS)
