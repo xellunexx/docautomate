@@ -186,3 +186,28 @@ def test_derive_end_to_end_refuses_a_split_leftover_value(tmp_path, monkeypatch)
     with pytest.raises(SystemExit, match="still present"):
         dm.derive(spec, ref)                       # the real gate, no stubs
     assert list((tmp_path / "masters").iterdir()) == []
+
+
+def test_90_day_contracts_are_her_form_beside_the_translation(tmp_path):
+    """Her BG 90-day form in the left column (her paragraphs, her formatting), the translation in the right one,
+    clause by clause in the same row; data bold in the translation; signatures split by party."""
+    ctx = sample_context()
+    for suffix, label, emp in (("bg-ru", "РАБОТОДАТЕЛЬ", "{{ employer.name }}"),
+                               ("bg-en", "EMPLOYER", "{{ employer.name_en }}")):
+        master = ROOT / "masters" / f"trudov-dogovor-90-{suffix}.docx"
+        d = Document(str(master))
+        assert len(d.tables) == 1 and len(d.tables[0].columns) == 2
+        rows = d.tables[0].rows
+        assert len(rows) == 52                                    # one row per paragraph of her form
+        left = [r.cells[0].text for r in rows]
+        assert left[0] == "ТРУДОВ ДОГОВОР" and "чл. 68 ал.1 т. 1" in left[9]
+        assert emp in rows[7].cells[1].text and label in rows[50].cells[0].text
+        assert "РАБОТНИК (СЛУЖИТЕЛ)" in rows[50].cells[1].text and "РАБОТНИК (СЛУЖИТЕЛ)" not in left[50]
+        assert "{{" not in "".join(p.text for p in d.paragraphs)  # nothing outside the table
+        out = render.fill_docx(master, ctx, tmp_path / f"{suffix}.docx")
+        filled = Document(str(out)).tables[0]
+        text = "\n".join(c.text for r in filled.rows for c in r.cells)
+        assert "{{" not in text and ctx["candidate"]["passport_no"] in filled.rows[9].cells[1].text
+        runs = [r for p in filled.rows[9].cells[1].paragraphs for r in p.runs
+                if ctx["candidate"]["passport_no"] in r.text]
+        assert runs and all(r.bold for r in runs)

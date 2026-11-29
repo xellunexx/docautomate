@@ -1,0 +1,67 @@
+{
+ "master": "deklaracia-zhilishte-chl28.docx",
+ "about": "Декларация по чл. 28 ЗТМТМ (сезонни работници), made from the client's own blank form (ХХХ / XXX = data). Patterns hold no personal data; the three sample worker lines become a loop over the workers at the address.",
+ "paragraphs": [
+  {
+   "index": 3,
+   "pattern": "(?P<dol>Долуподписаният), (?P<rep>.+?) ЕГН (?P<egn>[XХ]+), в качеството си на (?P<role>\\S+) и представляващ (?P<emp>[XХ]+ ЕООД), ЕИК (?P<eik>[XХ]+), със седалище и адрес на управление: (?P<addr>.+)",
+   "fields": {
+    "dol": "employer.rep_dolupodpisan",
+    "rep": "employer.rep_name",
+    "egn": "employer.rep_egn",
+    "role": "employer.rep_role",
+    "emp": "employer.name",
+    "eik": "employer.eik",
+    "addr": "employer.address"
+   }
+  },
+  {
+   "index": 7,
+   "pattern": "(?P<v>- [XХ]+ [XХ]+)",
+   "fields": {
+    "v": {
+     "text": "{%p for w in housing_workers %}"
+    }
+   }
+  },
+  {
+   "index": 8,
+   "pattern": "- (?P<v>[XХ]+ [XХ]+)",
+   "fields": {
+    "v": {
+     "text": "{{ w }}"
+    }
+   }
+  },
+  {
+   "index": 9,
+   "pattern": "(?P<v>- [XХ]+ [XХ]+)",
+   "fields": {
+    "v": {
+     "text": "{%p endfor %}"
+    }
+   }
+  },
+  {
+   "index": 11,
+   "pattern": "е осигурено подходящо, отговарящо на всички изисквания за безопасност и здраве, жилище до изтичане на срока на договора, на адрес (?P<addr>.+?)\\.",
+   "fields": {
+    "addr": "candidate.residence_address"
+   }
+  },
+  {
+   "index": 17,
+   "pattern": "(?P<d>\\d\\d\\.\\d\\d\\.\\d{4}) год\\..*",
+   "fields": {
+    "d": "case.doc_date"
+   }
+  },
+  {
+   "index": 18,
+   "pattern": "Гр\\. (?P<c>София).*",
+   "fields": {
+    "c": "case.doc_city"
+   }
+  }
+ ]
+}

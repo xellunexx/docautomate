@@ -219,12 +219,20 @@ def leak_gate(path: Path, removed_values) -> None:
                          " - nothing saved")
 
 
-def layout_signature(doc) -> dict:
+def _in_later_column(p_el) -> bool:
+    cell = p_el.getparent()
+    return cell.tag == qn("w:tc") and cell.getparent().findall(qn("w:tc")).index(cell) > 0
+
+
+def layout_signature(doc, left_only: bool = False) -> dict:
     """Formatting fingerprint without any text: page, margins, and per paragraph the alignment,
-    list membership, indents, spacing and the sequence of run formats (bold/italic/size/font)."""
+    list membership, indents, spacing and the sequence of run formats (bold/italic/size/font).
+    left_only: skip paragraphs in the second column of a table (the translation of a bilingual master)."""
     s = doc.sections[0]
     paras = []
     for p in all_paragraphs(doc):
+        if left_only and _in_later_column(p._p):
+            continue
         ppr = p._p.pPr
         jc = ppr.find(qn("w:jc")) if ppr is not None else None
         ind = ppr.find(qn("w:ind")) if ppr is not None else None
@@ -253,6 +261,84 @@ def layout_signature(doc) -> dict:
             "paragraphs": paras}
 
 
+def _segments_paragraph(src_p, text: str):
+    """A new paragraph for the second-language column: the paragraph settings of `src_p` (her paragraph next to
+    it) and the run formatting of its first run; the data ({{ ... }}) bold, the clause text plain - her convention.
+    A paragraph that is bold throughout in her file (a heading) stays bold throughout."""
+    new_p = copy.deepcopy(src_p)
+    for child in list(new_p):
+        if child.tag != qn("w:pPr"):
+            new_p.remove(child)
+    runs = [r for r in src_p.iter(qn("w:r")) if _run_text(r).strip()]
+    base_rpr = runs[0].find(qn("w:rPr")) if runs else None
+
+    def is_bold(r):
+        rpr = r.find(qn("w:rPr"))
+        b = rpr.find(qn("w:b")) if rpr is not None else None
+        return b is not None and b.get(qn("w:val")) not in ("0", "false")
+    heading = bool(runs) and all(is_bold(r) for r in runs)
+    for part in re.split(r"(\{\{.*?\}\}|\*\*.*?\*\*)", text):
+        if not part:
+            continue
+        marked = part.startswith("**")          # **text**: bold where her paragraph has it bold
+        if marked:
+            part = part[2:-2]
+        r = new_p.makeelement(qn("w:r"), {})
+        rpr = copy.deepcopy(base_rpr) if base_rpr is not None else r.makeelement(qn("w:rPr"), {})
+        for el in rpr.findall(qn("w:b")) + rpr.findall(qn("w:bCs")):
+            rpr.remove(el)
+        if heading or marked or part.startswith("{{"):
+            rpr.insert(0, rpr.makeelement(qn("w:b"), {}))
+        r.append(rpr)
+        _set_run_text(r, part)
+        new_p.append(r)
+    return new_p
+
+
+def make_two_columns(doc, translations: dict) -> list:
+    """Put her paragraphs in the left column of a borderless table, one row per paragraph, and the second-language
+    text in the right column of the same row (so every clause starts on the same line in both languages).
+    Returns her paragraphs (now in the left column) for the layout check."""
+    body = doc.element.body
+    sect = body.find(qn("w:sectPr"))
+    paras = [el for el in body if el.tag == qn("w:p")]
+    s = doc.sections[0]
+    half = int((s.page_width - s.left_margin - s.right_margin) / 2 / 635)   # EMU -> twentieths of a point
+    tbl = body.makeelement(qn("w:tbl"), {})
+    tblpr = tbl.makeelement(qn("w:tblPr"), {})
+    w = tblpr.makeelement(qn("w:tblW"), {qn("w:w"): str(half * 2), qn("w:type"): "dxa"})
+    layout = tblpr.makeelement(qn("w:tblLayout"), {qn("w:type"): "fixed"})
+    borders = tblpr.makeelement(qn("w:tblBorders"), {})
+    for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        borders.append(borders.makeelement(qn("w:" + side), {qn("w:val"): "nil"}))
+    tblpr.extend([w, borders, layout])
+    grid = tbl.makeelement(qn("w:tblGrid"), {})
+    for _ in range(2):
+        grid.append(grid.makeelement(qn("w:gridCol"), {qn("w:w"): str(half)}))
+    tbl.extend([tblpr, grid])
+    left_paras = []
+    for i, p in enumerate(paras):
+        tr = tbl.makeelement(qn("w:tr"), {})
+        for col in range(2):
+            tc = tr.makeelement(qn("w:tc"), {})
+            tcpr = tc.makeelement(qn("w:tcPr"), {})
+            tcpr.append(tcpr.makeelement(qn("w:tcW"), {qn("w:w"): str(half), qn("w:type"): "dxa"}))
+            tc.append(tcpr)
+            if col == 0:
+                body.remove(p)
+                tc.append(p)
+                left_paras.append(p)
+            else:
+                tc.append(_segments_paragraph(p, translations.get(str(i), "")))
+            tr.append(tc)
+        tbl.append(tr)
+    if sect is not None:
+        sect.addprevious(tbl)
+    else:
+        body.append(tbl)
+    return left_paras
+
+
 def derive(spec_path: Path, reference: Path) -> Path:
     spec = json.loads(spec_path.read_text(encoding="utf-8"))
     doc = Document(str(reference))
@@ -268,15 +354,27 @@ def derive(spec_path: Path, reference: Path) -> Path:
         # when a space must precede the value), or {"key": ..., "bold": true} when the operator asks for
         # the value in bold although her file has it plain
         def tag_of(spec):
+            if isinstance(spec, dict) and "text" in spec:      # literal text from an aligned master
+                return spec["text"]
             key = spec["key"] if isinstance(spec, dict) else spec
-            return key if "{{" in key else "{{ " + key + " }}"
-        spans = sorted(((m.start(g), m.end(g), tag_of(f), isinstance(f, dict) and f.get("bold"))
-                        for g, f in slot["fields"].items()), reverse=True)
-        for a, b, tag, bold in spans:
-            removed_values.append(text[a:b].strip())
+            return key if ("{{" in key or "{%" in key) else "{{ " + key + " }}"
+        # {"word": true}: the spot is a grammar word swapped for its gendered form (роден/родена), not her data -
+        # the same word may stay elsewhere as fixed text, so the data gate does not look for it
+        spans = sorted(((m.start(g), m.end(g), tag_of(f), isinstance(f, dict) and f.get("bold"),
+                         isinstance(f, dict) and f.get("word")) for g, f in slot["fields"].items()), reverse=True)
+        for a, b, tag, bold, word in spans:
+            if not word:
+                removed_values.append(text[a:b].strip())
             replace_span(p, a, b, tag)
             if bold:
                 make_bold(p, tag.strip())
+    # "align_left": paragraphs whose alignment is changed on purpose (signature lines that wrap in a half-width
+    # column would be stretched by justification); the layout gate skips only their alignment
+    for idx in spec.get("align_left", []):
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+        paragraphs[idx].alignment = WD_ALIGN_PARAGRAPH.LEFT     # python-docx keeps the schema order of pPr
+    if "translations" in spec:          # bilingual master: her paragraphs left, the translation right
+        make_two_columns(doc, spec["translations"])
     recoloured = strip_marker_colour(doc)
     unlinked = unwrap_data_hyperlinks(doc)
     # her file's properties name a real person (author, last editor): a master carries no personal data
@@ -297,8 +395,13 @@ def derive(spec_path: Path, reference: Path) -> Path:
         sig = layout_signature(Document(str(staged)))
         ref_sig = layout_signature(Document(str(reference)))
         # gate: page, margins and every paragraph's alignment, list, indents and spacing stay exactly hers
-        strip = lambda s: [{k: v for k, v in p.items() if k != "runs"} for p in s["paragraphs"]]
-        if (sig["page"], sig["margins"], strip(sig)) != (ref_sig["page"], ref_sig["margins"], strip(ref_sig)):
+        # (two-column master: her paragraphs are the left column, so only those are compared with her file;
+        # "align_left" paragraphs may differ in alignment only)
+        mine = layout_signature(Document(str(staged)), left_only=True) if "translations" in spec else sig
+        free = set(spec.get("align_left", []))
+        strip = lambda s: [{k: v for k, v in p.items() if k != "runs" and not (k == "jc" and i in free)}
+                           for i, p in enumerate(s["paragraphs"])]
+        if (mine["page"], mine["margins"], strip(mine)) != (ref_sig["page"], ref_sig["margins"], strip(ref_sig)):
             raise SystemExit("the master's layout differs from her file - nothing saved")
         shutil.move(str(staged), str(out))
     finally:
