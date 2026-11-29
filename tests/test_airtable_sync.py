@@ -287,3 +287,17 @@ def test_status_from_airtable_restarts_the_status_clock(tmp_path):
     assert w["status"] == "Готови документи" and not w["status_changed_at"].startswith("2026-01-01")
     h = conn.execute("SELECT * FROM status_history WHERE candidate_id=?", (w["id"],)).fetchall()
     assert [(x["old_status"], x["new_status"], x["changed_by"]) for x in h] == [("Нов", "Готови документи", "Airtable")]
+
+
+def test_mapped_employer_id_wins_over_a_same_key_twin(tmp_path):
+    conn = _db(tmp_path)
+    conn.execute("INSERT INTO employer (name) VALUES ('Близнак ООД')")
+    chosen = conn.execute("INSERT INTO employer (name) VALUES ('БЛИЗНАК  ООД')").lastrowid   # same name key
+    conn.execute("INSERT INTO candidate (name_cyr, airtable_id) VALUES ('Име', 'recT')")
+    conn.commit()
+    airtable_sync.load_employer_aliases(conn, {"employers": {"Близнак (стар)": chosen}})
+    try:
+        airtable_sync._pull_record(conn, {"_id": "recT", "Име": "Име", "Фирма": "Близнак (стар)"}, _stats())
+        assert conn.execute("SELECT employer_id FROM candidate WHERE airtable_id='recT'").fetchone()[0] == chosen
+    finally:
+        airtable_sync.load_employer_aliases(conn, {})

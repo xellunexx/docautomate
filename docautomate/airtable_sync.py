@@ -100,12 +100,13 @@ def _cmp(field, v) -> str:
 # Airtable employer names the operator has declared to be an existing employer (the same mapping file the
 # importer uses, data/import-map.json): name key of the Airtable spelling -> name key of the local employer.
 _FIRMA_ALIAS: dict = {}
+_FIRMA_ALIAS_ID: dict = {}   # the same decisions as employer ids: assignment uses the exact employer chosen
 MAP_FILE = "import-map.json"
 
 
 def load_employer_aliases(conn, mapping: dict | None = None) -> dict:
     """Read the operator's employer decisions (from `mapping`, else data/import-map.json) into _FIRMA_ALIAS."""
-    global _FIRMA_ALIAS
+    global _FIRMA_ALIAS, _FIRMA_ALIAS_ID
     if mapping is None:
         # the map file sits next to the database; found through the connection itself, because the
         # background sync thread has no Flask application context
@@ -113,14 +114,15 @@ def load_employer_aliases(conn, mapping: dict | None = None) -> dict:
         db_file = next((r[2] for r in conn.execute("PRAGMA database_list") if r[1] == "main"), "")
         p = Path(db_file).parent / MAP_FILE if db_file else None
         mapping = json.loads(p.read_text(encoding="utf-8")) if p and p.exists() else {}
-    out = {}
+    out, ids = {}, {}
     for at_name, eid in (mapping.get("employers") or {}).items():
         if eid == "new":
             continue
         row = conn.execute("SELECT name FROM employer WHERE id=?", (int(eid),)).fetchone()
         if row:
             out[importer.name_key(at_name)] = importer.name_key(row["name"])
-    _FIRMA_ALIAS = out
+            ids[importer.name_key(at_name)] = int(eid)
+    _FIRMA_ALIAS, _FIRMA_ALIAS_ID = out, ids
     return out
 
 
@@ -183,6 +185,8 @@ def apply_remote(conn, cid, col, value):
 def _employer_by_name(conn, name):
     """The employer an Airtable name means: the operator's mapping first, then the name key, else a new one."""
     key = importer.name_key(name)
+    if key in _FIRMA_ALIAS_ID:
+        return _FIRMA_ALIAS_ID[key]          # the operator chose this exact employer
     key = _FIRMA_ALIAS.get(key, key)
     eid = next((e["id"] for e in conn.execute("SELECT id, name FROM employer")
                 if importer.name_key(e["name"]) == key), None)
