@@ -1371,7 +1371,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             return jsonify(error="Непознат вид текст."), 400
         pos = {f.name: request.form.get(f.name, "") for f in forms.POSITION}
         d = ai_text.draft(kind, pos, emp, hint=request.form.get("ai_hint", ""),
-                          recruitment_confirmed=request.form.get("ai_recruit") == "1")
+                          recruitment_confirmed=request.form.get("ai_recruit") == "1",
+                          template=request.form.get("template") == "1")
         return jsonify(fields=d.fields, source=d.source, warnings=d.warnings)
 
     # ------------------------------------------------------------ cases
