@@ -67,6 +67,39 @@ def _set_run_text(r, text: str) -> None:
             r.append(t)
 
 
+def make_bold(p, tag: str) -> None:
+    """Bold exactly the placeholder `tag` in paragraph p: its run is split so the text around it keeps
+    its own formatting, and only the placeholder run gets bold."""
+    for r in _runs(p):
+        t = _run_text(r)
+        i = t.find(tag)
+        if i < 0:
+            continue
+        before, after = t[:i], t[i + len(tag):]
+        parent = r.getparent()
+        if before:
+            rb = copy.deepcopy(r)
+            _set_run_text(rb, before)
+            parent.insert(parent.index(r), rb)
+        if after:
+            ra = copy.deepcopy(r)
+            _set_run_text(ra, after)
+            parent.insert(parent.index(r) + 1, ra)
+        _set_run_text(r, tag)
+        rpr = r.find(qn("w:rPr"))
+        if rpr is None:
+            rpr = r.makeelement(qn("w:rPr"), {})
+            r.insert(0, rpr)
+        for name in ("w:b", "w:bCs"):
+            el = rpr.find(qn(name))
+            if el is None:
+                el = rpr.makeelement(qn(name), {})
+                rpr.insert(0, el)
+            el.attrib.pop(qn("w:val"), None)
+        return
+    raise ValueError(f"placeholder {tag} not found for bold")
+
+
 def replace_span(p, start: int, end: int, new: str) -> None:
     """Replace paragraph characters [start, end) with `new`. The new text goes into the run that holds
     the value's first letter or digit (so it takes the formatting of the data itself, not of a quote
@@ -193,12 +226,18 @@ def derive(spec_path: Path, reference: Path) -> Path:
         if not m:
             raise SystemExit(f"paragraph {slot['index']}: the pattern does not match her file any more")
         # a field is a placeholder name, or literal text holding one (e.g. " {{ candidate.specialty }}"
-        # when a space must precede the value)
-        spans = sorted(((m.start(g), m.end(g), key if "{{" in key else "{{ " + key + " }}")
-                        for g, key in slot["fields"].items()), reverse=True)
-        for a, b, tag in spans:
+        # when a space must precede the value), or {"key": ..., "bold": true} when the operator asks for
+        # the value in bold although her file has it plain
+        def tag_of(spec):
+            key = spec["key"] if isinstance(spec, dict) else spec
+            return key if "{{" in key else "{{ " + key + " }}"
+        spans = sorted(((m.start(g), m.end(g), tag_of(f), isinstance(f, dict) and f.get("bold"))
+                        for g, f in slot["fields"].items()), reverse=True)
+        for a, b, tag, bold in spans:
             removed_values.append(text[a:b].strip())
             replace_span(p, a, b, tag)
+            if bold:
+                make_bold(p, tag.strip())
     recoloured = strip_marker_colour(doc)
     unlinked = unwrap_data_hyperlinks(doc)
     # her file's properties name a real person (author, last editor): a master carries no personal data

@@ -91,6 +91,11 @@ def test_working_conditions_declaration_has_the_worker_name_bold(tmp_path):
     name = ctx["candidate"]["name_cyr"]
     runs = [r for p in d.paragraphs for r in p.runs if name in r.text]
     assert runs and all(r.bold for r in runs)
+    # the title (г-н/г-жа) bold too, by the operator's request; the text before it stays plain
+    para = [p for p in d.paragraphs if name in p.text][0]
+    title = [r for r in para.runs if r.text.strip() == str(ctx["candidate"]["title"])]
+    assert title and all(r.bold for r in title)
+    assert not [r for r in para.runs if "заплащане на" in r.text and r.bold]
     assert "{{" not in "\n".join(p.text for p in d.paragraphs)
 
 

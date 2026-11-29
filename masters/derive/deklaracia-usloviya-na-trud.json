@@ -1,6 +1,6 @@
 {
  "master": "deklaracia-usloviya-na-trud.docx",
- "about": "Декларация за условия на труд (чл. 7, ал. 1, т. 2 ЗТМТМ), made from the client's own filled declaration. Patterns mark data spots by their place in the sentence; they hold no personal data.",
+ "about": "Декларация за условия на труд (чл. 7, ал. 1, т. 2 ЗТМТМ), made from the client's own filled declaration. Patterns mark data spots by their place in the sentence; they hold no personal data. The title (г-н/г-жа) is bold by the operator's request (2026-11-29), although plain in her file.",
  "paragraphs": [
   {
    "index": 4,
@@ -18,7 +18,10 @@
    "index": 8,
    "pattern": "(?P<pre>Спазени са условията на чл\\. 7, ал\\.1, т\\.2 от Закона за трудовата миграция и трудовата мобилност, а именно: предлаганите условия на труд и заплащане на )(?P<t>г-н|г-жа) (?P<name>.+?) не са по-неблагоприятни от условията за българските граждани за съответната категория труд, наети в дружеството\\.",
    "fields": {
-    "t": "candidate.title",
+    "t": {
+     "key": "candidate.title",
+     "bold": true
+    },
     "name": "candidate.name_cyr"
    }
   }
