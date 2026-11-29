@@ -69,6 +69,13 @@ header.top {
 .brand-text { display: flex; flex-direction: column; font-weight: 700; font-size: 1.02rem; line-height: 1.2; letter-spacing: -.01em; }
 .brand-text small { font-weight: 400; font-size: .76rem; color: var(--side-ink); letter-spacing: 0; }
 
+/* program switch: Docautomate | Synchro, under the name on every page */
+.apps { display: flex; gap: 4px; padding: 3px; margin: -8px 4px 0; border-radius: 10px; background: rgba(255,255,255,.06); }
+.apps .app { flex: 1; text-align: center; padding: 6px 8px; border-radius: 7px; font-size: .86rem; font-weight: 600;
+  color: var(--side-ink); text-decoration: none; white-space: nowrap; }
+.apps .app.on { background: var(--accent); color: #fff; }
+.apps a.app:hover { color: #fff; background: rgba(255,255,255,.1); }
+
 header nav { display: flex; flex-direction: column; gap: 2px; }
 header nav a {
   color: var(--side-ink); text-decoration: none; padding: 8px 12px; border-radius: 8px;
@@ -291,6 +298,8 @@ code.copy.copied { background: var(--ok-bg); border-color: var(--ok-line); }
   }
   .brand { padding: 2px; }
   .brand-text small { display: none; }
+  .apps { margin: 0; flex: none; }
+  .apps .app.on { display: none; }
   header nav { flex-direction: row; overflow-x: auto; flex: 1; scrollbar-width: none; }
   header nav a { padding: 6px 10px; }
   header nav a.on::before { display: none; }

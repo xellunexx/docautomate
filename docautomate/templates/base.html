@@ -10,6 +10,13 @@
 <body>
 <header class="top">
   <a class="brand" href="{{ url_for('home') }}" title="Начална страница: преглед и бърз старт"><span class="brand-mark" aria-hidden="true">D</span><span class="brand-text">Docautomate<small>Документи за чужденци</small></span></a>
+  {# the two programs on this address: on every page, signed in or not (also on the login page) #}
+  {% block apps %}
+  <div class="apps" role="group" aria-label="Програма">
+    <span class="app on" aria-current="page">Docautomate</span>
+    <a class="app" href="/portal/go/synchro" title="Отваря Synchro (офис: заявки, договори, счетоводство). Обратно – с бутона „Docautomate“ в Synchro или от /portal">Synchro →</a>
+  </div>
+  {% endblock %}
   {% if current_user %}
   <nav aria-label="Главно меню">
     {% set ep = request.endpoint or '' %}
@@ -50,7 +57,6 @@
   <div class="who">
     <span title="Влезли сте като този потребител">{{ current_user.full_name or current_user.username }}{% if current_user.is_super %} · супер юзър{% endif %}</span>
     <a href="{{ url_for('account') }}" title="Смяна на собствената парола">парола</a>
-    <a href="/portal" title="Избор между Docautomate и Synchro (офис: заявки, договори, счетоводство)">смени</a>
     <form method="post" action="{{ url_for('logout') }}" class="inline"><button class="btn link" title="Излиза от програмата на този компютър">изход</button></form>
   </div>
   {% endif %}

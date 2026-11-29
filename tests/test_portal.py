@@ -175,3 +175,28 @@ def test_public_address_behind_a_local_web_server_asks_where_to_go(app, synchro,
     # another host name through the local web server: plain Docautomate
     r = c.get("/", headers={"Host": "127.0.0.1:5000"}, environ_base={"REMOTE_ADDR": "127.0.0.1"})
     assert "/portal" not in r.headers.get("Location", "")
+
+
+def test_every_page_offers_one_click_to_synchro(app, client, synchro):
+    """Client's note: the login page gave no way to Synchro once the browser had chosen Docautomate.
+    The program switch is on every page, signed in or not, and leads straight into Synchro."""
+    anon = app.test_client()
+    anon.set_cookie("portal", "docautomate")
+    r = anon.get("/", headers=TUNNEL)
+    assert r.status_code == 302 and "/login" in r.headers["Location"]
+    login = anon.get("/login", headers=TUNNEL).get_data(as_text=True)
+    assert login.count('href="/portal/go/synchro"') == 1
+    signed_in = client.get("/").get_data(as_text=True)
+    assert signed_in.count('href="/portal/go/synchro"') == 1
+    r = anon.get("/portal/go/synchro", headers=TUNNEL)
+    assert r.status_code == 302 and "portal=synchro" in r.headers["Set-Cookie"]
+    assert anon.get("/", headers=TUNNEL).get_json()["path"] == "/"     # now Synchro answers
+
+
+def test_the_chooser_and_the_down_page_have_no_second_switch(app, monkeypatch):
+    c = app.test_client()
+    assert 'class="apps"' not in c.get("/portal", headers=TUNNEL).get_data(as_text=True)
+    monkeypatch.setenv("SYNCHRO_URL", "http://127.0.0.1:9")              # nothing listens there
+    c.set_cookie("portal", "synchro")
+    down = c.get("/", headers=TUNNEL)
+    assert down.status_code == 503 and 'class="apps"' not in down.get_data(as_text=True)
