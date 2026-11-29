@@ -347,3 +347,12 @@ def test_files_are_uploaded_only_at_the_bottom_and_the_passport_is_read_from_the
     new_id = _id_from(r)
     assert [x[0] for x in conn.execute("SELECT original_name FROM attachment WHERE owner_id=? AND category='passport'"
                                       " ORDER BY id", (new_id,))] == ["pasport.pdf", "svidetelstvo.pdf"]
+
+
+def test_worker_attachment_boxes_are_in_the_clients_order(client, app):
+    eid, pid, cid, case_id = _setup_case(client, app)
+    html = client.get(f"/candidates/{cid}").data.decode()
+    order = ["Паспорт и свидетелство за съдимост", "Invitation Letter", "Документи", "Разрешение Миграция",
+             "Медицинска застраховка", "Документи интервю виза", "НАП"]
+    pos = [html.index(f"<h3>{t}</h3>") for t in order]
+    assert pos == sorted(pos)

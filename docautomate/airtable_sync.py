@@ -1,9 +1,13 @@
 """Two-way sync between the local database and the client's Airtable "Candidates" table.
 
-Truth rule (three-way merge): a field changed on ONE side since the last sync moves to
-the other. Changed on BOTH sides -> the app wins (it generates the documents) and the
-conflict is written to sync_log so staff can see it on the График banner.
-Deletes never propagate to Airtable.
+Truth rule (operator decision 2026-11-29): Airtable's value is the truth, except a value a PERSON typed
+in the program after the worker was linked to the Airtable record (the change history shows who) - that
+one is kept, and when Airtable changed the same field too it is written to sync_log as a conflict for
+the График banner. A difference nobody typed here (left over from an import, or typed before the first
+Airtable read) is not a change of the program: the next read takes Airtable's value. Reading never
+erases: when Airtable is empty and never had the program's value, the program keeps it.
+A worker who is twice in Airtable keeps the plain three-way rule, so the two records cannot overwrite
+each other on every read. Deletes never propagate to Airtable.
 
 The token is read from the AIRTABLE_TOKEN environment variable (.env is auto-loaded by
 ai_text.load_dotenv) and is never written to the repository.
@@ -53,6 +57,9 @@ EXTRA_FIELDS = ("Резюме", "Заглавие", "Структура Инте
                 "Мед.застраховка", "Интервю виза", "НАП", "Application form")
 
 SYNCED = {**TEXT_FIELDS, **DATE_FIELDS, **SELECT_FIELDS, **LOOKUP_FIELDS}
+# the candidate column behind each field, as the change history (audit_log.field) names it
+LOOKUP_COLUMN = {"Фирма": "employer_id", "Позиция": "position_id", "Държава": "citizenship_id"}
+COLUMN = {**TEXT_FIELDS, **DATE_FIELDS, **SELECT_FIELDS, **LOOKUP_COLUMN}
 
 _queue: queue.Queue = queue.Queue()
 _worker_started = False
@@ -91,6 +98,8 @@ def _cmp(field, v) -> str:
     s = " ".join(s.split())
     if field in LATIN_FIELDS:
         s = s.translate(_LOOKALIKE)    # a Cyrillic "с" typed into a Latin name is the same letter on paper
+    if field == "Номер паспорт":
+        s = s.replace(" ", "")         # FA 0608954 = FA0608954: a passport number has no spaces
     if field in LOOKUP_FIELDS:
         k = importer.name_key(s)
         return _FIRMA_ALIAS.get(k, k) if field == "Фирма" else k
@@ -152,12 +161,27 @@ def _snapshot(conn, airtable_id) -> dict:
 
 
 def _save_snapshot(conn, airtable_id, cid, fields: dict):
+    # linked_at: the first merge of this record, set once (the update below leaves it)
     conn.execute(
-        "INSERT INTO sync_state (airtable_id, candidate_id, snapshot, synced_at)"
-        " VALUES (?,?,?,datetime('now','localtime'))"
+        "INSERT INTO sync_state (airtable_id, candidate_id, snapshot, synced_at, linked_at)"
+        " VALUES (?,?,?,datetime('now','localtime'),datetime('now','localtime'))"
         " ON CONFLICT(airtable_id) DO UPDATE SET candidate_id=excluded.candidate_id,"
         " snapshot=excluded.snapshot, synced_at=excluded.synced_at",
         (airtable_id, cid, json.dumps(fields, ensure_ascii=False)))
+
+
+def _person_changed(conn, cid, column, since) -> bool:
+    """Did a person change this field of the worker in the program since `since` (when the worker was linked
+    to the Airtable record)? Every edit in the program goes through app._update or the status change and is
+    written to the change history with the logged-in user; imports, data fixes and this sync write with no
+    user. Before the first merge (`since` empty) nothing counts: the record has no baseline yet."""
+    if not since:
+        return False
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit_log'").fetchone():
+        return False   # a database without the change history (bare test databases) has no person edits
+    return conn.execute(
+        "SELECT 1 FROM audit_log WHERE entity='candidate' AND entity_id=? AND field=? AND user_id IS NOT NULL"
+        " AND at>=? LIMIT 1", (cid, column, since)).fetchone() is not None
 
 
 def _log(conn, direction, cid, aid, field="", local="", remote="", message=""):
@@ -284,44 +308,44 @@ def _pull_record(conn, rec, stats):
     _keep_creation_day(conn, cid, rec.get("_createdTime"))
     snap = _snapshot(conn, aid)
     local = local_fields(conn, cand)
+    row = conn.execute("SELECT linked_at FROM sync_state WHERE airtable_id=?", (aid,)).fetchone()
+    since = row["linked_at"] if row else None
+    # a person twice in Airtable: each record has its own snapshot, and only the plain three-way rule keeps
+    # the two from overwriting each other on every read
+    twice = conn.execute("SELECT 1 FROM sync_state WHERE candidate_id=? AND airtable_id<>? LIMIT 1",
+                         (cid, aid)).fetchone() is not None
     dirty_remote = False
+    take = set()   # fields whose Airtable value is taken
     for a in SYNCED:
         r, l, s = remote[a], local[a], snap.get(a, "")
         rk, lk, sk = _cmp(a, r), _cmp(a, l), _cmp(a, s)   # compare by meaning, not by spelling
-        r_ch, l_ch = rk != sk, lk != sk
-        if a in LOOKUP_FIELDS:
-            # resolved through another table below; never a direct column write
-            if r_ch and not l_ch:
-                pass  # falls through to the lookup block
-            elif l_ch and r_ch and lk != rk:
-                dirty_remote = True
+        if rk == lk:
+            continue
+        r_ch = rk != sk
+        # the program's own change: different from the last read AND typed by a person since the link
+        l_ch = lk != sk and (twice or _person_changed(conn, cid, COLUMN[a], since))
+        if l_ch:
+            dirty_remote = True   # kept here: a person typed it (Airtable is never written to)
+            if r_ch:
                 stats["conflicts"] += 1
                 _log(conn, "conflict", cid, aid, a, l, r,
-                     "И двете страни са променени – пазена е стойността от програмата")
-            elif l_ch and not r_ch:
-                dirty_remote = True
+                     "И двете страни са променени – пазена е стойността, въведена в програмата")
             continue
-        if r_ch and not l_ch:
-            apply_remote(conn, cid, SYNCED[a], r)
-            stats["applied"] += 1
-            _log(conn, "pull", cid, aid, a, l, r, "Получено от Airtable")
-        elif l_ch and r_ch and lk != rk:
-            dirty_remote = True  # app wins: the documents are generated from here
-            stats["conflicts"] += 1
-            _log(conn, "conflict", cid, aid, a, l, r,
-                 "И двете страни са променени – пазена е стойността от програмата")
-        elif l_ch and not r_ch:
-            dirty_remote = True  # local change still not in Airtable
+        if not rk and lk != sk:
+            continue   # Airtable is empty and never had this value: reading does not erase it here
+        take.add(a)
+        if a in LOOKUP_FIELDS:
+            continue   # resolved through another table below; never a direct column write
+        apply_remote(conn, cid, SYNCED[a], r)
+        stats["applied"] += 1
+        _log(conn, "pull", cid, aid, a, l, r, "Получено от Airtable" if r_ch else
+             "Взето от Airtable – стойността тук не е въведена от служител")
     # employer / position / country selects: apply pulled names the way the importer does
     employer_changed = False
     for a, kind in LOOKUP_FIELDS.items():
-        name = remote.get(a, "")
-        if _cmp(a, name) == _cmp(a, snap.get(a, "")):
+        if a not in take:
             continue
-        if _cmp(a, local.get(a)) != _cmp(a, snap.get(a, "")):
-            continue  # local changed too: the app wins, logged as conflict above
-        if _cmp(a, local.get(a)) == _cmp(a, name):
-            continue  # already the same employer / position / country, only spelled differently
+        name = remote.get(a, "")
         if not name:
             # cleared in Airtable and unchanged here: clear it here too, like any other field
             apply_remote(conn, cid, {"employer": "employer_id", "position": "position_id",
@@ -330,25 +354,37 @@ def _pull_record(conn, rec, stats):
             stats["applied"] += 1
             _log(conn, "pull", cid, aid, a, local.get(a), "", "Изчистено в Airtable")
             continue
+        done = False
         if kind == "employer":
             apply_remote(conn, cid, "employer_id", _employer_by_name(conn, name))
-            employer_changed = True
+            employer_changed = done = True
         elif kind == "position":
             eid = conn.execute("SELECT employer_id FROM candidate WHERE id=?", (cid,)).fetchone()["employer_id"]
             if eid:
                 pid = importer._position_for(conn, eid, name, _NullStats())
                 apply_remote(conn, cid, "position_id", pid)
+                done = True
         elif kind == "citizenship":
             from .db import find_country
             c = find_country(conn, name)
-            if c:
+            if c:   # a country name the program does not know (a typo in Airtable) leaves the program's
                 apply_remote(conn, cid, "citizenship_id", c["id"])
+                done = True
+        if done:
+            stats["applied"] += 1
+            _log(conn, "pull", cid, aid, a, local.get(a), name, "Получено от Airtable")
     if employer_changed:
         _fit_to_employer(conn, cid, remote.get("Позиция") or local.get("Позиция", ""))
     cand = conn.execute("SELECT * FROM candidate WHERE id=?", (cid,)).fetchone()
+    # a difference that is gone (taken from Airtable, or Airtable now says the same) leaves the banner
+    now = local_fields(conn, cand)
+    same = [a for a in SYNCED if _cmp(a, now[a]) == _cmp(a, remote[a])]
+    if same:
+        conn.execute(f"UPDATE sync_log SET seen=1 WHERE direction='conflict' AND seen=0 AND candidate_id=?"
+                     f" AND airtable_id=? AND field IN ({','.join('?' * len(same))})", (cid, aid, *same))
     _pull_extra(conn, cand, rec)
-    # snapshot = what Airtable holds now: pulled values match local, local winners and
-    # pending edits stay "locally changed" so the next pull pushes instead of reverting them
+    # snapshot = what Airtable holds now: pulled values match local; a value a person typed here stays
+    # "locally changed" (and is kept on the next read), any other difference is taken from Airtable
     _save_snapshot(conn, aid, cid, remote)
     if dirty_remote and AIRTABLE_WRITES_ALLOWED:
         _queue.put(cid)

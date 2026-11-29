@@ -14,8 +14,8 @@
 <section class="panel report">
   <h2>Забавяне по статус <small class="muted">(всеки ден)</small></h2>
   <p class="muted small">Червените са първи; във всеки цвят – по дни над прага. Към {{ today|bgdate }}.</p>
-  {% if delayed %}<table class="list"><thead><tr><th>Работник</th><th>Работодател</th><th>Отговорник</th><th>Статус</th><th>От</th><th class="num">Дни</th><th class="num">Над прага</th></tr></thead><tbody>
-  {% for x in delayed %}<tr><td>{{ worker_link(x.r) }}</td><td>{{ x.r.employer or '' }}</td><td>{{ x.r.assigned }}</td><td><span class="tag delay-{{ x.delay }}">{{ x.r.status }}</span></td><td>{{ x.status_start|bgdate }}</td><td class="num">{{ x.days_in_status }}</td><td class="num">{{ x.days_over }}</td></tr>{% endfor %}
+  {% if delayed %}<table class="list"><thead><tr><th>Работник</th><th>Работодател</th><th>Тип виза</th><th>Отговорник</th><th>Статус</th><th>От</th><th class="num">Дни</th><th class="num">Над прага</th></tr></thead><tbody>
+  {% for x in delayed %}<tr><td>{{ worker_link(x.r) }}</td><td>{{ x.r.employer or '' }}</td><td>{{ x.r.visa_type or '' }}</td><td>{{ x.r.assigned }}</td><td><span class="tag delay-{{ x.delay }}">{{ x.r.status }}</span></td><td>{{ x.status_start|bgdate }}</td><td class="num">{{ x.days_in_status }}</td><td class="num">{{ x.days_over }}</td></tr>{% endfor %}
   </tbody></table>{% else %}<p class="empty">Няма забавени работници.</p>{% endif %}
 </section>
 
@@ -23,10 +23,10 @@
   <h2>Движение за седмицата <small class="muted">(всеки понеделник)</small></h2>
   <h3>Миналата седмица: {{ movement.last[0]|bgdate }} – {{ movement.last[1]|bgdate }}</h3>
   <p>Входирания: <b>{{ movement.filed }}</b> · Получени разрешения: <b>{{ movement.permits }}</b> · Получени визи: <b>{{ movement.visas }}</b> · Събития: <b>{{ movement.last_events|length }}</b></p>
-  {% if movement.last_events %}<ul class="plain">{% for e in movement.last_events %}<li>{{ e.date|bgdate }} · {{ e.label }} · {{ worker_link(e.r) }} · {{ e.r.employer or '' }} · {{ e.r.assigned }}</li>{% endfor %}</ul>{% endif %}
+  {% if movement.last_events %}<ul class="plain">{% for e in movement.last_events %}<li>{{ e.date|bgdate }} · {{ e.label }} · {{ worker_link(e.r) }} · {{ e.r.employer or '' }}{% if e.r.visa_type %} · {{ e.r.visa_type }}{% endif %} · {{ e.r.assigned }}</li>{% endfor %}</ul>{% endif %}
   <h3>Започващата седмица: {{ movement.next[0]|bgdate }} – {{ movement.next[1]|bgdate }}</h3>
-  {% if movement.next_events %}<table class="list"><thead><tr><th>Дата</th><th>Събитие</th><th>Работник</th><th>Работодател</th><th>Отговорник</th></tr></thead><tbody>
-  {% for e in movement.next_events %}<tr><td>{{ e.date|bgdate }}</td><td>{{ e.label }}</td><td>{{ worker_link(e.r) }}</td><td>{{ e.r.employer or '' }}</td><td>{{ e.r.assigned }}</td></tr>{% endfor %}
+  {% if movement.next_events %}<table class="list"><thead><tr><th>Дата</th><th>Събитие</th><th>Работник</th><th>Работодател</th><th>Тип виза</th><th>Отговорник</th></tr></thead><tbody>
+  {% for e in movement.next_events %}<tr><td>{{ e.date|bgdate }}</td><td>{{ e.label }}</td><td>{{ worker_link(e.r) }}</td><td>{{ e.r.employer or '' }}</td><td>{{ e.r.visa_type or '' }}</td><td>{{ e.r.assigned }}</td></tr>{% endfor %}
   </tbody></table>{% else %}<p class="empty">Няма планирани събития.</p>{% endif %}
 </section>
 
@@ -34,8 +34,8 @@
   <h2>Изтичащо пребиваване <small class="muted">(на 1-во число)</small></h2>
   {% for key, label in [('yellow', 'Жълто · 91–120 дни'), ('orange', 'Оранжево · 61–90 дни'), ('red', 'Червено · 0–60 дни'), ('expired', 'Изтекъл срок')] %}
   <h3 class="res-{{ key }}">{{ label }} ({{ residence[key]|length }})</h3>
-  {% if residence[key] %}<table class="list"><thead><tr><th>Работник</th><th>Работодател</th><th>Отговорник</th><th>Срок на пребиваване</th><th class="num">Остават дни</th></tr></thead><tbody>
-  {% for x in residence[key] %}<tr><td>{{ worker_link(x.r) }}</td><td>{{ x.r.employer or '' }}</td><td>{{ x.r.assigned }}</td><td>{{ x.r.residence_until|bgdate }}</td><td class="num">{{ x.days }}</td></tr>{% endfor %}
+  {% if residence[key] %}<table class="list"><thead><tr><th>Работник</th><th>Работодател</th><th>Тип виза</th><th>Отговорник</th><th>Срок на пребиваване</th><th class="num">Остават дни</th></tr></thead><tbody>
+  {% for x in residence[key] %}<tr><td>{{ worker_link(x.r) }}</td><td>{{ x.r.employer or '' }}</td><td>{{ x.r.visa_type or '' }}</td><td>{{ x.r.assigned }}</td><td>{{ x.r.residence_until|bgdate }}</td><td class="num">{{ x.days }}</td></tr>{% endfor %}
   </tbody></table>{% endif %}
   {% endfor %}
 </section>
@@ -54,8 +54,8 @@
     <button class="btn" data-help="emp-show" title="Показва справката за избрания работодател">Покажи</button></form>
   {% if emp %}
   <p><b>{{ emp.name }}</b>, ЕИК {{ emp.eik }} · към {{ today|bgdate }} · работници: {{ emp_rows|length }}</p>
-  <table class="list"><thead><tr><th>№</th><th>Работник</th><th>Статус</th><th>Входиране</th><th>Разрешение</th><th>Интервю за виза</th><th>Виза</th><th>Пристигане</th><th>Срок на пребиваване</th></tr></thead><tbody>
-  {% for r in emp_rows %}<tr><td>{{ r.ref_no }}</td><td>{{ r.name_cyr or r.name_lat }}</td><td>{{ r.status }}</td><td>{{ r.filed_date|bgdate }}</td><td>{{ r.permit_date|bgdate }}</td><td>{{ r.visa_interview_date|bgdate }}</td><td>{{ r.visa_date|bgdate }}</td><td>{{ r.arrival_date|bgdate }}</td><td>{{ r.residence_until|bgdate }}</td></tr>{% endfor %}
+  <table class="list"><thead><tr><th>№</th><th>Работник</th><th>Статус</th><th>Тип виза</th><th>Входиране</th><th>Разрешение</th><th>Интервю за виза</th><th>Виза</th><th>Пристигане</th><th>Срок на пребиваване</th></tr></thead><tbody>
+  {% for r in emp_rows %}<tr><td>{{ r.ref_no }}</td><td>{{ r.name_cyr or r.name_lat }}</td><td>{{ r.status }}</td><td>{{ r.visa_type or '' }}</td><td>{{ r.filed_date|bgdate }}</td><td>{{ r.permit_date|bgdate }}</td><td>{{ r.visa_interview_date|bgdate }}</td><td>{{ r.visa_date|bgdate }}</td><td>{{ r.arrival_date|bgdate }}</td><td>{{ r.residence_until|bgdate }}</td></tr>{% endfor %}
   </tbody></table>
   <p class="muted small no-print">За PDF натиснете „Печат / PDF“ горе.</p>
   {% endif %}

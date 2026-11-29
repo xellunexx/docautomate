@@ -76,6 +76,25 @@ def delayed(rows, today: date | None = None) -> list[dict]:
     return out
 
 
+PERMIT_STATUS = "Получено разрешение"
+
+
+def permits(rows, start: date, end: date, today: date | None = None) -> dict:
+    """Табло card „Получено разрешение“: the workers now in that status (longest since the permit first, with
+    their delay colour) and how many permits were received inside [start, end] by the permit date."""
+    today = today or date.today()
+    now = []
+    for r in rows:
+        if r["status"] != PERMIT_STATUS:
+            continue
+        d = sched._day(r["permit_date"])
+        now.append({"r": r, "date": d, "days": (today - d).days if d else None,
+                    "delay": sched.addition_info(r, today)["delay"]})
+    now.sort(key=lambda x: (x["days"] is None, -(x["days"] or 0), x["r"]["ref_no"] or 0))
+    in_period = sum(1 for r in rows if (d := sched._day(r["permit_date"])) and start <= d <= end)
+    return {"now": now, "in_period": in_period}
+
+
 def by_status(rows) -> list[tuple[str, int]]:
     counts = {s: 0 for s in sched.ALL_STATUSES}
     for r in rows:

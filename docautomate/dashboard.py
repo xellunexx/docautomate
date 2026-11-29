@@ -66,6 +66,7 @@ def register(app):
             delayed=reports.delayed(rows, today), stalled=pipeline.stalled(rows, today),
             stall_days=pipeline.STALL_DAYS, status_counts=reports.by_status(rows),
             residence=reports.residence(rows, today), events=evs,
+            permits=reports.permits(rows, start, end, today),
             event_counts={k: sum(1 for e in evs if e["field"] == k) for k, _ in reports.EVENTS},
             weeks=reports.calendar_weeks(start, end, evs), prev_at=prev_at, next_at=next_at,
             custom=custom, keep_args=keep, pdf=render.converter_name(),

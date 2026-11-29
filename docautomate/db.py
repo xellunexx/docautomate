@@ -204,15 +204,16 @@ def close_db(_exc=None):
 
 VISA_TYPES = ("1 година", "3 години", "3 месеца", "Удължаване")
 
-# The seven attachment fields of a worker (задание, раздел 02) and the employer's one.
+# The seven attachment fields of a worker (задание, раздел 02) and the employer's one. The order is the order
+# of the boxes on the worker page (the client's order, 2026-11-29).
 WORKER_ATTACHMENTS = (
     ("passport", "Паспорт и свидетелство за съдимост"),
+    ("invitation", "Invitation Letter"),
     ("documents", "Документи"),
-    ("nap", "НАП"),
-    ("visa_interview", "Документи интервю виза"),
     ("permit", "Разрешение Миграция"),
     ("insurance", "Медицинска застраховка"),
-    ("invitation", "Invitation Letter"),
+    ("visa_interview", "Документи интервю виза"),
+    ("nap", "НАП"),
 )
 # „Заявки“: the employer's request files (copied from Airtable's requests table or uploaded here)
 EMPLOYER_ATTACHMENTS = (("company", "Фирмени документи"), ("requests", "Заявки"))
@@ -358,6 +359,11 @@ _ADDED_COLUMNS = {
         # job title in English (a translation, typed once per position; not transliterated)
         ("title_en", "TEXT NOT NULL DEFAULT ''"),
     ],
+    # when the worker was first merged with this Airtable record: a person's edit counts as the program's own
+    # change (kept over Airtable) only when it is newer than this (airtable_sync._person_changed)
+    "sync_state": [
+        ("linked_at", "TEXT"),
+    ],
 }
 
 
@@ -407,6 +413,13 @@ def _migrate(conn: sqlite3.Connection) -> None:
             if name not in have:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
                 added.add((table, name))
+    # records merged before linked_at existed: the moment they were linked (the "new worker" / "linked" line
+    # of the sync log), else the first read ever (every older record was merged in it)
+    conn.execute(
+        "UPDATE sync_state SET linked_at=coalesce("
+        "(SELECT min(l.ts) FROM sync_log l WHERE l.airtable_id=sync_state.airtable_id AND l.message IN"
+        " ('Нов работник, дошъл от Airtable', 'Свързан със съществуващ запис')),"
+        " (SELECT min(ts) FROM sync_log), synced_at) WHERE linked_at IS NULL")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_candidate_ref ON candidate(ref_no)")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_employer_ref ON employer(ref_no)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_candidate_employer ON candidate(employer_id)")

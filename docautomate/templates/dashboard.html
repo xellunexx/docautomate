@@ -40,6 +40,13 @@
     <summary data-help="kpi-status" title="Брой работници във всеки статус. Кликнете за разбивката."><b>{{ rows|length }}</b><span>работници</span><small>по статус – кликнете</small></summary>
     <ul class="status-counts">{% for s, n in status_counts %}<li><a href="{{ url_for('schedule', **dict(keep_args, status=s)) }}" data-help="status-link" title="Отваря Справки (График) с този статус и същите филтри">{{ s }}</a> <b>{{ n }}</b></li>{% endfor %}</ul>
   </details>
+  <details class="kpi {{ 'red' if permits.now|selectattr('delay', 'eq', 'red')|list }}">
+    <summary data-help="kpi-permits" title="Работници в статус „Получено разрешение“ (чакат следващата стъпка) и колко разрешения са получени в избрания период. Кликнете за списъка.">
+      <b>{{ permits.now|length }}</b><span>получено разрешение</span><small>{{ permits.in_period }} получени в периода</small></summary>
+    {% if permits.now %}<table class="list small"><thead><tr><th>Работник</th><th>Работодател</th><th>Тип виза</th><th>Получено на</th><th class="num">Дни</th><th>Отговорник</th></tr></thead><tbody>
+    {% for x in permits.now %}<tr><td>{{ worker_link(x.r) }}</td><td>{{ x.r.employer or '' }}</td><td>{{ x.r.visa_type or '' }}</td><td>{% if x.date %}<span class="tag {{ 'delay-' ~ x.delay if x.delay }}">{{ x.date|bgdate }}</span>{% else %}—{% endif %}</td><td class="num">{{ x.days if x.days is not none else '—' }}</td><td>{{ x.r.assigned }}</td></tr>{% endfor %}
+    </tbody></table>{% else %}<p class="empty">Няма работници в този статус.</p>{% endif %}
+  </details>
   <details class="kpi {{ 'red' if residence.red else '' }}">
     <summary data-help="kpi-residence" title="Дни до „Срок на пребиваване“: червено 0–60, оранжево 61–90, жълто 91–120. Кликнете за списъците.">
       <b>{{ residence.red|length + residence.orange|length + residence.yellow|length }}</b><span>пребиваване изтича скоро</span>

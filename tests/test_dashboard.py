@@ -193,3 +193,37 @@ def test_mail_links_default_to_the_public_address(app, monkeypatch):
     monkeypatch.delenv("PORTAL_HOSTS")
     conn.execute("DELETE FROM setting WHERE key='base_url'")
     assert mailer.settings(conn)["base_url"] == "http://127.0.0.1:5000"       # office PC: as before
+
+
+def test_permit_card_counts_the_workers_in_status_and_the_permits_of_the_period():
+    today = date(2026, 11, 26)
+    rows = [_rows(ref_no=1, status="Получено разрешение", permit_date="2026-11-24"),   # in status, in period
+            _rows(ref_no=2, status="Получено разрешение", permit_date="2026-09-01"),   # in status, long ago
+            _rows(ref_no=3, status="Получено разрешение"),                             # in status, no date
+            _rows(ref_no=4, status="Интервю за виза", permit_date="2026-11-23")]       # moved on, in period
+    out = reports.permits(rows, date(2026, 11, 23), date(2026, 11, 29), today)
+    assert [x["r"]["ref_no"] for x in out["now"]] == [2, 1, 3]      # longest since the permit first
+    assert out["now"][0]["days"] == 86 and out["now"][2]["days"] is None
+    assert out["in_period"] == 2
+
+
+def test_dashboard_permit_card_and_visa_type_in_reports_and_mails(client, app):
+    eid, pid, cid, case_id = _setup_case(client, app)
+    c = _db(app)
+    monday, _ = reports.week_bounds(date.today())
+    # permit 70 days ago (delayed), arrival this week (an event), residence ending in 30 days: every table shows
+    c.execute("UPDATE candidate SET status='Получено разрешение', permit_date=?, visa_type='3 години',"
+              " arrival_date=?, residence_until=? WHERE id=?",
+              ((date.today() - timedelta(days=70)).isoformat(), monday.isoformat(),
+               (date.today() + timedelta(days=30)).isoformat(), cid))
+    c.commit()
+    html = client.get("/").data.decode()
+    assert 'data-help="kpi-permits"' in html and "1</b><span>получено разрешение" in html
+    assert "0 получени в периода" in html and '<td class="num">70</td>' in html
+    html = client.get("/reports").data.decode()
+    assert html.count("<th>Тип виза</th>") == 3 and "<td>3 години</td>" in html   # delays, week, residence
+    html = client.get(f"/reports?employer_report={eid}").data.decode()
+    assert html.count("<th>Тип виза</th>") == 4
+    with app.app_context():
+        for kind in ("delays", "movement", "residence"):
+            assert "<th>Тип виза</th>" in mailer.build(c, kind)[1], kind

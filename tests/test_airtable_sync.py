@@ -100,14 +100,108 @@ def test_same_value_in_other_spelling_is_not_a_conflict(tmp_path):
     assert conn.execute("SELECT count(*) FROM sync_log WHERE direction='conflict'").fetchone()[0] == 0
 
 
-def test_real_difference_is_still_a_conflict_and_local_value_kept(tmp_path):
+def _person_edit(conn, cid, column, value, at="2099-01-01 00:00:00"):
+    """A change made by a logged-in person in the program, as app._update writes it (value + history)."""
+    from docautomate import auth
+    auth.init(conn)
+    conn.execute(f"UPDATE candidate SET {column}=? WHERE id=?", (value, cid))
+    conn.execute("INSERT INTO audit_log (at, user_id, username, action, entity, entity_id, field, new_value)"
+                 " VALUES (?, 1, 'служител', 'update', 'candidate', ?, ?, ?)", (at, cid, column, value))
+    conn.commit()
+
+
+def test_value_typed_before_the_first_read_gives_way_to_airtable(tmp_path):
+    # a worker entered here by hand before the first Airtable read: Airtable is the truth (it was kept before)
     conn = _db(tmp_path)
-    conn.execute("INSERT INTO candidate (name_cyr, contact, airtable_id) VALUES ('Име', 'Иван', 'recB')")
+    conn.execute("INSERT INTO candidate (name_cyr, contact, status, airtable_id) VALUES ('Име', 'Иван', 'Нов', 'recB')")
     conn.commit()
     s = _stats()
-    airtable_sync._pull_record(conn, {"_id": "recB", "Име": "Име", "Контакт": "Петър"}, s)
-    assert s["conflicts"] == 1
-    assert conn.execute("SELECT contact FROM candidate").fetchone()[0] == "Иван"
+    airtable_sync._pull_record(conn, {"_id": "recB", "Име": "Име", "Контакт": "Петър",
+                                      "Статус": "Изпратен легализация"}, s)
+    w = conn.execute("SELECT contact, status FROM candidate").fetchone()
+    assert s["conflicts"] == 0 and (w[0], w[1]) == ("Петър", "Изпратен легализация")
+
+
+def test_a_difference_left_by_the_first_read_is_taken_from_airtable(tmp_path):
+    # the state the first version left: the program's old value counted as "changed here" against a baseline
+    # that already held Airtable's value, so it was never corrected; the conflict line leaves the banner
+    conn = _db(tmp_path)
+    cid = conn.execute("INSERT INTO candidate (name_cyr, status, airtable_id) VALUES ('Име', 'Нов', 'recR')").lastrowid
+    airtable_sync._save_snapshot(conn, "recR", cid, {"Име": "Име", "Статус": "Изпратен легализация"})
+    airtable_sync._log(conn, "conflict", cid, "recR", "Статус", "Нов", "Изпратен легализация", "старо")
+    conn.commit()
+    airtable_sync._pull_record(conn, {"_id": "recR", "Име": "Име", "Статус": "Изпратен легализация"}, _stats())
+    assert conn.execute("SELECT status FROM candidate").fetchone()[0] == "Изпратен легализация"
+    assert airtable_sync.pending_conflicts(conn) == []
+
+
+def test_a_value_a_person_typed_after_the_link_is_kept(tmp_path):
+    conn = _db(tmp_path)
+    rec = {"_id": "recP", "Име": "Име", "Контакт": "Петър"}
+    airtable_sync._pull_record(conn, rec, _stats())
+    cid = conn.execute("SELECT id FROM candidate").fetchone()[0]
+    _person_edit(conn, cid, "contact", "Иван")
+    s = _stats()
+    airtable_sync._pull_record(conn, rec, s)                      # Airtable unchanged: the person's value stays
+    assert conn.execute("SELECT contact FROM candidate").fetchone()[0] == "Иван" and s["conflicts"] == 0
+    s = _stats()
+    airtable_sync._pull_record(conn, {**rec, "Контакт": "Мария"}, s)   # both changed: kept, shown as conflict
+    assert conn.execute("SELECT contact FROM candidate").fetchone()[0] == "Иван" and s["conflicts"] == 1
+
+
+def test_a_person_edit_from_before_the_link_does_not_count(tmp_path):
+    conn = _db(tmp_path)
+    cid = conn.execute("INSERT INTO candidate (name_cyr, contact, airtable_id) VALUES ('Име', 'Иван', 'recQ')").lastrowid
+    conn.commit()
+    _person_edit(conn, cid, "contact", "Иван", at="2000-01-01 00:00:00")
+    airtable_sync._pull_record(conn, {"_id": "recQ", "Име": "Име", "Контакт": "Петър"}, _stats())
+    assert conn.execute("SELECT contact FROM candidate").fetchone()[0] == "Петър"
+
+
+def test_reading_never_erases_a_value_airtable_never_had(tmp_path):
+    conn = _db(tmp_path)
+    conn.execute("INSERT INTO candidate (name_cyr, permit_date, airtable_id) VALUES ('Име', '2026-03-26', 'recZ')")
+    conn.commit()
+    for _ in range(2):
+        airtable_sync._pull_record(conn, {"_id": "recZ", "Име": "Име"}, _stats())
+    assert conn.execute("SELECT permit_date FROM candidate").fetchone()[0] == "2026-03-26"
+
+
+def test_a_passport_number_with_a_space_is_the_same_number(tmp_path):
+    conn = _db(tmp_path)
+    conn.execute("INSERT INTO candidate (name_cyr, passport_no, airtable_id) VALUES ('Име', 'FA0608954', 'recV')")
+    conn.commit()
+    s = _stats()
+    airtable_sync._pull_record(conn, {"_id": "recV", "Име": "Име", "Номер паспорт": "FA 0608954"}, s)
+    assert s["applied"] == 0 and s["conflicts"] == 0
+    assert conn.execute("SELECT passport_no FROM candidate").fetchone()[0] == "FA0608954"
+
+
+def test_two_airtable_records_of_one_person_do_not_overwrite_each_other(tmp_path):
+    conn = _db(tmp_path)
+    a = {"_id": "recA1", "Име": "Двама", "Номер паспорт": "XX2", "Статус": "Нов"}
+    b = {"_id": "recA2", "Име": "Двама", "Номер паспорт": "XX2", "Статус": "Отказ"}
+    counts = []
+    for _ in range(3):   # three background reads
+        airtable_sync._pull_record(conn, a, _stats())
+        airtable_sync._pull_record(conn, b, _stats())
+        counts.append(conn.execute("SELECT count(*) FROM status_history").fetchone()[0])
+    assert counts[0] == counts[1] == counts[2]
+    assert conn.execute("SELECT count(*) FROM candidate").fetchone()[0] == 1
+
+
+def test_records_linked_before_the_link_time_existed_get_it(tmp_path):
+    conn = _db(tmp_path)
+    cid = conn.execute("INSERT INTO candidate (name_cyr) VALUES ('Име')").lastrowid
+    conn.execute("INSERT INTO sync_state (airtable_id, candidate_id, synced_at) VALUES ('recO', ?, '2026-12-01 10:00:00')", (cid,))
+    conn.execute("INSERT INTO sync_state (airtable_id, candidate_id, synced_at) VALUES ('recY', ?, '2026-12-01 10:00:00')", (cid,))
+    conn.execute("INSERT INTO sync_log (ts, direction, message) VALUES ('2026-11-29 01:38:39', 'pull', 'първо четене')")
+    conn.execute("INSERT INTO sync_log (ts, direction, airtable_id, message) VALUES"
+                 " ('2026-11-30 09:00:00', 'pull', 'recY', 'Свързан със съществуващ запис')")
+    conn.commit()
+    init_db(conn)
+    got = dict(conn.execute("SELECT airtable_id, linked_at FROM sync_state").fetchall())
+    assert got == {"recO": "2026-11-29 01:38:39", "recY": "2026-11-30 09:00:00"}
 
 
 def test_operator_declared_same_employer_is_not_a_conflict(tmp_path):
