@@ -190,3 +190,21 @@ def test_old_database_is_migrated(tmp_path):
     create_app(data_dir=data, testing=True)
     assert c.execute("SELECT count(*) FROM employer_address").fetchone()[0] == 1
     assert [r[0] for r in c.execute("SELECT ref_no FROM candidate ORDER BY id")] == [1001, 1002]
+
+
+def test_worker_gets_the_employers_only_position_and_new_position_box_is_folded(client, app):
+    uzb = _uzb(app)
+    eid = _id_from(client.post("/employers/new", data=_employer("САМО ЕДНА ООД")))
+    c = _db(app)
+    pid = c.execute("INSERT INTO position (employer_id, title) VALUES (?, 'Общ работник')", (eid,)).lastrowid
+    c.commit()
+    r = client.post("/candidates/new", data=_worker(eid, uzb, passport_no="ONE1"))   # no position chosen
+    assert r.status_code == 302
+    assert c.execute("SELECT position_id FROM candidate WHERE id=?", (_id_from(r),)).fetchone()[0] == pid
+    # two positions: nothing is guessed
+    c.execute("INSERT INTO position (employer_id, title) VALUES (?, 'Готвач')", (eid,)); c.commit()
+    r = client.post("/candidates/new", data=_worker(eid, uzb, passport_no="ONE2"))
+    assert c.execute("SELECT position_id FROM candidate WHERE id=?", (_id_from(r),)).fetchone()[0] is None
+    # the "new position" box is hidden behind "+ нова длъжност" until needed
+    page = client.get("/candidates/new").get_data(as_text=True)
+    assert 'id="pos-new-toggle"' in page and re.search(r'id="f-position_new"[^>]*hidden', page)

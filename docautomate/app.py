@@ -908,6 +908,11 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 errs["position_id"] = "Длъжност: не е на избрания работодател"
             else:
                 out["position_id"] = p["id"]
+        else:
+            # nothing chosen: when the employer has exactly one position, that is the worker's position
+            only = d.execute("SELECT id FROM position WHERE employer_id=?", (eid,)).fetchall()
+            if len(only) == 1:
+                out["position_id"] = only[0]["id"]
         addr = form.get("workplace_address", "").strip()
         if addr:
             if not d.execute("SELECT 1 FROM employer_address WHERE employer_id=? AND address=?",

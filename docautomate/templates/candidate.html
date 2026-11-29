@@ -52,8 +52,9 @@
       <option value="">—</option>
       {% for p in positions %}<option value="{{ p.id }}" data-emp="{{ p.employer_id }}" {{ 'selected' if values.get('position_id')|string == p.id|string }}>{{ p.title }}{% if p.nkpd %} ({{ p.nkpd }}){% endif %}</option>{% endfor %}
     </select>
-    <input id="f-position_new" name="position_new" value="{{ values.get('position_new') or '' }}" placeholder="или напишете нова длъжност" aria-label="Нова длъжност">
-    {% if errors.get('position_id') %}<p class="err">{{ errors.position_id }}</p>{% else %}<p class="help">Изберете от длъжностите на работодателя или напишете нова: тя се добавя към работодателя при запис</p>{% endif %}
+    <button type="button" class="btn link" id="pos-new-toggle" aria-expanded="{{ 'true' if values.get('position_new') else 'false' }}" aria-controls="f-position_new" title="Длъжност, която я няма в списъка на работодателя">+ нова длъжност</button>
+    <input id="f-position_new" name="position_new" value="{{ values.get('position_new') or '' }}" placeholder="име на новата длъжност" aria-label="Нова длъжност" {{ '' if values.get('position_new') else 'hidden' }}>
+    {% if errors.get('position_id') %}<p class="err">{{ errors.position_id }}</p>{% else %}<p class="help">Длъжностите на работодателя. Ако е само една, избира се сама.</p>{% endif %}
   </div>
   {% set extra_names = ('birth_country_id', 'passport_issued_by', 'phone', 'marital_status', 'education', 'specialty', 'qualification') %}
   {% for f in fields if not f.required and f.name not in extra_names %}{{ field(f, values, errors, countries) }}{% endfor %}
@@ -276,14 +277,24 @@
   function filterByEmployer() {
     ['f-workplace_address', 'f-position_id'].forEach(function (id) {
       const sel = document.getElementById(id);
+      const shown = [];
       sel.querySelectorAll('option[data-emp]').forEach(function (o) {
         const show = o.dataset.emp === emp.value;
         o.hidden = !show; o.disabled = !show;
         if (!show && o.selected) sel.value = '';
+        if (show) shown.push(o);
       });
+      // one choice only: take it (the server does the same when the field is left empty)
+      if (id === 'f-position_id' && shown.length === 1 && !sel.value) sel.value = shown[0].value;
     });
   }
   emp.addEventListener('change', filterByEmployer); filterByEmployer();
+  const posToggle = document.getElementById('pos-new-toggle'), posNew = document.getElementById('f-position_new');
+  posToggle.addEventListener('click', function () {
+    const open = posNew.hidden;
+    posNew.hidden = !open; posToggle.setAttribute('aria-expanded', String(open));
+    if (open) posNew.focus(); else posNew.value = '';
+  });
   document.getElementById('mrz-parse').addEventListener('click', () => {
     const fd = new FormData(); fd.append('mrz_text', document.getElementById('mrz-text').value); send(fd);
   });
