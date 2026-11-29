@@ -159,3 +159,19 @@ def test_an_uploaded_page_is_downloaded_not_opened(app, synchro):
     assert r.headers["Content-Disposition"].startswith("attachment;") and "x.html" in r.headers["Content-Disposition"]
     assert r.headers["X-Content-Type-Options"] == "nosniff"
     assert "Content-Disposition" not in c.get("/api/orders").headers, "ordinary answers stay as they are"
+
+
+def test_public_address_behind_a_local_web_server_asks_where_to_go(app, synchro, monkeypatch):
+    """Caddy on the same machine (no Cloudflare headers): PORTAL_HOSTS names the public addresses."""
+    monkeypatch.setenv("PORTAL_HOSTS", "staffconsult.example.org")
+    c = app.test_client()
+    public = {"headers": {"Host": "staffconsult.example.org"}, "environ_base": {"REMOTE_ADDR": "127.0.0.1"}}
+    r = c.get("/", **public)
+    assert r.status_code == 302 and r.headers["Location"].endswith("/portal")
+    assert "Къде отивате?" in c.get("/portal", **public).get_data(as_text=True)
+    # the same host name from another machine (not through the local web server) is not trusted
+    r = c.get("/", headers={"Host": "staffconsult.example.org"}, environ_base={"REMOTE_ADDR": "198.51.100.1"})
+    assert "/portal" not in r.headers.get("Location", "")
+    # another host name through the local web server: plain Docautomate
+    r = c.get("/", headers={"Host": "127.0.0.1:5000"}, environ_base={"REMOTE_ADDR": "127.0.0.1"})
+    assert "/portal" not in r.headers.get("Location", "")
