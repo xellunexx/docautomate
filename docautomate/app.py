@@ -710,12 +710,13 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         row = get_db().execute("SELECT * FROM candidate WHERE id=?", (cid,)).fetchone()
         info = sched.addition_info(row)
         if request.is_json:
+            reported = ((set(values) | (set(data) & (EDITABLE_TEXT | EDITABLE_DATES | {"status", "visa_type"})))
+                        - {"assigned_user_id"})
             return jsonify(ok=not errors, errors=errors, status=row["status"], delay=info["delay"],
                            assigned_user_id=row["assigned_user_id"],
                            days_in_status=info["days_in_status"], residence_days=info["residence_days"],
                            residence_band=info["residence_band"],
-                           values={k: (_iso_to_bg(row[k]) if k in EDITABLE_DATES else row[k]) for k in values
-                                   if k != "assigned_user_id"}), \
+                           values={k: (_iso_to_bg(row[k]) if k in EDITABLE_DATES else row[k]) for k in reported}), \
                 (200 if not errors else 422)
         for e in errors.values():
             flash(e, "error")

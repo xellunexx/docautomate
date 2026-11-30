@@ -506,7 +506,7 @@ td.run-cell { white-space: nowrap; } td.run-cell form { display: block; margin-t
 .agrid-wrap { overflow: auto; max-height: calc(100vh - 240px); border: 1px solid var(--line);
   border-radius: var(--r-sm); background: var(--surface); }
 .agrid { border-collapse: separate; border-spacing: 0; font-size: .83rem; min-width: 100%; }
-.agrid tr.search-miss { display: none; }
+.agrid tr.search-miss, .agrid tr.filter-miss { display: none; }
 .agrid th, .agrid td { border-right: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft);
   padding: 0 8px; height: 34px; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 .agrid th { position: sticky; top: 0; z-index: 3; background: var(--sunken); font-weight: 600; font-size: .78rem;
@@ -614,3 +614,150 @@ details.extra-fields .grid-form.inner { margin-top: 10px; }
 body.help-pick, body.help-pick * { cursor: help !important; }
 .help-pick-hover { outline: 2px dashed #7d93f0 !important; outline-offset: 2px; }
 @media print { .help-btn, .help-hint, .help-panel, .help-card, .help-ring, .help-dim { display: none !important; } }
+
+/* ---------------------------------------------------------------- mobile (< 768px) */
+@media (max-width: 768px) {
+  body { display: block; overflow-x: clip; }
+  header.top {
+    position: relative; height: auto; flex-direction: row; flex-wrap: wrap;
+    align-items: center; gap: 8px 10px; padding: 10px 12px; z-index: 5; overflow: visible;
+  }
+  .brand { padding: 2px 4px; min-height: 44px; }
+  .brand-text { display: flex; }
+  .brand-text small { display: none; }
+  .apps { margin: 0; flex: none; }
+  .apps .app, .apps .app.on {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-height: 38px; padding: 6px 10px;
+  }
+  .help-btn { min-height: 44px; margin: 0; display: inline-flex; align-items: center; }
+  .who {
+    margin-top: 0; margin-left: auto; padding: 0; border-top: 0;
+    flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 10px;
+  }
+  .who a, .who .btn.link { min-height: 44px; display: inline-flex; align-items: center; padding: 4px 6px; }
+  header nav {
+    order: 10; flex: 1 0 100%; width: 100%; flex-direction: row; flex-wrap: wrap;
+    overflow-x: visible; gap: 4px 6px;
+    padding: 6px 0 2px; border-top: 1px solid rgba(255, 255, 255, .1);
+  }
+  header nav a {
+    min-height: 44px; padding: 8px 10px; font-size: .92rem;
+    display: inline-flex; align-items: center; flex: none;
+  }
+  header nav a.on::before { display: none; }
+  header nav .sep {
+    flex: 1 0 100%; width: auto; height: auto; margin: 6px 6px 0;
+    background: none; font-size: .74rem; color: #77839a;
+  }
+  .help-hint { order: 11; flex: 1 0 100%; width: 100%; margin: 2px 0 0; }
+
+  main { padding: 16px 12px 48px; max-width: 100%; }
+  h1 { font-size: 1.45rem; }
+  .panel, fieldset { padding: 14px; min-width: 0; max-width: 100%; }
+  .panel.narrow { margin: 16px auto; }
+  .steps { grid-template-columns: 1fr; }
+  .steps li { border-left: 0; }
+  .steps li + li { border-top: 1px solid var(--line-soft); }
+
+  /* 44px touch targets for buttons, inputs, selects, filters and summaries */
+  .btn, .btn.small, .btn.tiny { min-height: 44px; padding: 8px 14px; font-size: .93rem; }
+  .btn.link { min-height: 44px; padding: 6px 4px; display: inline-flex; align-items: center; }
+  input:not([type=checkbox]):not([type=radio]):not([type=file]), select {
+    min-height: 44px; font-size: 16px;
+  }
+  input[type=checkbox], input[type=radio] { width: 20px; height: 20px; }
+  .filters .check, .field label.check, .at-bar label.check { min-height: 44px; padding: 4px 2px; }
+  .filters { gap: 8px; }
+  .filters select, .filters input:not([type=checkbox]):not([type=radio]), .filters input[name=q] {
+    width: 100%; max-width: 100%; min-width: 0;
+  }
+  .filters label.small { display: flex; align-items: center; gap: 8px; width: 100%; }
+  .filters label.small input { flex: 1; }
+  .search { flex-wrap: wrap; width: 100%; }
+  .search input { width: 100%; flex: 1 1 200px; }
+
+  /* Справки (График) toolbar and popovers */
+  .at-bar { flex-direction: column; align-items: stretch; gap: 8px; }
+  .at-bar input[type=search], .at-bar .filters.inline, .at-bar .filters.inline select,
+  .at-pop, .multi-pick { width: 100%; max-width: 100%; }
+  .at-spacer { display: none; }
+  .at-pop > summary, .multi-pick > summary {
+    min-height: 44px; display: flex; align-items: center; justify-content: space-between;
+    width: 100%; padding: 8px 12px;
+  }
+  .at-pop .filters, .at-pop .col-pop, .at-pop .emp-filter, .multi-pick .multi-list {
+    position: static; width: 100%; max-width: 100%; min-width: 0; margin-top: 6px;
+  }
+
+  /* Reflow table.list into stacked card rows on mobile so every field and action is reachable without horizontal sliding */
+  .table-wrap { overflow-x: visible; max-width: 100%; }
+  table.list, table.list tbody { display: block; width: 100%; max-width: 100%; overflow: visible; }
+  table.list thead { display: none; }
+  table.list tr {
+    display: block; padding: 10px 12px; border-bottom: 2px solid var(--line);
+  }
+  table.list tr:last-child { border-bottom: 0; }
+  table.list td {
+    display: flex; flex-direction: column; align-items: stretch; gap: 4px;
+    padding: 5px 0; border-bottom: 0; white-space: normal; text-align: left !important;
+  }
+  table.list td[data-label]:not([data-label=""])::before {
+    content: attr(data-label); font-size: .76rem; font-weight: 600; color: var(--muted);
+  }
+  table.list td a { min-height: 36px; display: inline-flex; align-items: center; }
+  table.list td .name-input { min-width: 0; width: 100%; }
+  table.list td.run-cell form { margin-top: 6px; }
+  table.list td.run-cell .btn { width: 100%; }
+
+  .agrid-wrap {
+    overflow-x: auto; overflow-y: auto; -webkit-overflow-scrolling: touch;
+    touch-action: pan-x pan-y; scrollbar-width: auto;
+    max-width: 100%; max-height: 75vh;
+  }
+  .agrid td.fz, .agrid th.fz { position: static; box-shadow: none; }
+  .agrid th, .agrid td { height: 48px; padding: 4px 10px; font-size: .9rem; max-width: 260px; }
+  .agrid input.cell, .agrid select.cell, .agrid select.pill-sel {
+    min-height: 42px; height: 42px; font-size: 16px; padding: 6px 10px;
+    border: 1px solid var(--line); background: var(--surface);
+  }
+  .agrid select.pill-sel { padding-right: 28px; }
+  .agrid .grp-toggle, .agrid .expand, .agrid th .col-hide {
+    min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center;
+  }
+  .agrid .addrow a { min-height: 44px; display: flex; align-items: center; }
+
+  /* Dashboard KPI cards and calendar stack vertically without clipping */
+  .kpis { grid-template-columns: 1fr; gap: 10px; }
+  .kpi { min-width: 0; max-width: 100%; }
+  .kpi summary { min-height: 44px; }
+  .status-counts { columns: 1; }
+  .status-counts li a, ul.plain li a { min-height: 40px; display: inline-flex; align-items: center; }
+
+  table.cal, table.cal tbody, table.cal tr, table.cal td { display: block; width: 100%; height: auto; }
+  table.cal.week td { height: auto; }
+  table.cal thead { display: none; }
+  table.cal td { padding: 10px 12px; border-bottom: 1px solid var(--line-soft); }
+  table.cal td:nth-child(1) .cal-day::before { content: "пн · "; font-weight: 600; text-transform: uppercase; }
+  table.cal td:nth-child(2) .cal-day::before { content: "вт · "; font-weight: 600; text-transform: uppercase; }
+  table.cal td:nth-child(3) .cal-day::before { content: "ср · "; font-weight: 600; text-transform: uppercase; }
+  table.cal td:nth-child(4) .cal-day::before { content: "чт · "; font-weight: 600; text-transform: uppercase; }
+  table.cal td:nth-child(5) .cal-day::before { content: "пт · "; font-weight: 600; text-transform: uppercase; }
+  table.cal td:nth-child(6) .cal-day::before { content: "сб · "; font-weight: 600; text-transform: uppercase; }
+  table.cal td:nth-child(7) .cal-day::before { content: "нд · "; font-weight: 600; text-transform: uppercase; }
+  .cal-card { min-height: 44px; padding: 8px 10px; font-size: .88rem; }
+  .cal-card b, .cal-card span, .cal-card small { white-space: normal; overflow: visible; text-overflow: clip; }
+
+  /* Status board, portal chooser, forms and record card */
+  .board { flex-direction: column; align-items: stretch; overflow-x: visible; }
+  .board-col { min-width: 0; max-width: 100%; width: 100%; }
+  .board-card { min-height: 44px; padding: 10px 12px; font-size: .92rem; }
+  .portal { margin: 16px auto; padding: 0 4px; }
+  .portal-cards { grid-template-columns: 1fr; gap: 12px; margin: 16px 0; }
+  .portal-card { padding: 20px 16px; min-height: 44px; }
+  .grid-form { grid-template-columns: 1fr; }
+  dl.kv, .card-fields { grid-template-columns: 1fr; gap: 2px; }
+  dl.kv dd, .card-fields dd { margin-bottom: 8px; }
+  .thumb { width: calc(50% - 6px); }
+  .thumb img, .thumb-file { width: 100%; }
+}

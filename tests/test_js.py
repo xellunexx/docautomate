@@ -57,3 +57,23 @@ def test_grid_columns_hide_show_and_export(client, app, tmp_path):
         assert "all passed" in run_js("grid_columns.mjs")
     finally:
         os.environ.pop("GRID_HTML", None)
+
+
+@needs_node
+def test_inline_status_change_regroups_and_reverts_on_error(client, app, tmp_path):
+    """Inline status change in Справки (График) moves the row to its new status group at once and reverts on error."""
+    from pathlib import Path as P
+    from docautomate.db import connect
+    c = connect(P(app.config["DATABASE"]))
+    c.execute("INSERT INTO candidate (ref_no, name_cyr, name_lat, status) VALUES"
+              " (1, 'Анна Първа', 'Anna First', 'Нов'),"
+              " (2, 'Виктор Втори', 'Viktor Second', 'Подаден Миграция'),"
+              " (3, 'Борис Третия', 'Boris Third', 'Нов')")
+    c.commit()
+    page = tmp_path / "grid_grouped.html"
+    page.write_text(client.get("/schedule").get_data(as_text=True), encoding="utf-8")
+    os.environ["GRID_HTML"] = str(page)
+    try:
+        assert "all passed" in run_js("grid_regroup.mjs")
+    finally:
+        os.environ.pop("GRID_HTML", None)

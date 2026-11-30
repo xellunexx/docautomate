@@ -422,3 +422,21 @@ def test_employer_filter_has_its_own_button_in_the_grid_bar(client, app):
     assert 'class="multi-pick"' not in html                                 # one place for the employers
     rows = client.get(f"/schedule?employer={a}&group=none").get_data(as_text=True)
     assert "При А" in rows and "При Б" not in rows
+
+
+def test_inline_status_response_carries_values_for_regroup_and_revert(client, app):
+    *_, cid, _case_id = _setup_case(client, app)
+    ok = client.post(f"/schedule/{cid}", json={"status": "Готови документи"})
+    assert ok.status_code == 200 and ok.json["ok"] is True
+    assert ok.json["status"] == "Готови документи" and ok.json["values"]["status"] == "Готови документи"
+    bad = client.post(f"/schedule/{cid}", json={"status": "Несъществуващ статус"})
+    assert bad.status_code == 422 and bad.json["ok"] is False
+    assert bad.json["status"] == "Готови документи" and bad.json["values"]["status"] == "Готови документи"
+
+
+def test_mobile_viewport_and_responsive_rules_present(client):
+    html = client.get("/").get_data(as_text=True)
+    assert '<meta name="viewport" content="width=device-width, initial-scale=1">' in html
+    css = client.get("/static/style.css").get_data(as_text=True)
+    assert "@media (max-width: 768px)" in css
+    assert "min-height: 44px" in css and "-webkit-overflow-scrolling: touch" in css

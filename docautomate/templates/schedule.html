@@ -241,18 +241,34 @@
 
   // --- colour of a status / visa chip after a change ---
   const COLORS = {{ chip_colors|tojson }};
+  const GRID_CFG = {
+    group: {{ group|tojson }},
+    groupLabel: {{ {'status': 'Статус', 'visa': 'Тип виза', 'employer': 'Работодател', 'contact': 'Контакт', 'assigned': 'Отговорник'}.get(group, '')|tojson }},
+    statuses: {{ statuses|tojson }},
+    sort: {{ sort|tojson }},
+    desc: {{ desc|tojson }},
+    filters: {
+      visa: {{ f_visa|tojson }},
+      status: {{ f_status|tojson }},
+      delay: {{ f_delay|tojson }},
+      assigned: {{ f_assigned|tojson }}
+    },
+    colors: COLORS,
+    query: ''
+  };
   function recolor(el) {
     const bg = (COLORS[el.dataset.kind] || {})[el.value] || '';
-    el.style.background = bg; el.style.color = bg === '#f82b60' ? '#fff' : '';
+    el.style.background = bg; el.style.color = bg === '#f82b60' ? '#fff' : (bg ? '#1d1f25' : '');
   }
+  window.agridSearch.remember(wrap);
 
-  // --- groups fold / unfold, like Airtable ---
-  wrap.querySelectorAll('.grp-toggle').forEach(function (b) {
-    b.addEventListener('click', function () {
-      const body = b.closest('tbody'); const open = b.getAttribute('aria-expanded') === 'true';
-      body.querySelectorAll('tr[data-id]').forEach(tr => tr.hidden = open);
-      b.setAttribute('aria-expanded', String(!open)); b.textContent = open ? '▸' : '▾';
-    });
+  // --- groups fold / unfold, like Airtable (delegated so dynamically created groups work too) ---
+  wrap.addEventListener('click', function (e) {
+    const b = e.target.closest('.grp-toggle');
+    if (!b) return;
+    const body = b.closest('tbody'); const open = b.getAttribute('aria-expanded') === 'true';
+    body.querySelectorAll('tr[data-id]').forEach(tr => tr.hidden = open);
+    b.setAttribute('aria-expanded', String(!open)); b.textContent = open ? '▸' : '▾';
   });
 
   // --- record card (expand), with the passport photos ---
@@ -271,28 +287,58 @@
   });
 
   // --- inline save ---
+  const searchInput = document.getElementById('grid-search');
   wrap.addEventListener('change', async (e) => {
     const el = e.target.closest('.cell');
     if (!el) return;
     const tr = el.closest('tr');
-    const body = {}; body[el.dataset.field] = el.value;
+    const field = el.dataset.field;
+    const prev = el.dataset.prev !== undefined ? el.dataset.prev : el.defaultValue;
+    const body = {}; body[field] = el.value;
     el.classList.remove('bad'); el.classList.add('saving');
+    function fail(text, d) {
+      el.classList.remove('saving');
+      let restore = prev;
+      if (d) {
+        if (field === 'status' && d.status !== undefined) restore = d.status;
+        else if (field === 'assigned_user_id' && d.assigned_user_id !== undefined) restore = d.assigned_user_id ?? '';
+        else if (d.values && d.values[field] !== undefined) restore = d.values[field] ?? '';
+      }
+      window.agridSearch.revertValue(el, restore);
+      if (el.dataset.kind) recolor(el);
+      el.classList.add('bad');
+      say(text, 'error');
+    }
     try {
       const r = await fetch('{{ url_for("schedule") }}/' + tr.dataset.id, {
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
-      const d = await r.json();
+      let d = null;
+      try { d = await r.json(); } catch (_) { d = null; }
+      if (!r.ok || !d || !d.ok) {
+        const errText = (d && d.errors && Object.values(d.errors).length)
+          ? Object.values(d.errors).join(' ')
+          : 'Промяната не беше приета от сървъра. Не е записано.';
+        return fail(errText, d);
+      }
       el.classList.remove('saving');
-      if (!d.ok) { el.classList.add('bad'); return say(Object.values(d.errors).join(' '), 'error'); }
-      if (d.values[el.dataset.field] !== undefined) el.value = d.values[el.dataset.field] || '';
+      if (field === 'status' && d.status !== undefined) window.agridSearch.commitValue(el, d.status);
+      else if (field === 'assigned_user_id' && d.assigned_user_id !== undefined) window.agridSearch.commitValue(el, d.assigned_user_id ?? '');
+      else if (d.values && d.values[field] !== undefined) window.agridSearch.commitValue(el, d.values[field] || '');
+      else window.agridSearch.commitValue(el, el.value);
       const sel = tr.querySelector('.status-sel');
-      sel.className = 'cell status-sel delay-' + (d.delay || 'none');
+      if (sel) sel.className = 'cell status-sel pill-sel delay-' + (d.delay || 'none');
       tr.querySelector('[data-out=days]').textContent = d.days_in_status ?? '';
       tr.querySelector('[data-out=delay]').innerHTML = d.delay ? '<span class="tag delay-' + d.delay + '">' + (d.delay === 'red' ? 'червено' : 'оранжево') + '</span>' : '';
       tr.querySelector('[data-out=res]').innerHTML = d.residence_days === null ? '' : '<span class="res-' + d.residence_band + '">' + d.residence_days + '</span>';
       el.classList.add('saved'); setTimeout(() => el.classList.remove('saved'), 1200);
       if (el.dataset.kind) recolor(el);
+      GRID_CFG.query = searchInput ? searchInput.value : '';
+      const n = window.agridSearch.regroup(wrap, GRID_CFG, tr);
+      if (shownEl) shownEl.textContent = n;
       say('Записано.', 'ok');
-    } catch (err) { el.classList.remove('saving'); el.classList.add('bad'); say('Няма връзка със сървъра. Не е записано.', 'error'); }
+    } catch (err) {
+      fail('Няма връзка със сървъра. Не е записано.', null);
+    }
   });
 })();
 </script>
