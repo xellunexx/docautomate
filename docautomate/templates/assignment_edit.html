@@ -8,7 +8,7 @@
 {{ error_box(errors) }}
 <form method="post" class="grid-form">
   <div class="field wide {{ 'has-error' if errors.get('employer_id') }}">
-    <label for="employer_id">Работодател по трудов договор <span class="req" aria-label="задължително">*</span></label>
+    <label for="employer_id">{{ role_labels.employer_of_record }} <span class="req" aria-label="задължително">*</span></label>
     <select id="employer_id" name="employer_id" required data-help="employer_id" title="Фирмата, с която работникът има трудов договор. Задължителна, защото тя носи правната отговорност">
       <option value="">— изберете —</option>
       {% for e in employers %}<option value="{{ e.id }}" {{ 'selected' if values.get('employer_id')|string == e.id|string }}>{{ e.name }}</option>{% endfor %}
@@ -16,7 +16,7 @@
     {% if errors.get('employer_id') %}<p class="err">{{ errors['employer_id'] }}</p>{% endif %}
   </div>
   <div class="field wide {{ 'has-error' if errors.get('client_employer_id') }}">
-    <label for="client_employer_id">Фирма на обекта</label>
+    <label for="client_employer_id">{{ role_labels.client }}</label>
     <select id="client_employer_id" name="client_employer_id" data-help="client_employer_id" title="Фирмата, в чиито обекти реално се работи. Празно означава същата фирма или все още неизвестно място">
       <option value="">Без отделна фирма / неизвестно</option>
       {% for e in employers %}<option value="{{ e.id }}" {{ 'selected' if values.get('client_employer_id')|string == e.id|string }}>{{ e.name }}</option>{% endfor %}

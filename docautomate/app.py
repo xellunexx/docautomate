@@ -1281,8 +1281,19 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         label = auth.record_label("employer", row)
         n = d.execute("SELECT count(*) FROM candidate WHERE employer_id=?", (eid,)).fetchone()[0]
         n += d.execute('SELECT count(*) FROM "case" WHERE employer_id=?', (eid,)).fetchone()[0]
+        assignment_count = d.execute(
+            "SELECT count(DISTINCT id) FROM a2_assignment WHERE employer_id=? OR client_employer_id=?",
+            (eid, eid)).fetchone()[0]
+        case_link_count = d.execute("SELECT count(*) FROM a1_case_employer WHERE employer_id=?", (eid,)).fetchone()[0]
+        blockers = []
         if n:
-            flash("Работодателят не се изтрива, докато има работници или случаи при него. "
+            blockers.append("работници или случаи")
+        if assignment_count:
+            blockers.append("разпределения")
+        if case_link_count:
+            blockers.append("фирмени роли по случаи")
+        if blockers:
+            flash("Работодателят не се изтрива, докато има " + " или ".join(blockers) + " при него. "
                   "Преместете или изтрийте първо тях.", "error")
             return redirect(url_for("employer", eid=eid))
         for a in d.execute("SELECT * FROM attachment WHERE owner_type='employer' AND owner_id=?", (eid,)).fetchall():

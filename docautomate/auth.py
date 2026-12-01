@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS audit_log (
     user_id INTEGER,
     username TEXT NOT NULL DEFAULT '',
     action TEXT NOT NULL,                  -- create | update | delete
-    entity TEXT NOT NULL,                  -- candidate | employer | position | case | attachment
+    entity TEXT NOT NULL,                  -- candidate | employer | position | case | attachment | a2 rows
     entity_id INTEGER,
     label TEXT NOT NULL DEFAULT '',        -- name/number of the record at the time
     field TEXT NOT NULL DEFAULT '',
@@ -46,7 +46,8 @@ CREATE INDEX IF NOT EXISTS ix_audit_at ON audit_log(at);
 """
 
 ENTITY_LABELS = {"candidate": "Работник", "employer": "Работодател", "position": "Длъжност", "case": "Случай",
-                 "attachment": "Прикачен файл"}
+                 "attachment": "Прикачен файл", "a2_employment_history": "Предишна работа",
+                 "a2_assignment": "Разпределение"}
 AUDITED = set(ENTITY_LABELS)
 # Columns not worth a history line (bookkeeping, set by the program).
 SKIP_FIELDS = {"updated_at", "created_at", "status_changed_at", "ref_no", "airtable_id", "passport_scan"}
@@ -124,6 +125,18 @@ def record_label(entity, row) -> str:
         return r.get("title") or ""
     if entity == "case":
         return f"случай {r.get('id')}"
+    if entity in {"a2_employment_history", "a2_assignment"}:
+        worker = ""
+        if r.get("candidate_id"):
+            w = get_db().execute("SELECT ref_no, name_cyr, name_lat FROM candidate WHERE id=?",
+                                 (r.get("candidate_id"),)).fetchone()
+            if w:
+                worker = f"№ {w['ref_no'] or ''} {w['name_cyr'] or w['name_lat'] or ''}".strip()
+        if entity == "a2_employment_history":
+            what = r.get("employer_name") or r.get("position_title") or f"запис {r.get('id') or ''}".strip()
+            return f"{worker} — предишна работа: {what}" if worker else f"предишна работа: {what}"
+        period = f"{r.get('start_date') or '?'} – {r.get('end_date') or 'продължава'}"
+        return f"{worker} — разпределение {period}" if worker else f"разпределение {period}"
     return ""
 
 

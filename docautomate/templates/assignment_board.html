@@ -22,6 +22,14 @@
       {% for w in workers %}<option value="{{ w.id }}" {{ 'selected' if f_worker == w.id }}>№{{ w.ref_no or w.id }} · {{ w.name_cyr or w.name_lat }}</option>{% endfor %}
     </select>
   </div>
+  <div class="field">
+    <label for="firm_role">Роля на фирмата</label>
+    <select id="firm_role" name="firm_role" data-help="filter-firm-role" title="Избира дали фирменият филтър гледа работодателя по договор, фирмата на обекта, или и двете роли">
+      <option value="">Фирма в двете роли</option>
+      <option value="employer_of_record" {{ 'selected' if f_firm_role == 'employer_of_record' }}>{{ role_labels.employer_of_record }}</option>
+      <option value="client" {{ 'selected' if f_firm_role == 'client' }}>{{ role_labels.client }}</option>
+    </select>
+  </div>
   <label class="check filter-check"><input type="checkbox" name="scope" value="all" {{ 'checked' if include_all }} data-help="scope-all" title="С отметка показва и бъдещи, и приключили разпределения; без отметка само текущите"> всички периоди</label>
   <div class="filter-actions">
     <button class="btn primary" data-help="filter-apply" title="Прилага избраните ограничения към списъка">Покажи</button>
@@ -31,7 +39,7 @@
 <section class="panel">
   {% if rows %}
   <div class="table-wrap"><table class="list">
-    <thead><tr><th>Работник</th><th>Период</th><th>Работодател по договор</th><th>Фирма на обекта</th><th>Длъжност</th><th>Бележки</th><th></th></tr></thead>
+    <thead><tr><th>Работник</th><th>Период</th><th>{{ role_labels.employer_of_record }}</th><th>{{ role_labels.client }}</th><th>Длъжност</th><th>Бележки</th><th></th></tr></thead>
     <tbody>
     {% for a in rows %}
       {% set current = a.start_date <= today and (not a.end_date or a.end_date >= today) %}

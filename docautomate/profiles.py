@@ -5,11 +5,12 @@ payroll-ready (wage basis, period and expected hours) but this module never calc
 """
 from __future__ import annotations
 
+import json
 from datetime import date
 
 from flask import abort, flash, redirect, render_template, request, url_for
 
-from . import db as dbm
+from . import auth, db as dbm
 from . import forms
 from .db import get_db
 
@@ -57,6 +58,9 @@ def _insert(table, values):
     marks = ", ".join("?" for _ in values)
     d = get_db()
     cur = d.execute(f'INSERT INTO "{table}" ({cols}) VALUES ({marks})', list(values.values()))
+    if table in auth.AUDITED:
+        row = d.execute(f'SELECT * FROM "{table}" WHERE id=?', (cur.lastrowid,)).fetchone()
+        auth.log("create", table, cur.lastrowid, auth.record_label(table, row))
     d.commit()
     return cur.lastrowid
 
@@ -64,7 +68,10 @@ def _insert(table, values):
 def _update(table, row_id, values):
     sets = ", ".join(f"{k}=?" for k in values) + ", updated_at=datetime('now','localtime')"
     d = get_db()
+    before = d.execute(f'SELECT * FROM "{table}" WHERE id=?', (row_id,)).fetchone() if table in auth.AUDITED else None
     d.execute(f'UPDATE "{table}" SET {sets} WHERE id=?', [*values.values(), row_id])
+    if table in auth.AUDITED:
+        auth.log_changes(table, row_id, before, values)
     d.commit()
 
 
@@ -100,7 +107,17 @@ ASSIGNMENT_SELECT = (
 )
 
 
-def assignment_rows(conn, employer_id=None, worker_id=None, on_date=None, include_all=False):
+def role_labels(conn) -> dict:
+    """Display labels of the two structural employer roles, editable through A1's role table."""
+    rows = conn.execute("SELECT code, label FROM a1_employer_role").fetchall()
+    labels = {r["code"]: r["label"] for r in rows}
+    return {
+        "employer_of_record": labels.get("employer_of_record", "Работодател по трудов договор"),
+        "client": labels.get("client", "Фирма на обекта"),
+    }
+
+
+def assignment_rows(conn, employer_id=None, worker_id=None, on_date=None, include_all=False, firm_role=None):
     """Assignments, optionally only the ones current on `on_date` (default today), filterable by firm/worker."""
     sql, where, args = ASSIGNMENT_SELECT, [], []
     if not include_all:
@@ -108,8 +125,15 @@ def assignment_rows(conn, employer_id=None, worker_id=None, on_date=None, includ
         where.append("a.start_date<=? AND (a.end_date IS NULL OR a.end_date>=?)")
         args += [day, day]
     if employer_id:
-        where.append("(a.employer_id=? OR a.client_employer_id=?)")
-        args += [employer_id, employer_id]
+        if firm_role == "employer_of_record":
+            where.append("a.employer_id=?")
+            args.append(employer_id)
+        elif firm_role == "client":
+            where.append("a.client_employer_id=?")
+            args.append(employer_id)
+        else:
+            where.append("(a.employer_id=? OR a.client_employer_id=?)")
+            args += [employer_id, employer_id]
     if worker_id:
         where.append("a.candidate_id=?")
         args.append(worker_id)
@@ -164,7 +188,7 @@ def register(app) -> None:
         return render_template(
             "worker_profile.html", row=worker, files=files, attach_groups=dbm.WORKER_ATTACHMENTS,
             history=history, assignments=assignments, overlaps=overlap_ids(assignments),
-            today=date.today().isoformat())
+            today=date.today().isoformat(), role_labels=role_labels(get_db()))
 
     @app.route("/workers/<int:cid>/history/new", methods=["GET", "POST"])
     @app.route("/workers/<int:cid>/history/<int:hid>/edit", methods=["GET", "POST"])
@@ -196,8 +220,11 @@ def register(app) -> None:
     @app.post("/workers/<int:cid>/history/<int:hid>/delete")
     def employment_history_delete(cid, hid):
         d = get_db()
-        row = _one_or_404("SELECT id FROM a2_employment_history WHERE id=? AND candidate_id=?", hid, cid)
+        row = _one_or_404("SELECT * FROM a2_employment_history WHERE id=? AND candidate_id=?", hid, cid)
+        label = auth.record_label("a2_employment_history", row)
         d.execute("DELETE FROM a2_employment_history WHERE id=?", (row["id"],))
+        auth.log("delete", "a2_employment_history", row["id"], label, "",
+                 json.dumps(dict(row), ensure_ascii=False, default=str), "")
         d.commit()
         flash("Записът от трудовата история е изтрит.", "ok")
         return redirect(url_for("worker_profile", cid=cid) + "#nepal")
@@ -209,6 +236,7 @@ def register(app) -> None:
             "positions": d.execute("SELECT p.id, p.title, p.employer_id, e.name AS employer"
                                    " FROM position p JOIN employer e ON e.id=p.employer_id"
                                    " ORDER BY e.name, p.title").fetchall(),
+            "role_labels": role_labels(d),
         }
 
     @app.route("/workers/<int:cid>/assignments/new", methods=["GET", "POST"])
@@ -262,7 +290,10 @@ def register(app) -> None:
     def assignment_delete(aid):
         d = get_db()
         row = _one_or_404("SELECT * FROM a2_assignment WHERE id=?", aid)
+        label = auth.record_label("a2_assignment", row)
         d.execute("DELETE FROM a2_assignment WHERE id=?", (aid,))
+        auth.log("delete", "a2_assignment", aid, label, "",
+                 json.dumps(dict(row), ensure_ascii=False, default=str), "")
         d.commit()
         flash("Разпределението е изтрито.", "ok")
         return redirect(url_for("worker_profile", cid=row["candidate_id"]) + "#bulgaria")
@@ -272,8 +303,10 @@ def register(app) -> None:
         d = get_db()
         employer_id = request.args.get("employer", type=int)
         worker_id = request.args.get("worker", type=int)
+        firm_role = request.args.get("firm_role") if request.args.get("firm_role") in {"employer_of_record", "client"} else None
         include_all = request.args.get("scope") == "all"
-        rows = assignment_rows(d, employer_id=employer_id, worker_id=worker_id, include_all=include_all)
+        rows = assignment_rows(d, employer_id=employer_id, worker_id=worker_id, include_all=include_all,
+                               firm_role=firm_role)
         worker_ids = sorted({row["candidate_id"] for row in rows})
         if worker_ids:
             marks = ", ".join("?" for _ in worker_ids)
@@ -284,6 +317,7 @@ def register(app) -> None:
             overlaps = set()
         return render_template(
             "assignment_board.html", rows=rows, overlaps=overlaps, include_all=include_all,
-            f_employer=employer_id, f_worker=worker_id, today=date.today().isoformat(),
+            f_employer=employer_id, f_worker=worker_id, f_firm_role=firm_role, today=date.today().isoformat(),
             employers=d.execute("SELECT id, name FROM employer ORDER BY name").fetchall(),
-            workers=d.execute("SELECT id, ref_no, name_cyr, name_lat FROM candidate ORDER BY name_cyr").fetchall())
+            workers=d.execute("SELECT id, ref_no, name_cyr, name_lat FROM candidate ORDER BY name_cyr").fetchall(),
+            role_labels=role_labels(d))

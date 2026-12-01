@@ -107,7 +107,7 @@
   </div>
   {% if assignments %}
   <div class="table-wrap"><table class="list">
-    <thead><tr><th>Период</th><th>Работодател по договор</th><th>Фирма на обекта</th><th>Длъжност</th><th>Заплащане</th><th>Бележки</th><th></th></tr></thead>
+    <thead><tr><th>Период</th><th>{{ role_labels.employer_of_record }}</th><th>{{ role_labels.client }}</th><th>Длъжност</th><th>Заплащане</th><th>Бележки</th><th></th></tr></thead>
     <tbody>
     {% for a in assignments %}
       {% set current = a.start_date <= today and (not a.end_date or a.end_date >= today) %}

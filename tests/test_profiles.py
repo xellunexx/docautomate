@@ -85,6 +85,13 @@ def test_employment_history_crud_and_date_order_rule(client, app):
     deleted = client.post(f"/workers/{cid}/history/{hid}/delete")
     assert deleted.status_code == 302
     assert _one_id(app, "SELECT count(*) FROM a2_employment_history") == 0
+    conn = _db(app)
+    audit = conn.execute("SELECT action, label, field, old_value, new_value FROM audit_log"
+                         " WHERE entity='a2_employment_history'").fetchall()
+    conn.close()
+    assert {"create", "update", "delete"} <= {r["action"] for r in audit}
+    assert any("Тестова Анна" in r["label"] for r in audit)
+    assert any(r["field"] == "employer_name" and r["new_value"] == "Първа фирма променена" for r in audit)
 
 
 def test_assignment_crud_and_board_filtering(client, app):
@@ -115,6 +122,13 @@ def test_assignment_crud_and_board_filtering(client, app):
     deleted = client.post(f"/assignments/{aid}/delete")
     assert deleted.status_code == 302
     assert _one_id(app, "SELECT count(*) FROM a2_assignment") == 0
+    conn = _db(app)
+    audit = conn.execute("SELECT action, label, field, new_value FROM audit_log"
+                         " WHERE entity='a2_assignment'").fetchall()
+    conn.close()
+    assert {"create", "update", "delete"} <= {r["action"] for r in audit}
+    assert any("Тестова Анна" in r["label"] and "разпределение" in r["label"] for r in audit)
+    assert any(r["field"] == "position_title" and r["new_value"] == "линейна позиция" for r in audit)
 
 
 def test_assignment_position_scope_is_neutral_and_bad_dates_rejected(client, app):
@@ -178,6 +192,36 @@ def test_assignment_referential_integrity_rules(app):
     assert _one_id(app, "SELECT count(*) FROM a2_assignment") == 0
 
 
+def test_employer_delete_prechecks_assignment_use(client, app):
+    conn = _db(app)
+    eid = conn.execute("INSERT INTO employer (name) VALUES ('САМО РАЗПРЕДЕЛЕНИЕ ООД')").lastrowid
+    cid = conn.execute("INSERT INTO candidate (name_cyr) VALUES ('Разпределен Работник')").lastrowid
+    conn.execute("INSERT INTO a2_assignment (candidate_id, employer_id, start_date) VALUES (?,?,?)",
+                 (cid, eid, "2026-01-01"))
+    conn.commit()
+    conn.close()
+    r = client.post(f"/employers/{eid}/delete", follow_redirects=True)
+    assert "не се изтрива" in r.data.decode() and "разпределения" in r.data.decode()
+    assert _one_id(app, "SELECT count(*) FROM employer WHERE id=?", eid) == 1
+
+
+def test_employer_delete_prechecks_case_role_use(client, app):
+    conn = _db(app)
+    main_id = conn.execute("INSERT INTO employer (name) VALUES ('ОСНОВЕН РАБОТОДАТЕЛ ООД')").lastrowid
+    linked_id = conn.execute("INSERT INTO employer (name) VALUES ('САМО КЛИЕНТСКА РОЛЯ ООД')").lastrowid
+    cid = conn.execute("INSERT INTO candidate (name_cyr) VALUES ('Работник Случай')").lastrowid
+    ct = conn.execute("SELECT id FROM case_type ORDER BY id LIMIT 1").fetchone()[0]
+    case_id = conn.execute('INSERT INTO "case" (candidate_id, employer_id, case_type_id) VALUES (?,?,?)',
+                           (cid, main_id, ct)).lastrowid
+    conn.execute("INSERT INTO a1_case_employer (case_id, employer_id, role_code) VALUES (?,?, 'client')",
+                 (case_id, linked_id))
+    conn.commit()
+    conn.close()
+    r = client.post(f"/employers/{linked_id}/delete", follow_redirects=True)
+    assert "не се изтрива" in r.data.decode() and "фирмени роли по случаи" in r.data.decode()
+    assert _one_id(app, "SELECT count(*) FROM employer WHERE id=?", linked_id) == 1
+
+
 def test_current_assignment_query_filters_and_overlap_flags(client, app):
     eid, pid, cid, _case_id = _setup_case(client, app)
     other_resp = client.post("/employers/new", data=_employer("ОБЕКТНА ФИРМА ООД"))
@@ -200,6 +244,9 @@ def test_current_assignment_query_filters_and_overlap_flags(client, app):
     assert overlap_ids(rows) == {current, overlap}
     filtered = assignment_rows(conn, employer_id=client_id, on_date="2026-06-15")
     assert [r["id"] for r in filtered] == [current]
+    assert assignment_rows(conn, employer_id=client_id, on_date="2026-06-15", firm_role="employer_of_record") == []
+    assert [r["id"] for r in assignment_rows(conn, employer_id=client_id, on_date="2026-06-15",
+                                             firm_role="client")] == [current]
     worker_rows = assignment_rows(conn, worker_id=cid, include_all=True)
     assert len(worker_rows) == 4
     conn.close()
