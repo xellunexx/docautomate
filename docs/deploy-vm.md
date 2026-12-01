@@ -7,7 +7,8 @@ The office PC copy is stopped; the database, attachments, generated documents an
 
 | Service | What | Listens on |
 |---|---|---|
-| `docautomate.service` | Docautomate (Flask + waitress), folder `/opt/docautomate/app`, user `docautomate` | 127.0.0.1:5000 |
+| `docautomate.service` | Docautomate – Staff Consulting (Flask + waitress) & portal gateway, folder `/opt/docautomate/app`, data `app/data`, user `docautomate` | 127.0.0.1:5000 |
+| `docautomate-stafconsult.service` | **Docautomate – Стаф Консулт** (separate unrelated DB `app/data-stafconsult`, Airtable disabled, isolated session cookie), proxied via `/portal` | 127.0.0.1:5001 |
 | `docautomate-synchro.service` | **Docautomate's own Synchro** (`app/synchro`, "docautomate-erp"), data `app/data/erp`, reads `app/data/docautomate.db` | 127.0.0.1:4810 |
 | `synchro.service` | the other, older Synchro (synchro.tenderops.io, user `devops`) – separate, not touched | 0.0.0.0:4800 |
 | `caddy` | HTTPS (Let's Encrypt) for all tenderops.io sites | :80, :443 |
@@ -44,8 +45,29 @@ WorkingDirectory=/opt/docautomate/app
 Environment=HOME=/opt/docautomate
 Environment=PORTAL_HOSTS=staffconsult.tenderops.io
 Environment=SYNCHRO_URL=http://127.0.0.1:4810
+Environment=STAFCONSULT_URL=http://127.0.0.1:5001
 Environment=TZ=Europe/Sofia
 ExecStart=/opt/docautomate/app/.venv/bin/python -m docautomate --no-browser --host 127.0.0.1 --port 5000
+Restart=on-failure
+```
+
+`/etc/systemd/system/docautomate-stafconsult.service`:
+
+```
+[Service]
+User=docautomate
+WorkingDirectory=/opt/docautomate/app
+Environment=HOME=/opt/docautomate
+Environment=DOCAUTOMATE_DATA=/opt/docautomate/app/data-stafconsult
+Environment=DOCAUTOMATE_SESSION_COOKIE=stafconsult_session
+Environment=DOCAUTOMATE_PORTAL_KEY=stafconsult
+Environment=DOCAUTOMATE_APP_NAME=Docautomate – Стаф Консулт
+Environment=DOCAUTOMATE_APP_SUBTITLE=Отделна база (Стаф Мениджмънт)
+Environment=DOCAUTOMATE_APP_MARK=С
+Environment=DOCAUTOMATE_NO_AIRTABLE=1
+Environment=DOCAUTOMATE_NO_MAILER=1
+Environment=TZ=Europe/Sofia
+ExecStart=/opt/docautomate/app/.venv/bin/python -m docautomate --no-browser --host 127.0.0.1 --port 5001
 Restart=on-failure
 ```
 

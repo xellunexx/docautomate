@@ -2,14 +2,22 @@
 {% block title %}Избор{% endblock %}
 {% block apps %}{# the page itself is the choice between the programs #}{% endblock %}
 {% block body %}
-<section class="portal">
+<section class="portal{{ ' wide' if stafconsult_enabled }}">
   <h1>Къде отивате?</h1>
-  <div class="portal-cards">
+  <div class="portal-cards{{ ' three' if stafconsult_enabled }}">
     <a class="portal-card{{ ' on' if current == 'docautomate' }}" href="/portal/go/docautomate" title="Отваря Docautomate и го помни на това устройство">
       <span class="portal-mark" aria-hidden="true">D</span>
       <b>Docautomate</b>
-      <span>Работници, работодатели, документи за разрешения и визи, справки и статуси.</span>
+      <span>{% if stafconsult_enabled %}Стаф Консултинг: работници, работодатели, документи за разрешения и визи, справки и статуси.{% else %}Работници, работодатели, документи за разрешения и визи, справки и статуси.{% endif %}</span>
     </a>
+    {% if stafconsult_enabled %}
+    <a class="portal-card{{ ' on' if current == 'stafconsult' }}{{ ' off' if not stafconsult_ok }}" href="/portal/go/stafconsult" title="Отваря Docautomate – Стаф Консулт (отделна база, независима от Стаф Консултинг) и го помни на това устройство">
+      <span class="portal-mark sc" aria-hidden="true">С</span>
+      <b>Docautomate – Стаф Консулт</b>
+      <span>Отделна база (Стаф Мениджмънт): работници, работодатели, апостил, случаи и документи.</span>
+      {% if not stafconsult_ok %}<em>Стаф Консулт не отговаря в момента. Опитайте след минута.</em>{% endif %}
+    </a>
+    {% endif %}
     <a class="portal-card{{ ' on' if current == 'synchro' }}{{ ' off' if not synchro_ok }}" href="/portal/go/synchro" title="Отваря Synchro и го помни на това устройство">
       <span class="portal-mark s" aria-hidden="true">S</span>
       <b>Synchro</b>
@@ -17,6 +25,6 @@
       {% if not synchro_ok %}<em>Synchro не отговаря в момента. Опитайте след минута.</em>{% endif %}
     </a>
   </div>
-  <p class="help">Изборът се запомня на това устройство. Смяна: бутонът „Synchro →“ под името Docautomate, бутонът „Docautomate“ в Synchro или адресът <code>/portal</code>.</p>
+  <p class="help">Изборът се запомня на това устройство. Смяна: бутоните под името горе вляво, бутонът „Docautomate“ в Synchro или адресът <code>/portal</code>.</p>
 </section>
 {% endblock %}

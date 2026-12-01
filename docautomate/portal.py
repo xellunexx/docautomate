@@ -45,6 +45,19 @@ def synchro_url() -> str:
     return os.environ.get("SYNCHRO_URL", "http://127.0.0.1:4810").rstrip("/")
 
 
+def stafconsult_url() -> str:
+    """Optional second, completely separate Docautomate instance (e.g. http://127.0.0.1:5001)."""
+    return os.environ.get("STAFCONSULT_URL", "").strip().rstrip("/")
+
+
+def stafconsult_cookie() -> str:
+    return os.environ.get("STAFCONSULT_SESSION_COOKIE", "stafconsult_session").strip() or "stafconsult_session"
+
+
+def instance_key() -> str:
+    return os.environ.get("DOCAUTOMATE_PORTAL_KEY", "docautomate").strip() or "docautomate"
+
+
 def portal_hosts() -> set[str]:
     """Public addresses served by a web server on this machine (e.g. Caddy): PORTAL_HOSTS=a.example,b.example"""
     return {h.strip().lower() for h in os.environ.get("PORTAL_HOSTS", "").split(",") if h.strip()}
@@ -69,6 +82,19 @@ def synchro_alive(timeout: float = 0.8) -> bool:
         return False
 
 
+def stafconsult_alive(timeout: float = 0.8) -> bool:
+    base = stafconsult_url()
+    if not base:
+        return False
+    try:
+        with _opener.open(base + "/login", timeout=timeout) as r:
+            return r.status in (200, 302)
+    except urllib.error.HTTPError as e:
+        return e.code in (200, 302)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):  # the browser follows redirects itself
         return None
@@ -77,27 +103,37 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _opener = urllib.request.build_opener(_NoRedirect)
 
 
-def proxy() -> Response:
-    # Werkzeug gives the decoded path; quote it back so Cyrillic and %23 reach Synchro intact
+def proxy(
+    upstream_base: str | None = None,
+    *,
+    req_cookies: set[str] | None = None,
+    set_cookies: set[str] | None = None,
+    app_label: str = "Synchro",
+    safe_api_attachments: bool = True,
+) -> Response:
+    base = (upstream_base or synchro_url()).rstrip("/")
+    allow_req = SYNCHRO_COOKIES if req_cookies is None else req_cookies
+    allow_set = SYNCHRO_SETS if set_cookies is None else set_cookies
+    # Werkzeug gives the decoded path; quote it back so Cyrillic and %23 reach the upstream intact
     target = urllib.parse.quote(request.path, safe="/:@!$&'()*+,;=~")
     if request.query_string:
         target += "?" + request.query_string.decode("latin-1")
     drop = _drop(request.headers.getlist("Connection")) | UNTRUSTED
     headers = {k: v for k, v in request.headers.items() if k.lower() not in drop}
-    jar = "; ".join(f"{k}={v}" for k, v in request.cookies.items() if k in SYNCHRO_COOKIES)
+    jar = "; ".join(f"{k}={v}" for k, v in request.cookies.items() if k in allow_req)
     if jar:
         headers["Cookie"] = jar
     local = (request.remote_addr or "").startswith(("127.", "::1", "::ffff:127."))
-    if via_tunnel():  # Synchro needs the visitor's address (login limits) and that it is public (no first setup)
+    if via_tunnel():  # upstream needs the visitor's address (login limits) and that it is public (no first setup)
         headers["Cf-Connecting-Ip"] = request.headers.get("Cf-Connecting-Ip") or request.remote_addr
         headers["Cf-Ray"] = request.headers.get("Cf-Ray") or "docautomate"
         headers["X-Forwarded-Proto"] = "https"
     else:
-        if not local:  # another computer on the network counts as public for Synchro too
+        if not local:  # another computer on the network counts as public too
             headers["Cf-Connecting-Ip"] = request.remote_addr or "unknown"
         headers["X-Forwarded-Proto"] = request.scheme
     body = request.get_data() if request.method not in ("GET", "HEAD") else None
-    req = urllib.request.Request(synchro_url() + target, data=body, headers=headers, method=request.method)
+    req = urllib.request.Request(base + target, data=body, headers=headers, method=request.method)
     upstream = None
     try:
         try:
@@ -108,7 +144,7 @@ def proxy() -> Response:
     except (urllib.error.URLError, http.client.HTTPException, OSError):  # incl. a cut-off body or a read timeout
         # 503, not 502: Cloudflare replaces an origin's 502 with its own "Bad gateway / Host Error" page,
         # so the visitor would never see this page or its way back to Docautomate.
-        resp = make_response(render_template("portal_down.html", url=synchro_url()), 503)
+        resp = make_response(render_template("portal_down.html", url=base, app_label=app_label), 503)
         resp.headers["Retry-After"] = "60"
         return resp
     finally:
@@ -118,12 +154,14 @@ def proxy() -> Response:
     drop = _drop(upstream.headers.get_all("Connection") or [])
     for k, v in upstream.headers.items():
         if k.lower() not in drop and k.lower() != "set-cookie":
+            if k.lower() == "location" and v.startswith(base):
+                v = v[len(base):] or "/"
             resp.headers[k] = v
     for c in upstream.headers.get_all("Set-Cookie") or []:
-        if _cookie_name(c) in SYNCHRO_SETS:
+        if _cookie_name(c) in allow_set:
             resp.headers.add("Set-Cookie", c)
     ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-    if request.path.startswith("/api/") and ctype and ctype not in INLINE_OK:
+    if safe_api_attachments and request.path.startswith("/api/") and ctype and ctype not in INLINE_OK:
         disp = resp.headers.get("Content-Disposition", "")
         resp.headers["Content-Disposition"] = "attachment" + (disp[disp.index(";"):] if ";" in disp else "")
         resp.headers["X-Content-Type-Options"] = "nosniff"
@@ -131,16 +169,26 @@ def proxy() -> Response:
 
 
 def register(app) -> None:
-    """Must run before auth.register: Synchro requests never reach Docautomate's login."""
+    """Must run before auth.register: proxied requests never reach this instance's login."""
+    if instance_key() != "docautomate":
+        return
 
     @app.before_request
     def _portal():
         path = request.path
+        sc_url = stafconsult_url()
         if path == "/portal":
-            return render_template("portal.html", synchro_ok=synchro_alive(), current=request.cookies.get(COOKIE))
+            return render_template(
+                "portal.html",
+                synchro_ok=synchro_alive(),
+                stafconsult_enabled=bool(sc_url),
+                stafconsult_ok=stafconsult_alive() if sc_url else False,
+                current=request.cookies.get(COOKIE),
+            )
         if path.startswith("/portal/go/"):
             target = path.rsplit("/", 1)[-1]
-            if target not in ("docautomate", "synchro"):
+            allowed = {"docautomate", "synchro"} | ({"stafconsult"} if sc_url else set())
+            if target not in allowed:
                 return redirect("/portal")
             resp = redirect("/")
             # readable by Synchro's page, so it can show the way back; not a secret
@@ -150,6 +198,15 @@ def register(app) -> None:
         # /static/ is Docautomate's own (the chooser's styles); Synchro serves its files from /assets/
         if mode == "synchro" and not path.startswith("/static/"):
             return proxy()
+        if mode == "stafconsult" and sc_url and not path.startswith("/static/"):
+            sc_cookie = stafconsult_cookie()
+            return proxy(
+                sc_url,
+                req_cookies={sc_cookie, COOKIE},
+                set_cookies={sc_cookie},
+                app_label="Docautomate – Стаф Консулт",
+                safe_api_attachments=False,
+            )
         if mode is None and path == "/" and request.method == "GET" and via_tunnel():
             return redirect("/portal")
         return None

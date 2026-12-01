@@ -1,10 +1,10 @@
 {% extends 'base.html' %}
-{% block title %}Synchro не работи{% endblock %}
+{% block title %}{{ app_label or 'Synchro' }} не работи{% endblock %}
 {% block apps %}{# the page itself is the choice between the programs #}{% endblock %}
 {% block body %}
 <section class="panel narrow">
-  <h1>Synchro не отговаря</h1>
-  <p>Synchro не отговаря в момента. Опитайте пак след минута или изберете Docautomate. Ако се повтаря, кажете на супер юзъра.</p>
-  <p><a class="btn primary" href="/portal/go/docautomate" title="Отваря Docautomate и го помни на това устройство">Към Docautomate</a> <a class="btn" href="/portal" title="Страницата за избор между Docautomate и Synchro">Избор</a></p>
+  <h1>{{ app_label or 'Synchro' }} не отговаря</h1>
+  <p>{{ app_label or 'Synchro' }} не отговаря в момента. Опитайте пак след минута или изберете Docautomate. Ако се повтаря, кажете на супер юзъра.</p>
+  <p><a class="btn primary" href="/portal/go/docautomate" title="Отваря Docautomate и го помни на това устройство">Към Docautomate</a> <a class="btn" href="/portal" title="Страницата за избор на програма и база">Избор</a></p>
 </section>
 {% endblock %}

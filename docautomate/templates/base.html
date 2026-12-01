@@ -3,17 +3,25 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}Docautomate{% endblock %} · Docautomate</title>
+<title>{% block title %}{{ app_brand.name }}{% endblock %} · {{ app_brand.name }}</title>
 <link rel="preload" href="{{ url_for('static', filename='fonts/golos-text-cyrillic-wght-normal.woff2') }}" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
 <header class="top">
-  <a class="brand" href="{{ url_for('home') }}" data-help="brand" title="Отваря таблото – началната страница"><span class="brand-mark" aria-hidden="true">D</span><span class="brand-text">Docautomate<small>Документи за чужденци</small></span></a>
-  {# the two programs on this address: on every page, signed in or not (also on the login page) #}
+  <a class="brand" href="{{ url_for('home') }}" data-help="brand" title="Отваря таблото – началната страница"><span class="brand-mark{{ ' sc' if app_brand.portal_key == 'stafconsult' }}" aria-hidden="true">{{ app_brand.mark }}</span><span class="brand-text">{{ app_brand.name }}<small>{{ app_brand.subtitle }}</small></span></a>
+  {# the programs on this address: on every page, signed in or not (also on the login page) #}
   {% block apps %}
   <div class="apps" role="group" aria-label="Програма">
+    {% if app_brand.portal_key == 'stafconsult' %}
+    <a class="app" href="/portal/go/docautomate" data-help="app-docautomate" title="Превключва към основния Docautomate (Стаф Консултинг). Изборът се помни на това устройство">Docautomate</a>
+    <span class="app on sc" aria-current="page">Стаф Консулт</span>
+    {% else %}
     <span class="app on" aria-current="page">Docautomate</span>
+    {% if app_brand.has_stafconsult %}
+    <a class="app" href="/portal/go/stafconsult" data-help="app-stafconsult" title="Превключва към Docautomate – Стаф Консулт (отделна база, независима от Стаф Консултинг). Изборът се помни на това устройство">Стаф Консулт</a>
+    {% endif %}
+    {% endif %}
     <a class="app" href="/portal/go/synchro" data-help="app-synchro" title="Отваря Synchro (офис: заявки, договори, счетоводство). Изборът се помни на това устройство. Обратно – с бутона „Docautomate“ в Synchro или от /portal">Synchro →</a>
   </div>
   {% endblock %}

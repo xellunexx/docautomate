@@ -50,6 +50,7 @@ def create_app(data_dir: Path | None = None, testing: bool = False) -> Flask:
         DATA_DIR=str(data_dir),
         DATABASE=str(data_dir / "docautomate.db"),
         SECRET_KEY=_secret_key(data_dir),
+        SESSION_COOKIE_NAME=os.environ.get("DOCAUTOMATE_SESSION_COOKIE", "session").strip() or "session",
         MAX_CONTENT_LENGTH=30 * 1024 * 1024,
         TESTING=testing,
     )
@@ -70,7 +71,7 @@ def create_app(data_dir: Path | None = None, testing: bool = False) -> Flask:
     _register(app)
     if not testing and not os.environ.get("DOCAUTOMATE_NO_MAILER"):
         mailer.start_scheduler(app, lambda: dbm.connect(Path(app.config["DATABASE"])))
-    if not testing:
+    if not testing and not os.environ.get("DOCAUTOMATE_NO_AIRTABLE"):
         airtable_sync.start(app)  # no-op without AIRTABLE_TOKEN
     return app
 
@@ -273,7 +274,19 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
 
     @app.context_processor
     def _globals():
-        return {"GENDER": dict(forms.GENDER), "now": datetime.now(), "VISA_TYPES": dbm.VISA_TYPES}
+        pkey = portal.instance_key()
+        return {
+            "GENDER": dict(forms.GENDER),
+            "now": datetime.now(),
+            "VISA_TYPES": dbm.VISA_TYPES,
+            "app_brand": {
+                "name": os.environ.get("DOCAUTOMATE_APP_NAME", "Docautomate").strip() or "Docautomate",
+                "subtitle": os.environ.get("DOCAUTOMATE_APP_SUBTITLE", "Документи за чужденци").strip() or "Документи за чужденци",
+                "mark": os.environ.get("DOCAUTOMATE_APP_MARK", "D").strip() or "D",
+                "portal_key": pkey,
+                "has_stafconsult": bool(portal.stafconsult_url()) or pkey == "stafconsult",
+            },
+        }
 
     @app.template_filter("chip")
     def _chip(value, kind=""):

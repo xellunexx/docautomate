@@ -5,6 +5,7 @@ venv/
 .pytest_cache/
 # Local data: database, uploads and generated documents contain personal data
 data/
+data-*/
 *.db
 .env
 # Never commit real filled documents

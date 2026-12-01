@@ -66,6 +66,8 @@ _worker_started = False
 
 
 def _token() -> str:
+    if os.environ.get("DOCAUTOMATE_NO_AIRTABLE", "").strip().lower() in ("1", "true", "yes"):
+        return ""
     return os.environ.get("AIRTABLE_TOKEN", "").strip()
 
 

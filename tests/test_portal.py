@@ -200,3 +200,118 @@ def test_the_chooser_and_the_down_page_have_no_second_switch(app, monkeypatch):
     c.set_cookie("portal", "synchro")
     down = c.get("/", headers=TUNNEL)
     assert down.status_code == 503 and 'class="apps"' not in down.get_data(as_text=True)
+
+
+class FakeStafConsult(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _send(self, status, body, extra=()):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        for k, v in extra:
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if self.path.startswith("/login"):
+            return self._send(200, {"page": "stafconsult-login"})
+        if self.path.startswith("/who"):
+            return self._send(200, {"cookie": self.headers.get("Cookie"), "path": self.path})
+        self._send(200, {"instance": "stafconsult", "path": self.path})
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        self.rfile.read(n)
+        self._send(
+            302,
+            {"ok": True},
+            [
+                ("Location", f"http://127.0.0.1:{self.server.server_address[1]}/employers"),
+                ("Set-Cookie", "stafconsult_session=sc-tok; Path=/; HttpOnly"),
+                ("Set-Cookie", "session=hijack; Path=/"),
+            ],
+        )
+
+
+def test_stafconsult_portal_card_proxy_and_cookie_isolation(app, synchro, monkeypatch):
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeStafConsult)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setenv("STAFCONSULT_URL", f"http://127.0.0.1:{srv.server_address[1]}")
+        c = app.test_client()
+        page = c.get("/portal", headers=TUNNEL).get_data(as_text=True)
+        assert "/portal/go/docautomate" in page and "/portal/go/stafconsult" in page and "/portal/go/synchro" in page
+        assert "Docautomate – Стаф Консулт" in page and "не отговаря" not in page
+
+        # Switch to the separate Staf Consult instance
+        r = c.get("/portal/go/stafconsult", headers=TUNNEL)
+        assert r.status_code == 302 and "portal=stafconsult" in r.headers["Set-Cookie"]
+        assert c.get("/employers", headers=TUNNEL).get_json()["instance"] == "stafconsult"
+
+        # Strict cookie isolation: SC session and Synchro erp_sid never cross into Staf Consult
+        c.set_cookie("session", "staffconsulting-secret")
+        c.set_cookie("erp_sid", "synchro-secret")
+        c.set_cookie("stafconsult_session", "stafconsult-secret")
+        who = c.get("/who", headers=TUNNEL).get_json()
+        assert "stafconsult_session=stafconsult-secret" in who["cookie"]
+        assert "staffconsulting-secret" not in who["cookie"]
+        assert "synchro-secret" not in who["cookie"]
+
+        # Only stafconsult_session Set-Cookie is passed back, and loopback Location is rewritten to relative
+        login_r = c.post("/login", data={"username": "u"}, headers=TUNNEL)
+        assert login_r.status_code == 302 and login_r.headers["Location"] == "/employers"
+        cookies = login_r.headers.getlist("Set-Cookie")
+        assert any(v.startswith("stafconsult_session=sc-tok") for v in cookies)
+        assert not any(v.startswith("session=hijack") for v in cookies)
+
+        # Switching back to Docautomate (Staff Consulting) works immediately
+        c.get("/portal/go/docautomate", headers=TUNNEL)
+        r_back = c.get("/candidates", headers=TUNNEL)
+        assert r_back.status_code == 302 and ("/login" in r_back.headers["Location"] or "/setup" in r_back.headers["Location"])
+    finally:
+        srv.shutdown()
+
+    # When Staf Consult is down, portal flags it and requests return 503 with link back
+    monkeypatch.setenv("STAFCONSULT_URL", "http://127.0.0.1:9")
+    c2 = app.test_client()
+    assert "Стаф Консулт не отговаря" in c2.get("/portal", headers=TUNNEL).get_data(as_text=True)
+    c2.set_cookie("portal", "stafconsult")
+    down = c2.get("/", headers=TUNNEL)
+    assert down.status_code == 503 and "/portal/go/docautomate" in down.get_data(as_text=True)
+
+
+def test_isolated_stafconsult_instance_uses_separate_db_cookie_and_no_airtable(app, tmp_path, monkeypatch):
+    from pathlib import Path
+    from docautomate import airtable_sync
+    from docautomate.app import create_app
+    from docautomate.db import connect
+
+    monkeypatch.setenv("AIRTABLE_TOKEN", "pat_dummy_token")
+    monkeypatch.setenv("DOCAUTOMATE_NO_AIRTABLE", "1")
+    monkeypatch.setenv("DOCAUTOMATE_SESSION_COOKIE", "stafconsult_session")
+    monkeypatch.setenv("DOCAUTOMATE_PORTAL_KEY", "stafconsult")
+    monkeypatch.setenv("DOCAUTOMATE_APP_NAME", "Docautomate – Стаф Консулт")
+    monkeypatch.setenv("DOCAUTOMATE_APP_MARK", "С")
+
+    assert airtable_sync.enabled() is False
+    app2 = create_app(data_dir=tmp_path / "data-stafconsult", testing=True)
+    assert app2.config["SESSION_COOKIE_NAME"] == "stafconsult_session"
+    assert app2.config["DATABASE"] != app.config["DATABASE"]
+
+    c2 = connect(Path(app2.config["DATABASE"]))
+    c2.execute("INSERT INTO employer (name, eik) VALUES ('Само Стаф Консулт ЕООД', '209999999')")
+    c2.commit()
+    c2.close()
+
+    c1 = connect(Path(app.config["DATABASE"]))
+    assert c1.execute("SELECT count(*) FROM employer").fetchone()[0] == 0
+    c1.close()
+
+    # Login page renders distinct Staf Consult branding and links back to Docautomate and Synchro
+    html = app2.test_client().get("/setup").get_data(as_text=True)
+    assert "Docautomate – Стаф Консулт" in html
+    assert 'href="/portal/go/docautomate"' in html and 'href="/portal/go/synchro"' in html
