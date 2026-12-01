@@ -17,7 +17,7 @@ from flask import (Flask, abort, flash, jsonify, redirect, render_template, requ
 from werkzeug.utils import secure_filename
 
 from . import db as dbm
-from . import ai_text, airtable_files, airtable_sync, auth, dashboard, forms, mailer, mrz, pipeline, portal, render
+from . import ai_text, airtable_files, airtable_sync, auth, dashboard, forms, mailer, mrz, pipeline, portal, profiles, render
 from . import schedule as sched
 from . import help as help_
 from .grammar import parse_date
@@ -66,6 +66,7 @@ def create_app(data_dir: Path | None = None, testing: bool = False) -> Flask:
     auth.register(app)
     dashboard.register(app)
     help_.register(app)   # Помощ: panel, tour, „Какво е това?“, search, /help
+    profiles.register(app)  # a2: worker profile pages and the employment chain
     _register(app)
     if not testing and not os.environ.get("DOCAUTOMATE_NO_MAILER"):
         mailer.start_scheduler(app, lambda: dbm.connect(Path(app.config["DATABASE"])))

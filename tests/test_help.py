@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from docautomate import forms, help as H
+from docautomate import forms, help as H, profiles
 
 from test_app import _setup_case
 
@@ -25,7 +25,8 @@ NEEDS_TITLE = {"button", "select", "summary"}
 
 
 def _form_fields():
-    return {f.name for lst in (forms.CANDIDATE, forms.EMPLOYER, forms.POSITION, forms.CASE, forms.COUNTRY) for f in lst}
+    return {f.name for lst in (forms.CANDIDATE, forms.EMPLOYER, forms.POSITION, forms.CASE, forms.COUNTRY,
+                               profiles.HISTORY_FIELDS, profiles.ASSIGNMENT_FIELDS) for f in lst}
 
 
 def _sched_fields():
@@ -77,10 +78,19 @@ def _in_help_json(html):
 def pages(client, app):
     eid, pid, cid, case_id = _setup_case(client, app)
     client.post(f"/cases/{case_id}/generate")          # so the lists of generated documents render too
+    client.post(f"/workers/{cid}/history/new", data={"employer_name": "Тест Непал", "position_title": "готвач",
+                                                     "start_date": "01.01.2020", "end_date": "31.12.2022"})
+    client.post(f"/workers/{cid}/assignments/new", data={"employer_id": str(eid), "client_employer_id": str(eid),
+                                                         "position_id": str(pid), "start_date": "01.01.2026"})
     urls = [("home", "/"), ("employers", "/employers"), ("employer", f"/employers/{eid}"),
             ("employer", "/employers/new"), ("position", f"/positions/{pid}"),
             ("position", f"/employers/{eid}/positions/new"), ("candidates", "/candidates"),
             ("candidate", f"/candidates/{cid}"), ("candidate", "/candidates/new"), ("schedule", "/schedule"),
+            ("worker_profile", f"/workers/{cid}/profile"),
+            ("employment_history_edit", f"/workers/{cid}/history/new"),
+            ("employment_history_edit", f"/workers/{cid}/history/1/edit"),
+            ("assignment_edit", f"/workers/{cid}/assignments/new"), ("assignment_edit", "/assignments/1/edit"),
+            ("assignment_board", "/assignments"),
             ("schedule", f"/schedule/{cid}/card"), ("board", "/board"), ("reports", "/reports"),
             ("cases", "/cases"), ("case_edit", f"/cases/{case_id}/edit"), ("case_edit", "/cases/new"),
             ("case_view", f"/cases/{case_id}"), ("templates", "/templates"), ("placeholders", "/placeholders"),

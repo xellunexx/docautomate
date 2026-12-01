@@ -305,6 +305,49 @@ CREATE TABLE IF NOT EXISTS sync_log (
 );
 """
 
+# a2_worker_profiles: Nepal employment history and the Bulgarian employment chain. These tables are additive:
+# payroll may later hang hours and advances off a2_assignment, but this phase stores only wage-basis text.
+A2_SCHEMA = """
+CREATE TABLE IF NOT EXISTS a2_employment_history (
+    id INTEGER PRIMARY KEY,
+    candidate_id INTEGER NOT NULL REFERENCES candidate(id) ON DELETE CASCADE,
+    employer_name TEXT NOT NULL,
+    position_title TEXT NOT NULL DEFAULT '',
+    location TEXT NOT NULL DEFAULT '',
+    start_date TEXT,
+    end_date TEXT,
+    description TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    CHECK (end_date IS NULL OR start_date IS NULL OR end_date >= start_date)
+);
+CREATE INDEX IF NOT EXISTS ix_a2_history_candidate ON a2_employment_history(candidate_id, start_date);
+
+CREATE TABLE IF NOT EXISTS a2_assignment (
+    id INTEGER PRIMARY KEY,
+    candidate_id INTEGER NOT NULL REFERENCES candidate(id) ON DELETE CASCADE,
+    employer_id INTEGER NOT NULL REFERENCES employer(id) ON DELETE RESTRICT,       -- employer of record
+    client_employer_id INTEGER REFERENCES employer(id) ON DELETE RESTRICT,       -- firm where the work is done; empty means direct/unknown
+    position_id INTEGER REFERENCES position(id) ON DELETE SET NULL,
+    position_title TEXT NOT NULL DEFAULT '',
+    start_date TEXT NOT NULL,
+    end_date TEXT,
+    wage_basis TEXT NOT NULL DEFAULT '',       -- a2 future payroll hook: amount/basis text, no calculation here
+    wage_currency TEXT NOT NULL DEFAULT '',
+    wage_period TEXT NOT NULL DEFAULT '',      -- freeform payroll-basis period; empty when unknown
+    hours_per_week TEXT NOT NULL DEFAULT '',   -- a2 future payroll hook: expected time basis
+    payroll_notes TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    CHECK (end_date IS NULL OR end_date >= start_date)
+);
+CREATE INDEX IF NOT EXISTS ix_a2_assignment_worker ON a2_assignment(candidate_id, start_date);
+CREATE INDEX IF NOT EXISTS ix_a2_assignment_employer ON a2_assignment(employer_id, start_date);
+CREATE INDEX IF NOT EXISTS ix_a2_assignment_client ON a2_assignment(client_employer_id, start_date);
+"""
+
 # Columns added after v1. ALTER TABLE keeps existing databases and their data.
 _ADDED_COLUMNS = {
     "candidate": [
@@ -406,6 +449,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
 
     conn.executescript(STAGE1_SCHEMA)
     conn.executescript(STAGE2_SCHEMA)
+    conn.executescript(A2_SCHEMA)
     added = set()
     for table, columns in _ADDED_COLUMNS.items():
         have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}

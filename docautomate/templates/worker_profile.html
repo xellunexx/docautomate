@@ -1,0 +1,130 @@
+{% extends 'base.html' %}
+{% block title %}Трудов профил · {{ row.name_cyr or row.name_lat or ('№' ~ row.ref_no) }}{% endblock %}
+{% macro show(v) -%}
+{% if v %}{{ v }}{% else %}<span class="muted">—</span>{% endif %}
+{%- endmacro %}
+{% block body %}
+<p class="crumbs"><a href="{{ url_for('candidates') }}">База Работници</a> / <a href="{{ url_for('candidate', cid=row.id) }}">работник №{{ row.ref_no or row.id }}</a> /</p>
+<div class="page-head">
+  <div>
+    <h1>{{ row.name_cyr or row.name_lat or 'Работник без име' }}</h1>
+    <p class="intro">Трудов профил №{{ row.ref_no or row.id }} · статус <span class="tag">{{ row.status or 'без статус' }}</span>{% if row.visa_type %} · {{ row.visa_type }}{% endif %}</p>
+  </div>
+  <div class="actions">
+    <a class="btn" href="{{ url_for('candidate', cid=row.id) }}" data-help="edit-worker" title="Отваря основната страница на работника, където се попълват личните данни, процесът и документите">Основни данни</a>
+    <a class="btn" href="{{ url_for('employment_history_edit', cid=row.id) }}" data-help="history-add" title="Добавя работа в Непал или друга предишна работа към автобиографичната част">Добави работа в Непал</a>
+    <a class="btn primary" href="{{ url_for('assignment_new', cid=row.id) }}" data-help="assignment-add" title="Добавя разпределение в България: работодател по договор, фирма на обекта, длъжност и период">Добави разпределение</a>
+    <a class="btn" href="{{ url_for('assignment_board', worker=row.id) }}" data-help="assignment-board-link" title="Отваря таблото с разпределенията, вече ограничено до този работник">Към таблото</a>
+  </div>
+</div>
+
+<section class="panel profile-panel">
+  <h2>Лични и паспортни данни</h2>
+  <div class="profile-grid">
+    <div><span>Име на кирилица</span><b>{{ show(row.name_cyr) }}</b></div>
+    <div><span>Име на латиница</span><b>{{ show(row.name_lat) }}</b></div>
+    <div><span>Дата на раждане</span><b>{% if row.birth_date %}{{ row.birth_date|bgdate }}{% else %}<span class="muted">—</span>{% endif %}</b></div>
+    <div><span>Място на раждане</span><b>{{ show(row.birth_place) }}</b></div>
+    <div><span>Държава на раждане</span><b>{{ show(row.birth_country) }}</b></div>
+    <div><span>Гражданство</span><b>{{ show(row.citizenship) }}</b></div>
+    <div><span>Пол</span><b>{{ show(GENDER.get(row.gender, row.gender)) }}</b></div>
+    <div><span>Паспорт №</span><b>{{ show(row.passport_no) }}</b></div>
+    <div><span>Издаден на</span><b>{% if row.passport_issue_date %}{{ row.passport_issue_date|bgdate }}{% else %}<span class="muted">—</span>{% endif %}</b></div>
+    <div><span>Валиден до</span><b>{% if row.passport_expiry %}{{ row.passport_expiry|bgdate }}{% else %}<span class="muted">—</span>{% endif %}</b></div>
+    <div><span>Издаден от</span><b>{{ show(row.passport_issued_by) }}</b></div>
+    <div><span>ЛНЧ</span><b>{{ show(row.lnch) }}</b></div>
+    <div><span>Телефон</span><b>{{ show(row.phone) }}</b></div>
+    <div><span>Контакт</span><b>{{ show(row.contact) }}</b></div>
+    <div><span>Адрес на местоживеене</span><b>{{ show(row.residence_address) }}</b></div>
+    <div><span>Адрес в България</span><b>{{ show(row.address_bg) }}</b></div>
+    <div><span>Семейно положение</span><b>{{ show(row.marital_status) }}</b></div>
+    <div><span>Образование</span><b>{{ show(row.education) }}</b></div>
+    <div><span>Специалност</span><b>{{ show(row.specialty) }}</b></div>
+    <div><span>Квалификация</span><b>{{ show(row.qualification) }}</b></div>
+  </div>
+  {% if not (row.name_cyr or row.name_lat or row.passport_no) %}<p class="empty">За този работник почти няма въведени лични данни. Попълват се от „Основни данни“.</p>{% endif %}
+</section>
+
+<section class="panel profile-panel">
+  <h2>Настояща връзка в програмата</h2>
+  <div class="profile-grid">
+    <div><span>Работодател в основните данни</span><b>{{ show(row.employer) }}</b></div>
+    <div><span>Длъжност в основните данни</span><b>{{ show(row.position) }}</b></div>
+    <div><span>Адрес на месторабота</span><b>{{ show(row.workplace_address) }}</b></div>
+    <div><span>Тип виза</span><b>{{ show(row.visa_type) }}</b></div>
+    <div><span>Заплата</span><b>{{ show(row.salary) }}</b></div>
+    <div><span>Статус от</span><b>{% if row.status_changed_at %}{{ row.status_changed_at[:10]|bgdate }}{% else %}<span class="muted">—</span>{% endif %}</b></div>
+    <div><span>Създаден на</span><b>{% if row.created_at %}{{ row.created_at[:10]|bgdate }}{% else %}<span class="muted">—</span>{% endif %}</b></div>
+    <div><span>Обновен на</span><b>{% if row.updated_at %}{{ row.updated_at[:10]|bgdate }}{% else %}<span class="muted">—</span>{% endif %}</b></div>
+  </div>
+  {% if row.notes %}<h3>Бележки</h3><p class="preline">{{ row.notes }}</p>{% endif %}
+</section>
+
+<section class="panel profile-panel">
+  <h2>Файлове</h2>
+  <div class="attach-grid readonly">
+  {% for key, label in attach_groups %}
+    <div class="attach-box">
+      <h3>{{ label }}</h3>
+      {% set mine = files.get(key, []) %}
+      {% if mine %}
+        <ul class="files">
+        {% for a in mine %}<li><a href="{{ url_for('attachment_get', aid=a.id) }}" target="_blank">{{ a.original_name }}</a> <span class="muted small">{{ a.uploaded_at[:10]|bgdate }}</span></li>{% endfor %}
+        </ul>
+      {% else %}<p class="muted small">Няма файлове.</p>{% endif %}
+    </div>
+  {% endfor %}
+  </div>
+</section>
+
+<section class="panel profile-panel" id="nepal">
+  <div class="section-head">
+    <div><h2>Работа в Непал и предишен опит</h2><p class="help">Хронологията се въвежда от разговор, автобиография или документи. Празните дати означават, че не се знаят.</p></div>
+    <a class="btn" href="{{ url_for('employment_history_edit', cid=row.id) }}" data-help="history-add-section" title="Добавя нов запис в трудовата история преди България">Добави запис</a>
+  </div>
+  {% if history %}
+  <div class="table-wrap"><table class="list">
+    <thead><tr><th>Период</th><th>Работодател</th><th>Длъжност</th><th>Място</th><th>Описание</th><th>Източник</th><th></th></tr></thead>
+    <tbody>
+    {% for h in history %}
+      <tr>
+        <td>{% if h.start_date %}{{ h.start_date|bgdate }}{% else %}?{% endif %} – {% if h.end_date %}{{ h.end_date|bgdate }}{% else %}неизвестно или продължава{% endif %}</td>
+        <td>{{ h.employer_name }}</td><td>{{ h.position_title or '—' }}</td><td>{{ h.location or '—' }}</td>
+        <td class="preline">{{ h.description or '—' }}</td><td>{{ h.source or '—' }}</td>
+        <td class="row-actions"><a class="btn link" href="{{ url_for('employment_history_edit', cid=row.id, hid=h.id) }}" data-help="history-edit" title="Отваря този запис за поправка">промени</a>
+          <form method="post" action="{{ url_for('employment_history_delete', cid=row.id, hid=h.id) }}" class="inline" onsubmit="return confirm('Да изтрия ли този запис от трудовата история?')"><button class="btn link danger" data-help="history-delete" title="Изтрива този запис завинаги, след потвърждение">изтрий</button></form></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}<p class="empty">Все още няма въведена работа в Непал или друг предишен опит.</p>{% endif %}
+</section>
+
+<section class="panel profile-panel" id="bulgaria">
+  <div class="section-head">
+    <div><h2>Трудова верига в България</h2><p class="help">Всяко разпределение показва кой е работодателят по трудов договор, къде реално работи човекът и за какъв период. Припокриващи се периоди са разрешени, но се маркират.</p></div>
+    <a class="btn primary" href="{{ url_for('assignment_new', cid=row.id) }}" data-help="assignment-add-section" title="Добавя ново разпределение в българската трудова верига">Добави разпределение</a>
+  </div>
+  {% if assignments %}
+  <div class="table-wrap"><table class="list">
+    <thead><tr><th>Период</th><th>Работодател по договор</th><th>Фирма на обекта</th><th>Длъжност</th><th>Заплащане</th><th>Бележки</th><th></th></tr></thead>
+    <tbody>
+    {% for a in assignments %}
+      {% set current = a.start_date <= today and (not a.end_date or a.end_date >= today) %}
+      <tr class="{{ 'overlap-row' if a.id in overlaps }}">
+        <td>{{ a.start_date|bgdate }} – {% if a.end_date %}{{ a.end_date|bgdate }}{% else %}продължава{% endif %}
+          {% if current %}<span class="tag ok">текущо</span>{% endif %}
+          {% if a.id in overlaps %}<span class="tag warn">припокриване</span>{% endif %}</td>
+        <td>{{ a.employer }}</td><td>{{ a.client or 'Без отделна фирма' }}</td>
+        <td>{{ a.position_catalog or a.position_title or '—' }}</td>
+        <td>{% if a.wage_basis %}{{ a.wage_basis }} {{ a.wage_currency }}{% if a.wage_period %} · {{ a.wage_period }}{% endif %}{% else %}—{% endif %}</td>
+        <td class="preline">{{ a.notes or a.payroll_notes or '—' }}</td>
+        <td class="row-actions"><a class="btn link" href="{{ url_for('assignment_edit', aid=a.id) }}" data-help="assignment-edit" title="Отваря това разпределение за поправка">промени</a>
+          <form method="post" action="{{ url_for('assignment_delete', aid=a.id) }}" class="inline" onsubmit="return confirm('Да изтрия ли това разпределение?')"><button class="btn link danger" data-help="assignment-delete" title="Изтрива това разпределение завинаги, след потвърждение">изтрий</button></form></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}<p class="empty">Все още няма разпределение в България.</p>{% endif %}
+</section>
+{% endblock %}

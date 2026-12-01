@@ -1,0 +1,56 @@
+{% extends 'base.html' %}
+{% block title %}Разпределения{% endblock %}
+{% block body %}
+<div class="page-head">
+  <div>
+    <h1>Разпределения</h1>
+    <p class="intro">{% if include_all %}Всички разпределения в България{% else %}Кой къде е разпределен в момента ({{ today|bgdate }}){% endif %}. Припокриващите се периоди са позволени, но се маркират.</p>
+  </div>
+</div>
+<form method="get" class="filters panel">
+  <div class="field">
+    <label for="employer">Фирма</label>
+    <select id="employer" name="employer" data-help="filter-employer" title="Ограничава списъка до разпределения, в които тази фирма е работодател по договор или фирма на обекта">
+      <option value="">Всички фирми</option>
+      {% for e in employers %}<option value="{{ e.id }}" {{ 'selected' if f_employer == e.id }}>{{ e.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="field">
+    <label for="worker">Работник</label>
+    <select id="worker" name="worker" data-help="filter-worker" title="Ограничава списъка до разпределенията само на избрания работник">
+      <option value="">Всички работници</option>
+      {% for w in workers %}<option value="{{ w.id }}" {{ 'selected' if f_worker == w.id }}>№{{ w.ref_no or w.id }} · {{ w.name_cyr or w.name_lat }}</option>{% endfor %}
+    </select>
+  </div>
+  <label class="check filter-check"><input type="checkbox" name="scope" value="all" {{ 'checked' if include_all }} data-help="scope-all" title="С отметка показва и бъдещи, и приключили разпределения; без отметка само текущите"> всички периоди</label>
+  <div class="filter-actions">
+    <button class="btn primary" data-help="filter-apply" title="Прилага избраните ограничения към списъка">Покажи</button>
+    <a class="btn link" href="{{ url_for('assignment_board') }}" data-help="filter-reset" title="Маха ограниченията и връща изгледа към текущите разпределения">изчисти</a>
+  </div>
+</form>
+<section class="panel">
+  {% if rows %}
+  <div class="table-wrap"><table class="list">
+    <thead><tr><th>Работник</th><th>Период</th><th>Работодател по договор</th><th>Фирма на обекта</th><th>Длъжност</th><th>Бележки</th><th></th></tr></thead>
+    <tbody>
+    {% for a in rows %}
+      {% set current = a.start_date <= today and (not a.end_date or a.end_date >= today) %}
+      <tr class="{{ 'overlap-row' if a.id in overlaps }}">
+        <td><a href="{{ url_for('worker_profile', cid=a.candidate_id) }}">№{{ a.worker_ref or a.candidate_id }} · {{ a.worker or a.worker_lat }}</a></td>
+        <td>{{ a.start_date|bgdate }} – {% if a.end_date %}{{ a.end_date|bgdate }}{% else %}продължава{% endif %}
+          {% if current %}<span class="tag ok">текущо</span>{% endif %}
+          {% if a.id in overlaps %}<span class="tag warn">припокриване</span>{% endif %}</td>
+        <td>{{ a.employer }}</td>
+        <td>{{ a.client or 'Без отделна фирма' }}</td>
+        <td>{{ a.position_catalog or a.position_title or '—' }}</td>
+        <td class="preline">{{ a.notes or '—' }}</td>
+        <td><a class="btn link" href="{{ url_for('assignment_edit', aid=a.id) }}" data-help="assignment-edit" title="Отваря това разпределение за поправка">промени</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+    <p class="empty">{% if include_all %}Няма разпределения по тези условия.{% else %}Няма текущи разпределения по тези условия. Отбележете „всички периоди“, ако търсите минало или бъдещо разпределение.{% endif %}</p>
+  {% endif %}
+</section>
+{% endblock %}
