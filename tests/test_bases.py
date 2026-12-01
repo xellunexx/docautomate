@@ -208,3 +208,73 @@ def test_worker_gets_the_employers_only_position_and_new_position_box_is_folded(
     # the "new position" box is hidden behind "+ нова длъжност" until needed
     page = client.get("/candidates/new").get_data(as_text=True)
     assert 'id="pos-new-toggle"' in page and re.search(r'id="f-position_new"[^>]*hidden', page)
+    assert re.search(r'id="f-position_new_nkpd"[^>]*hidden', page)
+    assert re.search(r'id="f-position_new_salary"[^>]*hidden', page)
+
+
+def test_inline_new_position_saves_nkpd_and_salary_and_feeds_documents(client, app):
+    from docautomate.context import build_context
+    c = _db(app)
+    uzb = c.execute("SELECT id FROM country WHERE iso3='UZB'").fetchone()[0]
+    r = client.post("/employers/new", data=_employer("Уран Тест ЕООД"))
+    eid = _id_from(r)
+
+    # Inline "+ нова длъжност" stores NKPD and default position salary in one step
+    r = client.post("/candidates/new", data={
+        **_worker(eid, uzb, passport_no="NKPD1", visa_type="3 години"),
+        "position_new": "Общ работник",
+        "position_new_nkpd": "9622 0001",
+        "position_new_salary": "750",
+    })
+    assert r.status_code == 302
+    cid = _id_from(r)
+    pos = c.execute("SELECT * FROM position WHERE employer_id=? AND title='Общ работник'", (eid,)).fetchone()
+    assert pos is not None and pos["nkpd"] == "96220001" and pos["salary"] == "750"
+
+    # Position page shows NKPD and salary fields BEFORE the AI panel
+    pos_html = client.get(f"/positions/{pos['id']}").get_data(as_text=True)
+    assert pos_html.index('name="nkpd"') < pos_html.index('id="ai-panel"')
+    assert pos_html.index('name="salary"') < pos_html.index('id="ai-panel"')
+
+    # Employer page lists NKPD and salary columns
+    emp_html = client.get(f"/employers/{eid}").get_data(as_text=True)
+    assert "96220001" in emp_html and "750" in emp_html
+
+    # Worker page surfaces NKPD and position-level salary
+    cand_html = client.get(f"/candidates/{cid}").get_data(as_text=True)
+    assert "Код по НКПД:" in cand_html and "96220001" in cand_html
+    assert "750.00" in cand_html and "въведена при длъжността" in cand_html
+
+    # Case context inherits NKPD and salary from position; worker and case salaries override in order
+    ct_id = c.execute("SELECT id FROM case_type WHERE residence_period='3 години' ORDER BY id LIMIT 1").fetchone()[0]
+    case_id = c.execute(
+        'INSERT INTO "case" (candidate_id, employer_id, position_id, case_type_id, currency) VALUES (?,?,?,?,?)',
+        (cid, eid, pos["id"], ct_id, "евро"),
+    ).lastrowid
+    c.commit()
+    ctx = build_context(c, case_id)
+    assert ctx["position"]["nkpd"] == "96220001"
+    assert ctx["case"]["salary"] == "750.00" and ctx["case"]["salary_source"] == "въведена при длъжността"
+
+    # Case view displays both NKPD and resolved salary
+    cv_html = client.get(f"/cases/{case_id}").get_data(as_text=True)
+    assert "96220001" in cv_html and "750.00 евро" in cv_html
+
+    # Worker salary overrides position salary
+    c.execute("UPDATE candidate SET salary='820' WHERE id=?", (cid,)); c.commit()
+    ctx2 = build_context(c, case_id)
+    assert ctx2["case"]["salary"] == "820.00" and ctx2["case"]["salary_source"] == "въведена при работника"
+
+    # Case salary overrides worker and position salary
+    c.execute('UPDATE "case" SET salary=? WHERE id=?', ("910", case_id)); c.commit()
+    ctx3 = build_context(c, case_id)
+    assert ctx3["case"]["salary"] == "910.00" and ctx3["case"]["salary_source"] == "въведена в случая"
+
+    # Clearing position/worker/case salaries falls back to Консултант min_wage
+    c.execute("UPDATE position SET salary='' WHERE id=?", (pos["id"],))
+    c.execute("UPDATE candidate SET salary='' WHERE id=?", (cid,))
+    c.execute('UPDATE "case" SET salary="" WHERE id=?', (case_id,))
+    c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('agency.min_wage', '700'), ('agency.min_wage_currency', 'евро')")
+    c.commit()
+    ctx4 = build_context(c, case_id)
+    assert ctx4["case"]["salary"] == "700.00" and ctx4["case"]["salary_source"] == "минимална"

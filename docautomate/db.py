@@ -473,6 +473,8 @@ _ADDED_COLUMNS = {
         ("obosnovka_ext", "TEXT NOT NULL DEFAULT ''"),
         # job title in English (a translation, typed once per position; not transliterated)
         ("title_en", "TEXT NOT NULL DEFAULT ''"),
+        # default monthly base salary for this position (empty = worker/case salary or Консултант min_wage)
+        ("salary", "TEXT NOT NULL DEFAULT ''"),
     ],
     # when the worker was first merged with this Airtable record: a person's edit counts as the program's own
     # change (kept over Airtable) only when it is newer than this (airtable_sync._person_changed)

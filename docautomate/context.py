@@ -111,6 +111,7 @@ PLACEHOLDERS: dict[str, tuple[str, str]] = {
     "case.doc_city_en": ("EN: град на подписване на латиница", "Sofia"),
     "case.salary_source": ("Откъде е заплатата (минимална / въведена)", "минимална"),
     "position.nkpd": ("Код по НКПД", "96220001"),
+    "position.salary": ("Основна заплата на длъжността (по подразбиране)", "700.00"),
     "position.occupation_class": ("Клас професии", "неквалифицирани работници"),
     # agency (the consulting firm — always the same in the Заявление; edited on the Консултант page)
     "agency.rep_name": ("Консултант – упълномощено лице", "Мария Иванова Петрова"),
@@ -328,6 +329,7 @@ def assemble(cand: dict, emp: dict, pos: dict, case: dict, ctype: dict,
         # a job title is translated, never transliterated: empty stays empty (blank line + "липсва")
         "title_en": pos.get("title_en"),
         "nkpd": pos.get("nkpd"),
+        "salary": grammar.fmt_money(pos.get("salary")),
         "occupation_class": pos.get("occupation_class"),
         # where the work is done: the worker's address, else the position's, else the employer's, else the seat
         "workplace": cand.get("workplace_address") or pos.get("workplace") or emp.get("workplace") or emp.get("address"),
@@ -349,6 +351,8 @@ def assemble(cand: dict, emp: dict, pos: dict, case: dict, ctype: dict,
         salary, salary_source, currency = case.get("salary"), "въведена в случая", case.get("currency")
     elif (cand.get("salary") or "").strip():
         salary, salary_source, currency = cand.get("salary"), "въведена при работника", case.get("currency")
+    elif (pos.get("salary") or "").strip():
+        salary, salary_source, currency = pos.get("salary"), "въведена при длъжността", case.get("currency")
     elif (agency.get("min_wage") or "").strip():
         salary, salary_source = agency.get("min_wage"), "минимална"
         currency = agency.get("min_wage_currency") or case.get("currency")
@@ -460,7 +464,7 @@ def sample_context() -> dict:
            "workplace": "гр. София, ул. Работна 5",
            "rep_name": "Георги Иванов Петров", "rep_role": "управител", "rep_gender": "M",
            "rep_egn": "0000000000", "phone": "+359888000000", "email": "office@example.bg"}
-    pos = {"title": "Общ работник", "nkpd": "96220001", "occupation_class": "неквалифицирани работници", "title_en": "General worker",
+    pos = {"title": "Общ работник", "nkpd": "96220001", "salary": "700", "occupation_class": "неквалифицирани работници", "title_en": "General worker",
            "workplace": "гр. София, ул. Работна 5", "reporting_line": "Управителя",
            "obosnovka": "Първи абзац.\nВтори абзац.", "dh_purpose": "Цел.", "dh_duties": "Едно\nДве",
            "dh_responsibilities": "Едно", "dh_rights": "Едно", "dh_requirements": "Едно",

@@ -799,6 +799,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         plan["salary"] = (str(ctx["case"]["salary"]), str(ctx["case"]["currency"] or ""),
                           str(ctx["case"]["salary_source"] or ""))
         plan["position_title"] = str(ctx["position"]["title"] or "")
+        plan["position_nkpd"] = str(ctx["position"]["nkpd"] or "")
         return plan
 
     def _worker_context(d, w, ct, case):
@@ -1083,15 +1084,28 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             return out
         eid = out["employer_id"] = emp["id"]
         new_title = re.sub(r"\s+", " ", form.get("position_new", "")).strip()
+        new_nkpd = re.sub(r"\s+", "", form.get("position_new_nkpd", ""))
+        new_salary = form.get("position_new_salary", "").strip()
         praw = form.get("position_id", "").strip()
         if new_title:
             # SQLite lower() knows only Latin letters, so compare in Python (Готвач = готвач)
-            p = next((r for r in d.execute("SELECT id, title FROM position WHERE employer_id=?", (eid,))
+            p = next((r for r in d.execute("SELECT id, title, nkpd, salary FROM position WHERE employer_id=?", (eid,))
                       if r["title"].casefold() == new_title.casefold()), None)
             if p:
                 out["position_id"] = p["id"]
+                if not errs:
+                    fill = {}
+                    if new_nkpd and not (p["nkpd"] or "").strip():
+                        fill["nkpd"] = new_nkpd
+                    if new_salary and not (p["salary"] or "").strip():
+                        fill["salary"] = new_salary
+                    if fill:
+                        _update("position", p["id"], fill)
             elif not errs:  # create the new position only when the whole form is valid
-                out["position_id"] = _insert("position", {"employer_id": eid, "title": new_title})
+                out["position_id"] = _insert(
+                    "position",
+                    {"employer_id": eid, "title": new_title, "nkpd": new_nkpd, "salary": new_salary},
+                )
         elif praw.isdigit():
             p = d.execute("SELECT id, employer_id FROM position WHERE id=?", (int(praw),)).fetchone()
             if not p or p["employer_id"] != eid:
@@ -1545,11 +1559,14 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
     @app.get("/cases/<int:case_id>")
     def case_view(case_id):
         d = get_db()
-        c = _one('SELECT c.*, ca.name_cyr, ca.name_lat, e.name AS employer, p.title AS position, ct.name AS ctype,'
-                 ' ct.pipeline_family FROM "case" c JOIN candidate ca ON ca.id=c.candidate_id'
+        c = _one('SELECT c.*, ca.name_cyr, ca.name_lat, e.name AS employer, p.title AS position, p.nkpd AS position_nkpd,'
+                 ' ct.name AS ctype, ct.pipeline_family FROM "case" c JOIN candidate ca ON ca.id=c.candidate_id'
                  ' JOIN employer e ON e.id=c.employer_id'
                  " LEFT JOIN position p ON p.id=c.position_id JOIN case_type ct ON ct.id=c.case_type_id"
                  " WHERE c.id=?", case_id)
+        ctx = build_context(d, case_id)
+        salary_info = (str(ctx["case"]["salary"]), str(ctx["case"]["currency"] or ""),
+                       str(ctx["case"]["salary_source"] or ""))
         # a template that is only the position's text is skipped when that text is empty: the list says so here,
         # like the worker page does, instead of counting it as a document that will be made
         tpls = _case_tpls(case_id)
@@ -1593,7 +1610,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 "date_fields": [(k, dict(sched.DATE_FIELDS).get(k, k)) for k in case_pipeline.DATE_FIELDS],
             }
         return render_template("case_view.html", c=c, tpls=tpls, gens=gens, files=files,
-                               pdf=render.converter_name(), sm=sm)
+                               pdf=render.converter_name(), sm=sm, salary_info=salary_info)
 
     @app.post("/cases/<int:case_id>/next-step")
     def sm_next_step(case_id):

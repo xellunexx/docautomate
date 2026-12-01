@@ -43,9 +43,11 @@
 <div class="head-row"><h2>Длъжности при фирмата</h2><a class="btn" href="{{ url_for('position', eid=row.id) }}" data-help="new-position" title="Отваря празен формуляр за нова длъжност при тази фирма">+ Нова длъжност</a></div>
 <p class="help">Всяка длъжност пази код по НКПД, текста на обосновката и длъжностната характеристика. Нова длъжност може да се добави и направо от профила на работника.</p>
 {% if positions %}
-<table class="list"><thead><tr><th>Длъжност (отваря длъжността)</th><th>НКПД</th><th>Попълнени текстове</th></tr></thead><tbody>
+<table class="list"><thead><tr><th>Длъжност (отваря длъжността)</th><th>НКПД</th><th>Заплата</th><th>Попълнени текстове</th></tr></thead><tbody>
 {% for p in positions %}
-<tr><td><a href="{{ url_for('position', pid=p.id) }}" data-help="position" title="Отваря длъжността за редакция">{{ p.title }}</a></td><td>{{ p.nkpd }}</td>
+<tr><td><a href="{{ url_for('position', pid=p.id) }}" data-help="position" title="Отваря длъжността за редакция">{{ p.title }}</a></td>
+<td>{% if p.nkpd %}{{ p.nkpd }}{% else %}<span class="tag warn" title="Няма въведен код по НКПД – отворете длъжността, за да го добавите">без НКПД</span>{% endif %}</td>
+<td>{{ p.salary or '—' }}</td>
 <td>{% if p.obosnovka %}<span class="tag" title="Текстът на обосновката е попълнен">обосновка ✓</span>{% else %}<span class="tag warn" data-help="no-text" title="Обосновката няма да се генерира, докато няма текст">без обосновка</span>{% endif %}
 {% if p.dh_duties %}<span class="tag" title="Длъжностната характеристика е попълнена">ДХ ✓</span>{% else %}<span class="tag warn" data-help="no-text" title="Длъжностната характеристика няма да се генерира, докато няма текст">без ДХ</span>{% endif %}</td></tr>
 {% endfor %}</tbody></table>

@@ -53,8 +53,12 @@
       <option value="">—</option>
       {% for p in positions %}<option value="{{ p.id }}" data-emp="{{ p.employer_id }}" {{ 'selected' if values.get('position_id')|string == p.id|string }}>{{ p.title }}{% if p.nkpd %} ({{ p.nkpd }}){% endif %}</option>{% endfor %}
     </select>
-    <button type="button" class="btn link" id="pos-new-toggle" aria-expanded="{{ 'true' if values.get('position_new') else 'false' }}" aria-controls="f-position_new" data-help="position-new-toggle" title="Длъжност, която липсва в списъка: при запис се създава нова, празна длъжност при работодателя">+ нова длъжност</button>
-    <input id="f-position_new" name="position_new" value="{{ values.get('position_new') or '' }}" placeholder="име на новата длъжност" aria-label="Нова длъжност" data-help="position-new" title="Наименование на новата длъжност" {{ '' if values.get('position_new') else 'hidden' }}>
+    <button type="button" class="btn link" id="pos-new-toggle" aria-expanded="{{ 'true' if values.get('position_new') else 'false' }}" aria-controls="pos-new-box" data-help="position-new-toggle" title="Длъжност, която липсва в списъка: при запис се създава нова длъжност при работодателя (с НКПД и заплата по избор)">+ нова длъжност</button>
+    <div id="pos-new-box" class="pos-new-box" {{ '' if values.get('position_new') else 'hidden' }}>
+      <input id="f-position_new" name="position_new" value="{{ values.get('position_new') or '' }}" placeholder="име на новата длъжност" aria-label="Нова длъжност" data-help="position-new" title="Наименование на новата длъжност" {{ '' if values.get('position_new') else 'hidden' }}>
+      <input id="f-position_new_nkpd" name="position_new_nkpd" value="{{ values.get('position_new_nkpd') or '' }}" placeholder="код по НКПД (8 цифри)" aria-label="Код по НКПД на новата длъжност" data-help="position-new-nkpd" title="Код по НКПД на новата длъжност (8 цифри). Влиза в Заявление и трудов договор" {{ '' if values.get('position_new') else 'hidden' }}>
+      <input id="f-position_new_salary" name="position_new_salary" value="{{ values.get('position_new_salary') or '' }}" placeholder="заплата (по избор, напр. 700)" aria-label="Заплата на новата длъжност" data-help="position-new-salary" title="Основна месечна заплата за новата длъжност (по избор). Празно = минималната работна заплата" {{ '' if values.get('position_new') else 'hidden' }}>
+    </div>
     {% if errors.get('position_id') %}<p class="err">{{ errors.position_id }}</p>{% else %}<p class="help">Длъжностите на работодателя. Ако е само една, избира се сама.</p>{% endif %}
   </div>
   {% set extra_names = ('birth_country_id', 'passport_issued_by', 'phone', 'marital_status', 'education', 'specialty', 'qualification') %}
@@ -183,8 +187,9 @@
   {% else %}
   <p class="help">Комплект за тип виза „{{ row.visa_type }}“ ({{ plan.case_type.name }}). Кои бланки влизат, зависи от вида случай и от страната на произход (колона „Държави“ в меню Бланки). Условията по договора (срок, заплата…) се пазят в <a data-help="case-link" href="{{ url_for('case_edit', case_id=plan.case_id) if plan.case_id else url_for('case_edit', candidate_id=row.id) }}" title="Отваря условията по договора за този работник">случая</a>.</p>
   {% if row.position_id %}<p><a class="btn" href="{{ url_for('position', pid=row.position_id) }}#ai-panel" data-help="pos-text" title="Отваря длъжността на работника. Там се пише текстът на обосновката и на длъжностната характеристика (сами или с AI)">Текст на обосновката и ДХ</a>
-    <span class="help">Обосновката и длъжностната характеристика (ДХ) се пишат веднъж за длъжността „{{ plan.position_title }}“ при този работодател и важат за всички работници на тази длъжност.</span></p>{% endif %}
-  {% if plan.salary %}<p class="help">Заплата в трудовия договор: {% if plan.salary[0] %}<b>{{ plan.salary[0] }} {{ plan.salary[1] }}</b> ({{ plan.salary[2] }}){% else %}<b>няма</b> – въведете минималната работна заплата на страница <a href="{{ url_for('agency') }}" title="Минимална работна заплата и данните на консултанта">„Консултант“</a> или заплата при работника{% endif %}.</p>{% endif %}
+    <span class="help">Обосновката и длъжностната характеристика (ДХ) се пишат веднъж за длъжността „{{ plan.position_title }}“ при този работодател и важат за всички работници на тази длъжност.</span></p>
+  <p class="help">Код по НКПД: {% if plan.position_nkpd %}<b>{{ plan.position_nkpd }}</b>{% else %}<span class="tag warn" title="Без код по НКПД полето излиза празно в Заявлението и трудовия договор">липсва</span> – попълнете го в <a href="{{ url_for('position', pid=row.position_id) }}" title="Отваря длъжността за попълване на код по НКПД и заплата">длъжността „{{ plan.position_title }}“</a>{% endif %}.</p>{% endif %}
+  {% if plan.salary %}<p class="help">Заплата в трудовия договор: {% if plan.salary[0] %}<b>{{ plan.salary[0] }} {{ plan.salary[1] }}</b> ({{ plan.salary[2] }}){% else %}<span class="tag warn" title="Без заплата полето излиза празно в трудовия договор">няма</span> – въведете заплата при {% if row.position_id %}<a href="{{ url_for('position', pid=row.position_id) }}" title="Отваря длъжността за попълване на основна заплата">длъжността</a>, {% endif %}работника или минималната работна заплата на страница <a href="{{ url_for('agency') }}" title="Минимална работна заплата и данните на консултанта">„Консултант“</a>{% endif %}.</p>{% endif %}
   {% if not pdf %}<p class="help">На сървъра няма програма за PDF: правят се само Word файлове.</p>{% endif %}
   <ul class="tpl-list">
   {% for item in plan.templates %}
@@ -321,11 +326,15 @@
     });
   }
   emp.addEventListener('change', filterByEmployer); filterByEmployer();
-  const posToggle = document.getElementById('pos-new-toggle'), posNew = document.getElementById('f-position_new');
+  const posToggle = document.getElementById('pos-new-toggle'),
+        posBox = document.getElementById('pos-new-box'),
+        posInputs = ['f-position_new', 'f-position_new_nkpd', 'f-position_new_salary'].map(id => document.getElementById(id));
   posToggle.addEventListener('click', function () {
-    const open = posNew.hidden;
-    posNew.hidden = !open; posToggle.setAttribute('aria-expanded', String(open));
-    if (open) posNew.focus(); else posNew.value = '';
+    const open = posBox.hidden;
+    posBox.hidden = !open;
+    posInputs.forEach(function (el) { el.hidden = !open; if (!open) el.value = ''; });
+    posToggle.setAttribute('aria-expanded', String(open));
+    if (open) posInputs[0].focus();
   });
   document.getElementById('mrz-parse').addEventListener('click', () => {
     const fd = new FormData(); fd.append('mrz_text', document.getElementById('mrz-text').value); send(fd);

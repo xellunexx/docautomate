@@ -175,6 +175,9 @@ tr.inactive td { opacity: .55; }
 .grid-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px 20px; }
 .grid-form.inner { margin: 0; }
 .field { display: flex; flex-direction: column; gap: 5px; }
+.pos-new-box { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
+.pos-new-box input:first-child { grid-column: 1 / -1; }
+.pos-new-box[hidden] { display: none; }
 .field.wide, fieldset.wide, .form-actions { grid-column: 1 / -1; }
 .field label, .field .label { font-weight: 600; font-size: .9rem; color: var(--ink); }
 .field label.check { font-weight: 400; display: inline-flex; gap: 8px; align-items: center; margin-right: 16px; }
