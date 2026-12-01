@@ -61,8 +61,8 @@ Environment=HOME=/opt/docautomate
 Environment=DOCAUTOMATE_DATA=/opt/docautomate/app/data-stafconsult
 Environment=DOCAUTOMATE_SESSION_COOKIE=stafconsult_session
 Environment=DOCAUTOMATE_PORTAL_KEY=stafconsult
-Environment=DOCAUTOMATE_APP_NAME=Docautomate – Стаф Консулт
-Environment=DOCAUTOMATE_APP_SUBTITLE=Отделна база (Стаф Мениджмънт)
+Environment="DOCAUTOMATE_APP_NAME=Docautomate – Стаф Консулт"
+Environment="DOCAUTOMATE_APP_SUBTITLE=Отделна база (Стаф Мениджмънт)"
 Environment=DOCAUTOMATE_APP_MARK=С
 Environment=DOCAUTOMATE_NO_AIRTABLE=1
 Environment=DOCAUTOMATE_NO_MAILER=1
