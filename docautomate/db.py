@@ -94,7 +94,9 @@ CREATE TABLE IF NOT EXISTS case_type (
     legal_ground TEXT NOT NULL DEFAULT '',
     residence_period TEXT NOT NULL DEFAULT '',
     is_extension INTEGER NOT NULL DEFAULT 0,
-    sort_order INTEGER NOT NULL DEFAULT 100
+    sort_order INTEGER NOT NULL DEFAULT 100,
+    -- a1: which document pipeline family owns this case type: sc = Staff Consulting, sm = Staff Management
+    pipeline_family TEXT NOT NULL DEFAULT 'sc' CHECK (pipeline_family IN ('sc', 'sm'))
 );
 
 CREATE TABLE IF NOT EXISTS doc_template (
@@ -169,6 +171,57 @@ CREATE TABLE IF NOT EXISTS generated_file (
     docx_name TEXT NOT NULL DEFAULT '',
     error TEXT NOT NULL DEFAULT ''
 );
+
+-- a1: Staff Management progress is case-centred so the worker profile/employment chain stays untouched.
+CREATE TABLE IF NOT EXISTS a1_case_progress (
+    case_id INTEGER PRIMARY KEY REFERENCES "case"(id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'Нов',
+    status_changed_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    in_no TEXT NOT NULL DEFAULT '',
+    filed_date TEXT,
+    permit_date TEXT,
+    visa_interview_date TEXT,
+    visa_date TEXT,
+    ticket_date TEXT,
+    arrival_date TEXT,
+    migration_reg_date TEXT,
+    lk_submit_date TEXT,
+    lk_pickup_date TEXT,
+    residence_until TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+
+-- a1: manual audit trail of Staff Management case stages.
+CREATE TABLE IF NOT EXISTS a1_case_status_history (
+    id INTEGER PRIMARY KEY,
+    case_id INTEGER NOT NULL REFERENCES "case"(id) ON DELETE CASCADE,
+    old_status TEXT NOT NULL DEFAULT '',
+    new_status TEXT NOT NULL,
+    changed_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    changed_by TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS ix_a1_case_status_history_case ON a1_case_status_history(case_id);
+
+-- a1: employer roles are data, not hardcoded firms; a case may link its employer of record to client firms.
+CREATE TABLE IF NOT EXISTS a1_employer_role (
+    code TEXT PRIMARY KEY,
+    label TEXT NOT NULL UNIQUE,
+    sort_order INTEGER NOT NULL DEFAULT 100
+);
+
+-- a1: additional employers linked to a case in a typed role (the main case employer remains the employer of record).
+CREATE TABLE IF NOT EXISTS a1_case_employer (
+    id INTEGER PRIMARY KEY,
+    case_id INTEGER NOT NULL REFERENCES "case"(id) ON DELETE CASCADE,
+    employer_id INTEGER NOT NULL REFERENCES employer(id) ON DELETE RESTRICT,
+    role_code TEXT NOT NULL REFERENCES a1_employer_role(code) ON DELETE RESTRICT,
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    UNIQUE (case_id, employer_id, role_code)
+);
+CREATE INDEX IF NOT EXISTS ix_a1_case_employer_case ON a1_case_employer(case_id);
+CREATE INDEX IF NOT EXISTS ix_a1_case_employer_employer ON a1_case_employer(employer_id);
 """
 
 DEFAULT_CASE_TYPES = [
@@ -176,6 +229,21 @@ DEFAULT_CASE_TYPES = [
     ("Единно разрешение – 3 години (чл. 24и)", "24и", "3 години", 0, 10),
     ("Виза 3 месеца", "", "3 месеца", 0, 20),
     ("Удължаване", "24и", "3 години", 1, 30),
+]
+
+# a1: Staff Management case types mirror the same legal residence categories; no employer is named here.
+# The prefix is the namespace by which master-template linking finds the SM mirror of an SC type.
+A1_SM_TYPE_PREFIX = "Стаф Мениджмънт – "
+A1_SM_CASE_TYPES = [
+    (A1_SM_TYPE_PREFIX + "Единно разрешение – 3 години (чл. 24и)", "24и", "3 години", 0, 110),
+    (A1_SM_TYPE_PREFIX + "Виза 3 месеца", "", "3 месеца", 0, 120),
+    (A1_SM_TYPE_PREFIX + "Удължаване", "24и", "3 години", 1, 130),
+]
+
+# a1: starter roles. More roles can be added as rows without changing the case/employer tables.
+A1_EMPLOYER_ROLES = [
+    ("employer_of_record", "Преходен работодател", 10),
+    ("client", "Клиентска фирма", 20),
 ]
 
 
@@ -345,6 +413,10 @@ _ADDED_COLUMNS = {
         ("name_en", "TEXT NOT NULL DEFAULT ''"),
         ("embassy", "TEXT NOT NULL DEFAULT ''"),
     ],
+    # a1: existing case types are Staff Consulting unless the operator creates/selects an SM type.
+    "case_type": [
+        ("pipeline_family", "TEXT NOT NULL DEFAULT 'sc' CHECK (pipeline_family IN ('sc', 'sm'))"),
+    ],
     # Which workers a template is for, by ISO3 of the country of origin (задание 04):
     # countries = only these; exclude_countries = all except these. Both empty = everyone.
     "doc_template": [
@@ -489,6 +561,16 @@ def init_db(conn: sqlite3.Connection) -> None:
             " VALUES (?,?,?,?,?)",
             (name, ground, period, ext, sort),
         )
+    # a1: Staff Management types are additive; existing Staff Consulting rows keep pipeline_family='sc'.
+    for name, ground, period, ext, sort in A1_SM_CASE_TYPES:
+        conn.execute(
+            "INSERT OR IGNORE INTO case_type (name, legal_ground, residence_period, is_extension, sort_order,"
+            " pipeline_family) VALUES (?,?,?,?,?, 'sm')",
+            (name, ground, period, ext, sort),
+        )
+    for code, label, sort in A1_EMPLOYER_ROLES:
+        conn.execute("INSERT OR IGNORE INTO a1_employer_role (code, label, sort_order) VALUES (?,?,?)",
+                     (code, label, sort))
     for iso3, (name_en, embassy) in COUNTRY_EN.items():  # only fills what staff left empty
         conn.execute("UPDATE country SET name_en=? WHERE iso3=? AND name_en=''", (name_en, iso3))
         conn.execute("UPDATE country SET embassy=? WHERE iso3=? AND embassy=''", (embassy, iso3))

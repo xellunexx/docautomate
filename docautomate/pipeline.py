@@ -26,6 +26,40 @@ PATHS = {
 }
 FILING_STATUSES = sched.FILING_STATUSES
 
+# a1: case families. `sc` is Staff Consulting and uses PATHS unchanged. `sm` is Staff Management:
+# the leased worker's documents are legalised by apostille before the same permit/visa chain.
+FAMILY_SC = "sc"
+FAMILY_SM = "sm"
+FAMILY_LABELS = {FAMILY_SC: "Стаф Консултинг", FAMILY_SM: "Стаф Мениджмънт"}
+APOSTILLE_STATUS = "Подаден за апостил"
+LEGALISATION_STATUS = "Изпратен легализация"
+
+
+def _with_apostille(path: tuple) -> tuple:
+    return tuple(APOSTILLE_STATUS if s == LEGALISATION_STATUS else s for s in path)
+
+
+SM_PATHS = {
+    "3 години": _with_apostille(PATHS["3 години"]),
+    "1 година": _with_apostille(PATHS["1 година"]),
+    # Seasonal/extension SM cases do not pass through the original legalisation step, so they do
+    # not get an apostille stage either; this can be changed here when a future batch needs it.
+    "3 месеца": PATHS["3 месеца"],
+    "Удължаване": PATHS["Удължаване"],
+}
+FAMILY_PATHS = {FAMILY_SC: PATHS, FAMILY_SM: SM_PATHS}
+FAMILY_THRESHOLDS = {
+    FAMILY_SC: sched.THRESHOLDS,
+    # Apostille starts from the same operational expectation as legalisation until the operator
+    # supplies a different statutory/business service level.
+    FAMILY_SM: {**sched.THRESHOLDS, APOSTILLE_STATUS: sched.THRESHOLDS[LEGALISATION_STATUS]},
+}
+ENTRY_STATUSES = (LEGALISATION_STATUS, APOSTILLE_STATUS)
+
+
+def thresholds_for(family: str = FAMILY_SC) -> dict:
+    return FAMILY_THRESHOLDS[family_key(family)]
+
 # DEFAULT: upcoming dates shown as deadlines, and how far ahead.
 UPCOMING_DAYS = 14
 UPCOMING = (("visa_interview_date", "Интервю за виза"), ("ticket_date", "Самолетен билет"),
@@ -35,9 +69,13 @@ PASSPORT_WARN_DAYS = 180  # DEFAULT: warn when the passport expires within six m
 STALL_DAYS = 3            # Xel, 26.11.2026: warn after 3 days without movement (in the app only)
 
 
-def stalled_days(w: dict, today: date | None = None) -> int | None:
+def family_key(family: str | None) -> str:
+    return family if family in FAMILY_PATHS else FAMILY_SC
+
+
+def stalled_days(w: dict, today: date | None = None, *, family: str = FAMILY_SC) -> int | None:
     """Days without a status change when that is STALL_DAYS or more and the worker still has a next step."""
-    if not next_status(w.get("status") or "", w.get("visa_type") or ""):
+    if not next_status(w.get("status") or "", w.get("visa_type") or "", family=family):
         return None
     d = sched.days_in_status(w.get("status"), w.get("status_changed_at"), w.get("created_at"), today)
     return d if d is not None and d >= STALL_DAYS else None
@@ -93,12 +131,13 @@ class Step:
         return [c for c in self.checks if not c.ok and not c.hard]
 
 
-def path_for(visa_type: str) -> tuple:
-    return PATHS.get(visa_type or "", sched.STATUSES)
+def path_for(visa_type: str, family: str = FAMILY_SC) -> tuple:
+    paths = FAMILY_PATHS[family_key(family)]
+    return paths.get(visa_type or "", paths.get("3 години", sched.STATUSES))
 
 
-def next_status(status: str, visa_type: str) -> str | None:
-    path = path_for(visa_type)
+def next_status(status: str, visa_type: str, family: str = FAMILY_SC) -> str | None:
+    path = path_for(visa_type, family)
     if status not in path:
         return None
     i = path.index(status)
@@ -110,13 +149,14 @@ def _filled(w, key) -> bool:
 
 
 def plan_step(w: dict, *, attachments: set, doc_plan: dict | None, position: dict | None,
-              iso3: str = "", today: date | None = None) -> Step:
+              iso3: str = "", today: date | None = None, family: str = FAMILY_SC) -> Step:
     """What „Следваща стъпка“ would do for worker `w` now. Pure: reads only what it is given."""
     today = today or date.today()
+    family = family_key(family)
     visa = w.get("visa_type") or ""
     status = w.get("status") or "Нов"
-    path = path_for(visa)
-    step = Step(status, path, next_status(status, visa))
+    path = path_for(visa, family)
+    step = Step(status, path, next_status(status, visa, family))
     if status not in path:
         step.note = (f"Статус „{status}“ е извън процеса за тип виза „{visa or '—'}“."
                      " Сменете статуса ръчно от графика.")
@@ -135,7 +175,7 @@ def plan_step(w: dict, *, attachments: set, doc_plan: dict | None, position: dic
         c.append(Check(cat in attachments, f"Прикачен файл: {label}", hard, "#attachments",
                        miss=f"Няма прикачен файл: {label}", auto=auto))
 
-    if nxt == "Изпратен легализация":
+    if nxt in ENTRY_STATUSES:
         need("visa_type", "Тип виза", link="#cand-form")
         need("employer_id", "Работодател", link="#cand-form")
         need("position_id", "Длъжност", link="#cand-form")
@@ -197,26 +237,29 @@ def plan_step(w: dict, *, attachments: set, doc_plan: dict | None, position: dic
     return step
 
 
-def deadlines(w: dict, today: date | None = None) -> list[tuple[str, str, str]]:
+def deadlines(w: dict, today: date | None = None, *, family: str = FAMILY_SC) -> list[tuple[str, str, str]]:
     """(level, text, anchor) for the deadlines panel: level is 'red', 'orange', 'yellow' or ''."""
     today = today or date.today()
+    family = family_key(family)
     out = []
     info = sched.addition_info(w, today)
     status = w.get("status") or ""
-    if status in sched.THRESHOLDS and info["days_in_status"] is not None:
-        orange, red = sched.THRESHOLDS[status]
+    thresholds = thresholds_for(family)
+    if status in thresholds and info["days_in_status"] is not None:
+        orange, red = thresholds[status]
         d = info["days_in_status"]
-        if info["delay"] == "red":
+        colour = "red" if d > red else ("orange" if d > orange else "")
+        if colour == "red":
             out.append(("red", f"{d} дни в „{status}“: над червения праг ({red} дни).", "#schedule"))
-        elif info["delay"] == "orange":
+        elif colour == "orange":
             out.append(("orange", f"{d} дни в „{status}“: над оранжевия праг ({orange}); червено след {red}.",
                         "#schedule"))
         else:
             out.append(("", f"{d} дни в „{status}“; оранжево след {orange}.", "#schedule"))
-    stall = stalled_days(w, today)
+    stall = stalled_days(w, today, family=family)
     if stall is not None:
         out.insert(0, ("orange", f"Без движение {stall} дни (предупреждение след {STALL_DAYS}). Следващата стъпка е"
-                                 f" „{next_status(status, w.get('visa_type') or '')}“.", "#pipeline"))
+                                 f" „{next_status(status, w.get('visa_type') or '', family)}“.", "#pipeline"))
     for key, label in UPCOMING:
         day = sched._day(w.get(key))
         if day and today <= day <= today + timedelta(days=UPCOMING_DAYS):

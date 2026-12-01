@@ -17,7 +17,7 @@ from flask import (Flask, abort, flash, jsonify, redirect, render_template, requ
 from werkzeug.utils import secure_filename
 
 from . import db as dbm
-from . import ai_text, airtable_files, airtable_sync, auth, dashboard, forms, mailer, mrz, pipeline, portal, render
+from . import ai_text, airtable_files, airtable_sync, auth, case_pipeline, dashboard, forms, mailer, mrz, pipeline, portal, render
 from . import schedule as sched
 from . import help as help_
 from .grammar import parse_date
@@ -117,6 +117,15 @@ def install_masters(conn, templates_dir: Path) -> None:
              item.get("countries", ""), item.get("exclude_countries", ""), 1 if item.get("for_interview") else 0),
         ).lastrowid
         _link_case_types(conn, tid, item)
+    # One time (a1): databases that already passed the older template-set migration still need the
+    # master links of the newly seeded SM mirror types. Only mirror links are added; SC customisations
+    # and later operator detaches are not rewritten.
+    if not dbm.step_done(conn, "a1_sm_master_template_links"):
+        for item in items:
+            t = conn.execute("SELECT id FROM doc_template WHERE master_key=?", (item["file"],)).fetchone()
+            if t:
+                for ct_name in item.get("case_types", []):
+                    _link_sm_mirror(conn, t["id"], ct_name)
     # One time: bring masters installed by older versions to the sets of the задание (раздел 04).
     if not dbm.step_done(conn, "zadanie_template_sets"):
         for i, item in enumerate(items):
@@ -138,11 +147,20 @@ def install_masters(conn, templates_dir: Path) -> None:
     conn.commit()
 
 
+def _link_sm_mirror(conn, template_id, sc_case_type_name):
+    ct = conn.execute("SELECT id FROM case_type WHERE name=?",
+                      (dbm.A1_SM_TYPE_PREFIX + sc_case_type_name,)).fetchone()
+    if ct:
+        conn.execute("INSERT OR IGNORE INTO case_type_template VALUES (?,?)", (ct["id"], template_id))
+
+
 def _link_case_types(conn, template_id, item):
     for ct_name in item.get("case_types", []):
         ct = conn.execute("SELECT id FROM case_type WHERE name=?", (ct_name,)).fetchone()
         if ct:
             conn.execute("INSERT OR IGNORE INTO case_type_template VALUES (?,?)", (ct["id"], template_id))
+        # a1: the shipped masters are employer-neutral, so a seeded SM mirror starts with the same master.
+        _link_sm_mirror(conn, template_id, ct_name)
 
 
 # ---------------------------------------------------------------- helpers
@@ -1447,6 +1465,10 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                     if copy_id:
                         data["copied_from_id"] = copy_id
                     case_id = _insert("case", data)
+                    ct = d.execute("SELECT * FROM case_type WHERE id=?", (links["case_type_id"],)).fetchone()
+                    if ct and case_pipeline.family_of(ct) == pipeline.FAMILY_SM:
+                        case_pipeline.ensure_progress(d, case_id)
+                        d.commit()
                 flash("Случаят е записан.", "ok")
                 return redirect(url_for("case_view", case_id=case_id))
             except forms.FormError as exc:
@@ -1459,28 +1481,193 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             case_types=d.execute("SELECT * FROM case_type ORDER BY sort_order, name").fetchall(),
         )
 
+    def _case_tpls(case_id):
+        """Templates of a case with their missing context fields (shared by the case page and SM step checks)."""
+        ctx = build_context(get_db(), case_id)
+        tpls = []
+        for t in _templates_for_case_type(_one('SELECT case_type_id FROM "case" WHERE id=?', case_id)["case_type_id"],
+                                          _case_iso3(case_id)):
+            used = set(filter(None, t["placeholders"].split(",")))
+            miss = missing_fields(ctx, used)
+            tpls.append({"t": t, "missing": [(k, PLACEHOLDERS[k][0]) for k in miss],
+                         "no_text": text_missing(used, miss)})
+        return tpls
+
+    def _sm_case_parts(case_id):
+        """(case row, case type, candidate, pipeline-shaped state) or 404 when the case is not SM."""
+        d = get_db()
+        c = _one('SELECT c.*, ct.pipeline_family FROM "case" c JOIN case_type ct ON ct.id=c.case_type_id'
+                 " WHERE c.id=?", case_id)
+        if pipeline.family_key(c["pipeline_family"]) != pipeline.FAMILY_SM:
+            abort(404)
+        ct = d.execute("SELECT * FROM case_type WHERE id=?", (c["case_type_id"],)).fetchone()
+        candidate = d.execute("SELECT * FROM candidate WHERE id=?", (c["candidate_id"],)).fetchone()
+        return c, ct, candidate, case_pipeline.case_state(d, c, ct, candidate)
+
+    def _sm_step(case_id, tpls=None):
+        c, _ct, _candidate, w = _sm_case_parts(case_id)
+        d = get_db()
+        attachments = {r["category"] for r in d.execute(
+            "SELECT DISTINCT category FROM attachment WHERE owner_type='worker' AND owner_id=?",
+            (c["candidate_id"],))}
+        position = d.execute("SELECT * FROM position WHERE id=?", (c["position_id"],)).fetchone() \
+            if c["position_id"] else None
+        return pipeline.plan_step(w, attachments=attachments,
+                                  doc_plan={"error": "", "templates": _case_tpls(case_id) if tpls is None else tpls},
+                                  position=dict(position) if position else None, iso3=_case_iso3(case_id),
+                                  family=pipeline.FAMILY_SM)
+
     @app.get("/cases/<int:case_id>")
     def case_view(case_id):
         d = get_db()
-        c = _one('SELECT c.*, ca.name_cyr, ca.name_lat, e.name AS employer, p.title AS position, ct.name AS ctype'
-                 ' FROM "case" c JOIN candidate ca ON ca.id=c.candidate_id JOIN employer e ON e.id=c.employer_id'
+        c = _one('SELECT c.*, ca.name_cyr, ca.name_lat, e.name AS employer, p.title AS position, ct.name AS ctype,'
+                 ' ct.pipeline_family FROM "case" c JOIN candidate ca ON ca.id=c.candidate_id'
+                 ' JOIN employer e ON e.id=c.employer_id'
                  " LEFT JOIN position p ON p.id=c.position_id JOIN case_type ct ON ct.id=c.case_type_id"
                  " WHERE c.id=?", case_id)
-        ctx = build_context(d, case_id)
-        tpls = []
-        for t in _templates_for_case_type(c["case_type_id"], _case_iso3(case_id)):
-            used = set(filter(None, t["placeholders"].split(",")))
-            miss = missing_fields(ctx, used)
-            # a template that is only the position's text is skipped when that text is empty: say so here,
-            # like the worker page does, instead of counting it as a document that will be made
-            tpls.append({"t": t, "missing": [(k, PLACEHOLDERS[k][0]) for k in miss],
-                         "no_text": text_missing(used, miss)})
+        # a template that is only the position's text is skipped when that text is empty: the list says so here,
+        # like the worker page does, instead of counting it as a document that will be made
+        tpls = _case_tpls(case_id)
         gens = d.execute("SELECT * FROM generation WHERE case_id=? ORDER BY created_at DESC, id DESC",
                          (case_id,)).fetchall()
         files = {g["id"]: d.execute("SELECT * FROM generated_file WHERE generation_id=? ORDER BY id",
                                     (g["id"],)).fetchall() for g in gens}
+        sm = None
+        if pipeline.family_key(c["pipeline_family"]) == pipeline.FAMILY_SM:
+            ct = d.execute("SELECT * FROM case_type WHERE id=?", (c["case_type_id"],)).fetchone()
+            candidate = d.execute("SELECT * FROM candidate WHERE id=?", (c["candidate_id"],)).fetchone()
+            w = case_pipeline.case_state(d, c, ct, candidate)
+            step = _sm_step(case_id, tpls)
+            for chk in step.checks:
+                if chk.link == "#attachments":
+                    chk.link = url_for("candidate", cid=c["candidate_id"]) + "#attachments"
+                elif chk.link == "#cand-form":
+                    chk.link = url_for("case_edit", case_id=case_id)
+                elif chk.link == "#schedule" or chk.link.startswith("#s-"):
+                    chk.link = "#sm-schedule"
+                elif chk.link == "position-ai" and c["position_id"]:
+                    chk.link = url_for("position", pid=c["position_id"])
+            deadlines = []
+            for level, text, link in pipeline.deadlines(w, family=pipeline.FAMILY_SM):
+                if link == "#pipeline":
+                    link = "#sm-pipeline"
+                elif link == "#schedule":
+                    link = "#sm-schedule"
+                elif link == "#cand-form":
+                    link = url_for("candidate", cid=c["candidate_id"])
+                deadlines.append((level, text, link))
+            sm = {
+                "progress": case_pipeline.ensure_progress(d, case_id),
+                "worker": w,
+                "step": step,
+                "deadlines": deadlines,
+                "history": case_pipeline.history(d, case_id),
+                "employer_links": case_pipeline.employer_links(d, case_id),
+                "roles": d.execute("SELECT * FROM a1_employer_role ORDER BY sort_order, label").fetchall(),
+                "employers": d.execute("SELECT id, name FROM employer ORDER BY name").fetchall(),
+                "date_fields": [(k, dict(sched.DATE_FIELDS).get(k, k)) for k in case_pipeline.DATE_FIELDS],
+            }
         return render_template("case_view.html", c=c, tpls=tpls, gens=gens, files=files,
-                               pdf=render.converter_name())
+                               pdf=render.converter_name(), sm=sm)
+
+    @app.post("/cases/<int:case_id>/next-step")
+    def sm_next_step(case_id):
+        """Manual transition of a Staff Management case after the same class of checks as the worker pipeline."""
+        back = url_for("case_view", case_id=case_id) + "#sm-pipeline"
+        _sm_case_parts(case_id)
+        step = _sm_step(case_id)
+        expected = request.form.get("expected", "")
+        if expected and expected != step.next:
+            flash("Етапът е сменен междувременно. Прегледайте стъпката отново.", "error")
+            return redirect(back)
+        if not step.next:
+            flash(step.note or "Няма следваща стъпка.", "error")
+            return redirect(back)
+        if step.blocked:
+            missing = [chk.label for chk in step.checks if not chk.ok and chk.hard]
+            flash(f"Към „{step.next}“ още не може да се премине: " + "; ".join(missing), "error")
+            return redirect(back)
+        if step.generate:
+            gen_id, errors, skipped = generate_case(case_id)
+            if gen_id is None or errors:
+                msg = "; ".join(errors) if errors else "няма бланки за този вид случай"
+                flash(f"Етапът остава „{step.current}“, защото документите не се генерираха: {msg}", "error")
+                return redirect(back)
+            if skipped:
+                flash("Не са генерирани, защото няма текст при длъжността: " + ", ".join(skipped) + ".", "error")
+        d = get_db()
+        case_pipeline.set_status(d, case_id, step.next, by=auth.username())
+        d.commit()
+        text = f"Статус: „{step.current}“ → „{step.next}“."
+        short = [chk.label for chk in step.warnings if not chk.blank]
+        if short:
+            text += " Препоръчително: " + "; ".join(short) + "."
+        flash(text, "ok")
+        return redirect(back)
+
+    @app.post("/cases/<int:case_id>/progress")
+    def sm_progress(case_id):
+        """Edit the schedule dates of a Staff Management case (dates never move the stage by themselves)."""
+        back = url_for("case_view", case_id=case_id) + "#sm-schedule"
+        _sm_case_parts(case_id)
+        values, errors = {}, []
+        if "in_no" in request.form:
+            values["in_no"] = request.form.get("in_no", "").strip()
+        for key in case_pipeline.DATE_FIELDS:
+            if key in request.form:
+                try:
+                    values[key] = parse_date(request.form.get(key, ""))
+                except ValueError as exc:
+                    errors.append(f"{dict(sched.DATE_FIELDS).get(key, key)}: {exc}")
+        if errors:
+            for e in errors:
+                flash(e, "error")
+            return redirect(back)
+        d = get_db()
+        case_pipeline.update_schedule(d, case_id, values)
+        d.commit()
+        flash("Графикът на случая е записан.", "ok")
+        return redirect(back)
+
+    @app.post("/cases/<int:case_id>/employer-links")
+    def sm_employer_link_add(case_id):
+        """Link an additional firm to an SM case in a typed role (client firm, future roles as data)."""
+        back = url_for("case_view", case_id=case_id) + "#sm-employers"
+        c, _ct, _candidate, _w = _sm_case_parts(case_id)
+        employer_id = request.form.get("employer_id", type=int)
+        role_code = request.form.get("role_code", "").strip()
+        notes = request.form.get("notes", "")
+        d = get_db()
+        if not employer_id or not d.execute("SELECT 1 FROM employer WHERE id=?", (employer_id,)).fetchone():
+            flash("Изберете фирма за връзката.", "error")
+            return redirect(back)
+        if not d.execute("SELECT 1 FROM a1_employer_role WHERE code=?", (role_code,)).fetchone():
+            flash("Изберете валидна роля на фирмата.", "error")
+            return redirect(back)
+        if employer_id == c["employer_id"]:
+            flash("Тази фирма вече е основният работодател на случая.", "error")
+            return redirect(back)
+        if d.execute("SELECT 1 FROM a1_case_employer WHERE case_id=? AND employer_id=? AND role_code=?",
+                     (case_id, employer_id, role_code)).fetchone():
+            flash("Тази фирма вече е свързана със случая в същата роля.", "error")
+            return redirect(back)
+        case_pipeline.add_employer_link(d, case_id, employer_id, role_code, notes)
+        d.commit()
+        flash("Фирмата е свързана със случая.", "ok")
+        return redirect(back)
+
+    @app.post("/cases/<int:case_id>/employer-links/<int:link_id>/delete")
+    def sm_employer_link_delete(case_id, link_id):
+        back = url_for("case_view", case_id=case_id) + "#sm-employers"
+        _sm_case_parts(case_id)
+        d = get_db()
+        row = d.execute("SELECT * FROM a1_case_employer WHERE id=? AND case_id=?", (link_id, case_id)).fetchone()
+        if not row:
+            abort(404)
+        d.execute("DELETE FROM a1_case_employer WHERE id=?", (link_id,))
+        d.commit()
+        flash("Фирмената връзка е премахната.", "ok")
+        return redirect(back)
 
     @app.post("/cases/<int:case_id>/delete")
     @auth.super_required
@@ -1686,25 +1873,31 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         if request.method == "POST":
             name = request.form.get("name", "").strip()
             if name:
-                d.execute("INSERT INTO case_type (name, legal_ground, residence_period, is_extension, sort_order)"
-                          " VALUES (?,?,?,?,?)",
+                family = request.form.get("pipeline_family", pipeline.FAMILY_SC)
+                if family not in pipeline.FAMILY_LABELS:
+                    family = pipeline.FAMILY_SC
+                d.execute("INSERT INTO case_type (name, legal_ground, residence_period, is_extension, sort_order,"
+                          " pipeline_family) VALUES (?,?,?,?,?,?)",
                           (name, request.form.get("legal_ground", "").strip(),
                            request.form.get("residence_period", "").strip(),
-                           1 if request.form.get("is_extension") else 0, 100))
+                           1 if request.form.get("is_extension") else 0, 100, family))
                 d.commit()
                 flash("Видът случай е добавен.", "ok")
             return redirect(url_for("case_types"))
         return render_template("case_types.html",
-                               rows=d.execute("SELECT * FROM case_type ORDER BY sort_order, name").fetchall())
+                               rows=d.execute("SELECT * FROM case_type ORDER BY sort_order, name").fetchall(),
+                               families=pipeline.FAMILY_LABELS)
 
     @app.post("/case-types/<int:ctid>")
     def case_type_save(ctid):
         _one("SELECT id FROM case_type WHERE id=?", ctid)
+        family = request.form.get("pipeline_family", pipeline.FAMILY_SC)
         _update("case_type", ctid, {
             "name": request.form.get("name", "").strip() or "Без име",
             "legal_ground": request.form.get("legal_ground", "").strip(),
             "residence_period": request.form.get("residence_period", "").strip(),
             "is_extension": 1 if request.form.get("is_extension") else 0,
+            "pipeline_family": family if family in pipeline.FAMILY_LABELS else pipeline.FAMILY_SC,
         }, touch=False)
         flash("Видът случай е записан.", "ok")
         return redirect(url_for("case_types"))

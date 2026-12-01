@@ -18,6 +18,86 @@
   {% if c.copied_from_id %}<div><dt>Копие на</dt><dd><a href="{{ url_for('case_view', case_id=c.copied_from_id) }}" data-help="copied-from" title="Отваря случая, от който е копиран този">случай №{{ c.copied_from_id }}</a></dd></div>{% endif %}
 </dl>
 
+{% if sm %}
+{% set st = sm.step %}
+<section class="panel" id="sm-pipeline">
+  <div class="head-row"><h2>Процес на Стаф Мениджмънт</h2></div>
+  <p class="help">Етапите и сроковете на този случай се пазят в самия случай. Профилът на работника остава непроменен; файловете се качват в профила му и се ползват от проверките тук.</p>
+  <ol class="stepper" aria-label="Етапи на случая">
+    {% set ns = namespace(done=true) %}
+    {% for s in st.path %}
+      {% if s == st.current %}{% set ns.done = false %}<li class="cur" aria-current="step">{{ s }}</li>
+      {% elif ns.done and st.current in st.path %}<li class="done">{{ s }}</li>
+      {% else %}<li class="{{ 'next' if s == st.next }}">{{ s }}</li>{% endif %}
+    {% endfor %}
+  </ol>
+  {% if st.next %}
+    {% set blanks = st.checks|selectattr('blank')|list %}
+    <h3>Към „{{ st.next }}“ трябва:</h3>
+    <ul class="checks">
+    {% for chk in st.checks if not chk.blank %}
+      <li class="{{ 'ok' if chk.ok else ('bad' if chk.hard else 'soft') }}"><span class="mark" aria-hidden="true">{{ '✓' if chk.ok else ('✗' if chk.hard else '!') }}</span>
+        <span>{{ chk.label }}{% if not chk.ok and chk.link %} – <a href="{{ chk.link }}" data-help="fix-link" title="Отваря мястото, където се попълва">попълнете</a>{% endif %}{% if not chk.ok and not chk.hard %} <span class="help">(препоръчително, не спира стъпката)</span>{% endif %}</span></li>
+    {% else %}
+      {% if not blanks %}<li class="ok"><span class="mark" aria-hidden="true">✓</span><span>Няма какво да се проверява.</span></li>{% endif %}
+    {% endfor %}
+    </ul>
+    {% if blanks %}{% set nb = blanks|rejectattr('ok')|list|length %}
+    <details class="blanks"><summary data-help="blanks" title="Кои полета ще излязат като празен ред „……“ във всяка бланка. Не спират стъпката.">Бланки: {{ blanks|length - nb }} без празни полета, {{ nb }} с празни полета</summary>
+      <ul class="checks">{% for chk in blanks %}<li class="{{ 'ok' if chk.ok else 'soft' }}"><span class="mark" aria-hidden="true">{{ '✓' if chk.ok else '!' }}</span><span>{{ chk.text }}</span></li>{% endfor %}</ul>
+    </details>{% endif %}
+    {% if st.generate %}<p class="help">Тази стъпка генерира документите на случая. Ако генерирането не успее, етапът не се сменя.</p>{% endif %}
+    {% if st.manual %}<p class="help">{{ st.manual }}</p>{% endif %}
+    <form method="post" action="{{ url_for('sm_next_step', case_id=c.id) }}">
+      <input type="hidden" name="expected" value="{{ st.next }}">
+      <button class="btn primary" data-help="sm-next-step" {{ 'disabled' if st.blocked }} title="{{ 'Първо попълнете отбелязаното с ✗' if st.blocked else 'Проверява данните' ~ (', генерира документите' if st.generate else '') ~ ' и сменя етапа на „' ~ st.next ~ '“. Записва се в историята на случая.' }}">Следваща стъпка: {{ st.next }}</button>
+    </form>
+  {% else %}
+    <p class="help">{{ st.note }}</p>
+  {% endif %}
+  <h3>Срокове</h3>
+  {% if sm.deadlines %}<ul class="deadlines">{% for level, text, link in sm.deadlines %}<li class="dl-{{ level or 'none' }}"><a href="{{ link }}" data-help="deadline" title="Отваря мястото, където се вижда и сменя датата">{{ text }}</a></li>{% endfor %}</ul>
+  {% else %}<p class="help">Няма срокове в следващите 14 дни.</p>{% endif %}
+</section>
+
+<section class="panel" id="sm-schedule">
+  <h2>График на случая</h2>
+  <p class="help">Датите не сменят етапа сами. Те се ползват от проверките и сроковете на този случай.</p>
+  <form method="post" action="{{ url_for('sm_progress', case_id=c.id) }}" class="grid-form">
+    <label>Входящ номер <input name="in_no" value="{{ sm.progress.in_no or '' }}" data-help="sm-in-no" title="Входящият номер на подадените документи по този случай"></label>
+    {% for key, label in sm.date_fields %}
+    <label>{{ label }} <input name="{{ key }}" value="{{ sm.progress[key]|bgdate }}" placeholder="дд.мм.гггг" data-help="sm-date" title="Дата от графика на този случай; попълва се дд.мм.гггг и не сменя етапа сама"></label>
+    {% endfor %}
+    <div><button class="btn" data-help="sm-save-schedule" title="Записва входящия номер и датите на този случай, без да сменя етапа">Запиши графика</button></div>
+  </form>
+</section>
+
+<section class="panel" id="sm-employers">
+  <h2>Фирми по случая</h2>
+  <p class="help">Основният работодател на случая е преходният работодател — юридическият работодател, в чието име се подават документите. Клиентските фирми се свързват с роли, без да се вписват в програмата предварително.</p>
+  {% if sm.employer_links %}
+  <table class="list"><thead><tr><th>Фирма</th><th>Роля</th><th>Бележка</th><th></th></tr></thead><tbody>
+  {% for l in sm.employer_links %}
+    <tr><td><a href="{{ url_for('employer', eid=l.employer_id) }}" data-help="linked-employer" title="Отваря фирмата за преглед и редакция">{{ l.employer }}</a></td><td>{{ l.role }}</td><td>{{ l.notes or '—' }}</td>
+      <td><form method="post" action="{{ url_for('sm_employer_link_delete', case_id=c.id, link_id=l.id) }}"><button class="btn link" data-help="remove-employer-link" title="Премахва тази роля на фирмата от случая; фирмата и случаят остават">махни</button></form></td></tr>
+  {% endfor %}
+  </tbody></table>
+  {% else %}<p class="empty">Още няма свързани клиентски фирми.</p>{% endif %}
+  <form method="post" action="{{ url_for('sm_employer_link_add', case_id=c.id) }}" class="inline-form">
+    <label>Фирма <select name="employer_id" data-help="sm-employer" title="Фирмата, която се свързва със случая в допълнителна роля">{% for e in sm.employers %}<option value="{{ e.id }}">{{ e.name }}</option>{% endfor %}</select></label>
+    <label>Роля <select name="role_code" data-help="sm-role" title="Ролята на фирмата в този случай, например клиентска фирма">{% for r in sm.roles %}<option value="{{ r.code }}">{{ r.label }}</option>{% endfor %}</select></label>
+    <label>Бележка <input name="notes" placeholder="обект, период, договор" data-help="sm-notes" title="Свободна бележка към връзката на фирмата с този случай"></label>
+    <button class="btn" data-help="add-employer-link" title="Свързва избраната фирма със случая в избраната роля">Свържи фирма</button>
+  </form>
+</section>
+
+<section class="panel">
+  <h2>История на етапите</h2>
+  {% if sm.history %}<ul class="files">{% for h in sm.history %}<li>{{ h.changed_at[:16]|bgdate }} {{ h.changed_at[11:16] }} — „{{ h.old_status or 'начало' }}“ → „{{ h.new_status }}“{% if h.changed_by %} ({{ h.changed_by }}){% endif %}</li>{% endfor %}</ul>
+  {% else %}<p class="help">Още няма сменени етапи по този случай.</p>{% endif %}
+</section>
+{% endif %}
+
 <section class="panel">
   {% set n_gen = tpls|rejectattr('no_text')|list|length %}
   <div class="head-row"><h2>Документи за генериране ({{ n_gen }})</h2>

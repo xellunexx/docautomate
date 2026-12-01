@@ -8,7 +8,7 @@ from __future__ import annotations
 import datetime as _dt
 import sqlite3
 
-from . import grammar
+from . import case_pipeline, grammar
 
 
 class Blank(str):
@@ -224,8 +224,16 @@ def build_context(conn: sqlite3.Connection, case_id: int) -> dict:
     emp["workplace"] = first["address"] if first else ""
     pos = conn.execute("SELECT * FROM position WHERE id=?", (case["position_id"],)).fetchone() \
         if case["position_id"] else None
-    ctype = conn.execute("SELECT * FROM case_type WHERE id=?", (case["case_type_id"],)).fetchone()
-    ctx = assemble(dict(cand), emp, dict(pos) if pos else {}, dict(case), dict(ctype),
+    ctype = dict(conn.execute("SELECT * FROM case_type WHERE id=?", (case["case_type_id"],)).fetchone())
+    cand_data = dict(cand)
+    if ctype.get("pipeline_family") == "sm":
+        progress = conn.execute("SELECT * FROM a1_case_progress WHERE case_id=?", (case_id,)).fetchone()
+        if progress:
+            # SM schedule state is case-centred. Templates keep the old placeholder names, but their
+            # worker-schedule fallback is overlaid with this case's progress instead of worker-global data.
+            for key in case_pipeline.PROGRESS_FIELDS:
+                cand_data[key] = progress[key]
+    ctx = assemble(cand_data, emp, dict(pos) if pos else {}, dict(case), ctype,
                    _country(conn, cand["citizenship_id"]), _country(conn, cand["birth_country_id"]),
                    agency=agency_settings(conn))
     ctx["housing_workers"] = housing_workers(conn, cand)
