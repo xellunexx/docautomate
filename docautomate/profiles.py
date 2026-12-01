@@ -1,0 +1,289 @@
+"""Worker profiles and the employment chain (agent A2).
+
+CV-like worker pages, Nepal employment history and Bulgaria assignments. The assignment row is deliberately
+payroll-ready (wage basis, period and expected hours) but this module never calculates pay.
+"""
+from __future__ import annotations
+
+from datetime import date
+
+from flask import abort, flash, redirect, render_template, request, url_for
+
+from . import db as dbm
+from . import forms
+from .db import get_db
+
+HISTORY_FIELDS = [
+    forms.F("employer_name", "Работодател в Непал", wide=True,
+            help="Името на фирмата или организацията, както работникът го е казал. Това е свободен текст, не е фирма от българската база"),
+    forms.F("position_title", "Длъжност или работа", help="Например готвач, шофьор, строителен работник"),
+    forms.F("location", "Място", help="Град, район или държава, ако работата не е била само в Непал"),
+    forms.F("start_date", "От дата", "date", help="Може да остане празно, ако датата не се знае"),
+    forms.F("end_date", "До дата", "date", help="Празно означава продължаваща или неизвестна крайна дата"),
+    forms.F("description", "Описание", "textarea", wide=True,
+            help="Свободен текст: задачи, отговорности, причина за напускане или други сведения от разговора"),
+    forms.F("source", "Източник", help="Откъде е сведението: разговор, автобиография, документ"),
+]
+
+ASSIGNMENT_FIELDS = [
+    forms.F("start_date", "От дата", "date", required=True,
+            help="Първият ден, от който работникът е разпределен към тази фирма"),
+    forms.F("end_date", "До дата", "date",
+            help="Празно означава текущо разпределение. За приключило разпределение въведете последния ден"),
+    forms.F("position_title", "Длъжност при разпределението",
+            help="Свободен текст. Ако изберете длъжност от базата, това поле може да остане празно"),
+    forms.F("wage_basis", "Основа за заплащане",
+            help="Само справка за бъдещата фаза на заплащане: сума, ставка или друг текст. Тук не се изчислява нищо"),
+    forms.F("wage_currency", "Валута", help="Например лв или евро"),
+    forms.F("wage_period", "Период на заплащане",
+            help="Свободен текст, например на час, на ден или месечно. Точните правила за заплащане още не са решени"),
+    forms.F("hours_per_week", "Часове на седмица",
+            help="Справка за бъдещото отчитане на труд. Въведете само число или кратък текст"),
+    forms.F("payroll_notes", "Бележки за заплащане", "textarea", wide=True,
+            help="Уговорки за аванси, командировъчни, нощни смени и други. Няма изчисления"),
+    forms.F("notes", "Бележки", "textarea", wide=True, help="Свободен текст само за справка"),
+]
+
+
+def _one_or_404(sql, *args):
+    row = get_db().execute(sql, args).fetchone()
+    if row is None:
+        abort(404)
+    return row
+
+
+def _insert(table, values):
+    cols = ", ".join(values)
+    marks = ", ".join("?" for _ in values)
+    d = get_db()
+    cur = d.execute(f'INSERT INTO "{table}" ({cols}) VALUES ({marks})', list(values.values()))
+    d.commit()
+    return cur.lastrowid
+
+
+def _update(table, row_id, values):
+    sets = ", ".join(f"{k}=?" for k in values) + ", updated_at=datetime('now','localtime')"
+    d = get_db()
+    d.execute(f'UPDATE "{table}" SET {sets} WHERE id=?', [*values.values(), row_id])
+    d.commit()
+
+
+def overlap_ids(rows) -> set[int]:
+    """Rows of one worker whose date intervals intersect. Open end means the interval continues."""
+    out = set()
+    by_worker = {}
+    for row in rows:
+        by_worker.setdefault(row["candidate_id"], []).append(row)
+    for mine in by_worker.values():
+        for i, a in enumerate(mine):
+            for b in mine[i + 1:]:
+                a_end = a["end_date"] or "9999-12-31"
+                b_end = b["end_date"] or "9999-12-31"
+                if a["start_date"] <= b_end and b["start_date"] <= a_end:
+                    out.update((a["id"], b["id"]))
+    return out
+
+
+def is_current(row, on_date=None) -> bool:
+    day = on_date or date.today().isoformat()
+    return row["start_date"] <= day and (not row["end_date"] or row["end_date"] >= day)
+
+
+ASSIGNMENT_SELECT = (
+    "SELECT a.*, c.name_cyr AS worker, c.name_lat AS worker_lat, c.ref_no AS worker_ref,"
+    " e.name AS employer, ce.name AS client, p.title AS position_catalog"
+    " FROM a2_assignment a"
+    " JOIN candidate c ON c.id=a.candidate_id"
+    " JOIN employer e ON e.id=a.employer_id"
+    " LEFT JOIN employer ce ON ce.id=a.client_employer_id"
+    " LEFT JOIN position p ON p.id=a.position_id"
+)
+
+
+def assignment_rows(conn, employer_id=None, worker_id=None, on_date=None, include_all=False):
+    """Assignments, optionally only the ones current on `on_date` (default today), filterable by firm/worker."""
+    sql, where, args = ASSIGNMENT_SELECT, [], []
+    if not include_all:
+        day = on_date or date.today().isoformat()
+        where.append("a.start_date<=? AND (a.end_date IS NULL OR a.end_date>=?)")
+        args += [day, day]
+    if employer_id:
+        where.append("(a.employer_id=? OR a.client_employer_id=?)")
+        args += [employer_id, employer_id]
+    if worker_id:
+        where.append("a.candidate_id=?")
+        args.append(worker_id)
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY e.name, ce.name, c.name_cyr, a.start_date"
+    return conn.execute(sql, args).fetchall()
+
+
+def _profile_data(cid):
+    d = get_db()
+    worker = d.execute(
+        "SELECT ca.*, co.name AS citizenship, bc.name AS birth_country, e.name AS employer, p.title AS position"
+        " FROM candidate ca LEFT JOIN country co ON co.id=ca.citizenship_id"
+        " LEFT JOIN country bc ON bc.id=ca.birth_country_id"
+        " LEFT JOIN employer e ON e.id=ca.employer_id LEFT JOIN position p ON p.id=ca.position_id"
+        " WHERE ca.id=?", (cid,)).fetchone()
+    if worker is None:
+        abort(404)
+    files = {}
+    for a in d.execute("SELECT * FROM attachment WHERE owner_type='worker' AND owner_id=? ORDER BY uploaded_at, id",
+                       (cid,)):
+        files.setdefault(a["category"], []).append(a)
+    history = d.execute("SELECT * FROM a2_employment_history WHERE candidate_id=?"
+                        " ORDER BY coalesce(start_date, ''), id", (cid,)).fetchall()
+    assignments = d.execute(ASSIGNMENT_SELECT + " WHERE a.candidate_id=? ORDER BY a.start_date, a.id",
+                            (cid,)).fetchall()
+    return worker, files, history, assignments
+
+
+def _parse_relation(form, errors):
+    def number(name, label, required=False):
+        raw = (form.get(name) or "").strip()
+        if not raw:
+            if required:
+                errors[name] = f"{label}: задължително поле"
+            return None
+        try:
+            return int(raw)
+        except ValueError:
+            errors[name] = f"{label}: невалиден избор"
+            return None
+    return (number("employer_id", "Работодател по трудов договор", required=True),
+            number("client_employer_id", "Фирма на обекта"),
+            number("position_id", "Длъжност от базата"))
+
+
+def register(app) -> None:
+    @app.get("/workers/<int:cid>/profile")
+    def worker_profile(cid):
+        worker, files, history, assignments = _profile_data(cid)
+        return render_template(
+            "worker_profile.html", row=worker, files=files, attach_groups=dbm.WORKER_ATTACHMENTS,
+            history=history, assignments=assignments, overlaps=overlap_ids(assignments),
+            today=date.today().isoformat())
+
+    @app.route("/workers/<int:cid>/history/new", methods=["GET", "POST"])
+    @app.route("/workers/<int:cid>/history/<int:hid>/edit", methods=["GET", "POST"])
+    def employment_history_edit(cid, hid=None):
+        d = get_db()
+        worker = _one_or_404("SELECT id, ref_no, name_cyr, name_lat FROM candidate WHERE id=?", cid)
+        row = _one_or_404("SELECT * FROM a2_employment_history WHERE id=? AND candidate_id=?", hid, cid) if hid else None
+        values = dict(row) if row else {}
+        errors = {}
+        if request.method == "POST":
+            try:
+                data = forms.parse_form(HISTORY_FIELDS, request.form)
+                if data.get("start_date") and data.get("end_date") and data["end_date"] < data["start_date"]:
+                    raise forms.FormError({"end_date": "До дата: не може да е преди началната дата"})
+                data["candidate_id"] = cid
+                if row:
+                    data.pop("candidate_id")
+                    _update("a2_employment_history", hid, data)
+                else:
+                    _insert("a2_employment_history", data)
+                flash("Трудовата история е записана.", "ok")
+                return redirect(url_for("worker_profile", cid=cid) + "#nepal")
+            except forms.FormError as exc:
+                errors = exc.errors
+                values = {**values, **request.form.to_dict()}
+        return render_template("employment_history_edit.html", worker=worker, row=row, values=values,
+                               errors=errors, fields=HISTORY_FIELDS)
+
+    @app.post("/workers/<int:cid>/history/<int:hid>/delete")
+    def employment_history_delete(cid, hid):
+        d = get_db()
+        row = _one_or_404("SELECT id FROM a2_employment_history WHERE id=? AND candidate_id=?", hid, cid)
+        d.execute("DELETE FROM a2_employment_history WHERE id=?", (row["id"],))
+        d.commit()
+        flash("Записът от трудовата история е изтрит.", "ok")
+        return redirect(url_for("worker_profile", cid=cid) + "#nepal")
+
+    def _assignment_form_data():
+        d = get_db()
+        return {
+            "employers": d.execute("SELECT id, name FROM employer ORDER BY name").fetchall(),
+            "positions": d.execute("SELECT p.id, p.title, p.employer_id, e.name AS employer"
+                                   " FROM position p JOIN employer e ON e.id=p.employer_id"
+                                   " ORDER BY e.name, p.title").fetchall(),
+        }
+
+    @app.route("/workers/<int:cid>/assignments/new", methods=["GET", "POST"])
+    def assignment_new(cid):
+        return _assignment_edit(cid, None)
+
+    @app.route("/assignments/<int:aid>/edit", methods=["GET", "POST"])
+    def assignment_edit(aid):
+        row = _one_or_404("SELECT * FROM a2_assignment WHERE id=?", aid)
+        return _assignment_edit(row["candidate_id"], row)
+
+    def _assignment_edit(cid, row):
+        d = get_db()
+        worker = _one_or_404("SELECT id, ref_no, name_cyr, name_lat FROM candidate WHERE id=?", cid)
+        values = dict(row) if row else {}
+        errors = {}
+        if request.method == "POST":
+            try:
+                data, errs = {}, {}
+                try:
+                    data = forms.parse_form(ASSIGNMENT_FIELDS, request.form)
+                except forms.FormError as exc:
+                    errs.update(exc.errors)
+                employer_id, client_id, position_id = _parse_relation(request.form, errs)
+                if employer_id and not d.execute("SELECT 1 FROM employer WHERE id=?", (employer_id,)).fetchone():
+                    errs["employer_id"] = "Работодател по трудов договор: няма такъв запис"
+                if client_id and not d.execute("SELECT 1 FROM employer WHERE id=?", (client_id,)).fetchone():
+                    errs["client_employer_id"] = "Фирма на обекта: няма такъв запис"
+                if position_id and not d.execute("SELECT 1 FROM position WHERE id=?", (position_id,)).fetchone():
+                    errs["position_id"] = "Длъжност от базата: няма такъв запис"
+                if data.get("start_date") and data.get("end_date") and data["end_date"] < data["start_date"]:
+                    errs["end_date"] = "До дата: не може да е преди началната дата"
+                if errs:
+                    raise forms.FormError(errs)
+                data.update({"candidate_id": cid, "employer_id": employer_id,
+                             "client_employer_id": client_id, "position_id": position_id})
+                if row:
+                    data.pop("candidate_id")
+                    _update("a2_assignment", row["id"], data)
+                else:
+                    _insert("a2_assignment", data)
+                flash("Разпределението е записано.", "ok")
+                return redirect(url_for("worker_profile", cid=cid) + "#bulgaria")
+            except forms.FormError as exc:
+                errors = exc.errors
+                values = {**values, **request.form.to_dict()}
+        return render_template("assignment_edit.html", worker=worker, row=row, values=values, errors=errors,
+                               fields=ASSIGNMENT_FIELDS, **_assignment_form_data())
+
+    @app.post("/assignments/<int:aid>/delete")
+    def assignment_delete(aid):
+        d = get_db()
+        row = _one_or_404("SELECT * FROM a2_assignment WHERE id=?", aid)
+        d.execute("DELETE FROM a2_assignment WHERE id=?", (aid,))
+        d.commit()
+        flash("Разпределението е изтрито.", "ok")
+        return redirect(url_for("worker_profile", cid=row["candidate_id"]) + "#bulgaria")
+
+    @app.get("/assignments")
+    def assignment_board():
+        d = get_db()
+        employer_id = request.args.get("employer", type=int)
+        worker_id = request.args.get("worker", type=int)
+        include_all = request.args.get("scope") == "all"
+        rows = assignment_rows(d, employer_id=employer_id, worker_id=worker_id, include_all=include_all)
+        worker_ids = sorted({row["candidate_id"] for row in rows})
+        if worker_ids:
+            marks = ", ".join("?" for _ in worker_ids)
+            overlap_rows = d.execute(ASSIGNMENT_SELECT + f" WHERE a.candidate_id IN ({marks})",
+                                     worker_ids).fetchall()
+            overlaps = overlap_ids(overlap_rows)
+        else:
+            overlaps = set()
+        return render_template(
+            "assignment_board.html", rows=rows, overlaps=overlaps, include_all=include_all,
+            f_employer=employer_id, f_worker=worker_id, today=date.today().isoformat(),
+            employers=d.execute("SELECT id, name FROM employer ORDER BY name").fetchall(),
+            workers=d.execute("SELECT id, ref_no, name_cyr, name_lat FROM candidate ORDER BY name_cyr").fetchall())

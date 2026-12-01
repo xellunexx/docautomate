@@ -1,0 +1,40 @@
+{% extends 'base.html' %}
+{% from '_macros.html' import field, error_box %}
+{% block title %}{{ 'Промяна' if row else 'Ново' }} разпределение{% endblock %}
+{% block body %}
+<p class="crumbs"><a href="{{ url_for('candidates') }}">База Работници</a> / <a href="{{ url_for('worker_profile', cid=worker.id) }}">трудов профил №{{ worker.ref_no or worker.id }}</a> /</p>
+<h1>{{ 'Промяна на разпределение' if row else 'Ново разпределение' }}</h1>
+<p class="intro">Разпределение на {{ worker.name_cyr or worker.name_lat }} в България. Работодателят по трудов договор е задължителен; фирмата на обекта може да е същата, друга или все още неизвестна.</p>
+{{ error_box(errors) }}
+<form method="post" class="grid-form">
+  <div class="field wide {{ 'has-error' if errors.get('employer_id') }}">
+    <label for="employer_id">Работодател по трудов договор <span class="req" aria-label="задължително">*</span></label>
+    <select id="employer_id" name="employer_id" required data-help="employer_id" title="Фирмата, с която работникът има трудов договор. Задължителна, защото тя носи правната отговорност">
+      <option value="">— изберете —</option>
+      {% for e in employers %}<option value="{{ e.id }}" {{ 'selected' if values.get('employer_id')|string == e.id|string }}>{{ e.name }}</option>{% endfor %}
+    </select>
+    {% if errors.get('employer_id') %}<p class="err">{{ errors['employer_id'] }}</p>{% endif %}
+  </div>
+  <div class="field wide {{ 'has-error' if errors.get('client_employer_id') }}">
+    <label for="client_employer_id">Фирма на обекта</label>
+    <select id="client_employer_id" name="client_employer_id" data-help="client_employer_id" title="Фирмата, в чиито обекти реално се работи. Празно означава същата фирма или все още неизвестно място">
+      <option value="">Без отделна фирма / неизвестно</option>
+      {% for e in employers %}<option value="{{ e.id }}" {{ 'selected' if values.get('client_employer_id')|string == e.id|string }}>{{ e.name }}</option>{% endfor %}
+    </select>
+    {% if errors.get('client_employer_id') %}<p class="err">{{ errors['client_employer_id'] }}</p>{% endif %}
+  </div>
+  <div class="field wide {{ 'has-error' if errors.get('position_id') }}">
+    <label for="position_id">Длъжност от базата</label>
+    <select id="position_id" name="position_id" data-help="position_id" title="Готова длъжност от базата; до името ѝ се вижда фирмата ѝ. Програмата не налага към коя фирма трябва да е, защото правилото още не е решено">
+      <option value="">— без избор от базата —</option>
+      {% for p in positions %}<option value="{{ p.id }}" {{ 'selected' if values.get('position_id')|string == p.id|string }}>{{ p.employer }} · {{ p.title }}</option>{% endfor %}
+    </select>
+    {% if errors.get('position_id') %}<p class="err">{{ errors['position_id'] }}</p>{% endif %}
+  </div>
+  {% for f in fields %}{{ field(f, values, errors) }}{% endfor %}
+  <div class="form-actions">
+    <button class="btn primary" data-help="save" title="Записва разпределението в трудовата верига. Припокриване с друго разпределение е позволено, но се маркира на профила и таблото">Запиши разпределението</button>
+    <a class="btn link" href="{{ url_for('worker_profile', cid=worker.id) }}#bulgaria" data-help="cancel" title="Връща към трудовия профил без да записва новите промени">откажи</a>
+  </div>
+</form>
+{% endblock %}

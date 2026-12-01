@@ -430,6 +430,23 @@ table.cal td.today { outline: 2px solid var(--accent); outline-offset: -2px; }
 .report h3 { margin: 14px 0 6px; font-size: .95rem; }
 @media print { .top, .no-print, .flash { display: none !important; } body { display: block; background: #fff; } .panel { box-shadow: none; border: 0; } }
 
+/* ---------------------------------------------------------------- a2 worker profiles */
+.page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+.page-head h1, .page-head .intro { margin-bottom: 4px; }
+.section-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.section-head h2 { margin-top: 0; }
+.profile-panel { margin-bottom: 16px; }
+.profile-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 18px; }
+.profile-grid > div { min-width: 0; padding-bottom: 8px; border-bottom: 1px solid var(--line-soft); }
+.profile-grid span { display: block; color: var(--muted); font-size: .82rem; }
+.profile-grid b { display: block; font-weight: 550; overflow-wrap: anywhere; }
+.preline { white-space: pre-line; }
+.row-actions { white-space: nowrap; }
+.row-actions form { margin-left: 8px; }
+tr.overlap-row td { background: var(--warn-bg); }
+.filter-check { white-space: nowrap; }
+.filter-actions { display: flex; gap: 8px; align-items: center; }
+
 /* ---------------------------------------------------------------- pipeline */
 .stepper { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 0; margin: 4px 0 10px; counter-reset: st; }
 .stepper li { counter-increment: st; padding: 6px 10px; border-radius: 999px; border: 1px solid var(--line, #d8dee8); font-size: 14px; color: var(--muted, #5b6575); background: #fff; }
