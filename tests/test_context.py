@@ -34,3 +34,15 @@ def test_missing_fields_lists_only_used_empty():
 def test_passport_issuer_defaults_to_citizenship():
     ctx = sample_context()
     assert ctx["candidate"]["passport_issued_by"] == "Република Узбекистан"
+
+
+def test_birth_country_defaults_to_citizenship_and_reporting_line_defaults_to_manager():
+    npl = {"name": "Непал", "name_official": "Република Непал"}
+    ctx = assemble({"name_cyr": "Тест", "birth_place": "Kanchanpur"}, {}, {}, {}, {}, citizenship=npl, birth_country=None)
+    assert ctx["candidate"]["birth_country"] == "Република Непал"
+    assert ctx["position"]["reporting_line"] == "Управителя"
+    # Explicit values still win
+    ctx2 = assemble({}, {}, {"reporting_line": "Началник склад"}, {}, {},
+                    citizenship=npl, birth_country={"name": "Индия", "name_official": "Република Индия"})
+    assert ctx2["candidate"]["birth_country"] == "Република Индия"
+    assert ctx2["position"]["reporting_line"] == "Началник склад"

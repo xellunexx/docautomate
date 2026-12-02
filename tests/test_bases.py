@@ -278,3 +278,39 @@ def test_inline_new_position_saves_nkpd_and_salary_and_feeds_documents(client, a
     c.commit()
     ctx4 = build_context(c, case_id)
     assert ctx4["case"]["salary"] == "700.00" and ctx4["case"]["salary_source"] == "минимална"
+
+
+def test_worker_form_position_nkpd_class_autofill_and_visa_order(client, app):
+    c = _db(app)
+    npl = c.execute("SELECT id FROM country WHERE iso3='NPL'").fetchone()[0]
+    eid = _id_from(client.post("/employers/new", data=_employer("Поръчка ЕООД")))
+    pid = c.execute("INSERT INTO position (employer_id, title) VALUES (?, 'Общ работник')", (eid,)).lastrowid
+    c.commit()
+
+    # Worker form layout: NKPD & class beside position, visa_type before residence_address, contact folded in extra
+    page = client.get("/candidates/new").get_data(as_text=True)
+    assert page.index('id="f-position_id"') < page.index('id="f-position_nkpd"') < page.index('id="f-position_class"')
+    assert page.index('name="visa_type"') < page.index('name="residence_address"')
+    extra_block = page[page.index('class="field wide extra-fields"'):]
+    assert 'name="contact"' in extra_block
+
+    # Saving worker fills NKPD and occupation_class onto the selected position once
+    r = client.post("/candidates/new", data={
+        **_worker(eid, npl, passport_no="CLS1", visa_type="3 години"),
+        "position_id": str(pid),
+        "position_nkpd": "9622 0001",
+        "position_class": "неквалифицирани работници",
+    })
+    assert r.status_code == 302
+    pos = c.execute("SELECT nkpd, occupation_class FROM position WHERE id=?", (pid,)).fetchone()
+    assert (pos["nkpd"], pos["occupation_class"]) == ("96220001", "неквалифицирани работници")
+
+    # Next worker form exposes data-nkpd and data-class on the position option for auto-fill
+    page2 = client.get("/candidates/new").get_data(as_text=True)
+    assert 'data-nkpd="96220001"' in page2 and 'data-class="неквалифицирани работници"' in page2
+
+    # Position page keeps title & nkpd prominent, folds secondary fields & AI/text blocks
+    pos_html = client.get(f"/positions/{pid}").get_data(as_text=True)
+    assert pos_html.index('name="title"') < pos_html.index('name="nkpd"') < pos_html.index('id="pos-extra"')
+    assert pos_html.index('id="pos-extra"') < pos_html.index('name="salary"') < pos_html.index('id="pos-texts"')
+    assert pos_html.index('id="pos-texts"') < pos_html.index('id="ai-panel"')

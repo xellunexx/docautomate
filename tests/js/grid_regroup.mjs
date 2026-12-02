@@ -141,5 +141,95 @@ check('network failure reverts select value', borisSel.value === 'Готови �
 check('network failure shows offline message',
   d.getElementById('save-msg').textContent.includes('Няма връзка със сървъра'));
 
+// 5. Delay tooltip & classes update accurately when delay changes on save
+check('status tooltip reflects updated delay after move',
+  annaSel.title.includes('Забавяне: 45 дни в този статус.') && annaSel.classList.contains('delay-orange') && annaSel.classList.contains('pill-sel'),
+  annaSel.title + ' / ' + annaSel.className);
+
+// 6. Rapid consecutive status edits on the same cell serialize and never let the earlier response clobber the latest choice
+const seenBodies = [];
+nextFetch = async (_url, opts) => {
+  const payload = JSON.parse(opts.body);
+  seenBodies.push(payload.status);
+  // First request is intentionally slower than the second
+  await new Promise(r => setTimeout(r, seenBodies.length === 1 ? 35 : 5));
+  return {
+    ok: true, status: 200,
+    json: async () => ({
+      ok: true, errors: {}, status: payload.status, delay: '',
+      days_in_status: 0, residence_days: null, residence_band: 'none',
+      values: { status: payload.status }
+    })
+  };
+};
+borisSel.value = 'Получено разрешение';
+borisSel.dispatchEvent(new w.Event('change', { bubbles: true }));
+borisSel.value = 'Работещ';
+borisSel.dispatchEvent(new w.Event('change', { bubbles: true }));
+await new Promise(r => setTimeout(r, 90));
+
+check('rapid edits serialize in order',
+  JSON.stringify(seenBodies) === JSON.stringify(['Получено разрешение', 'Работещ']),
+  JSON.stringify(seenBodies));
+check('rapid edits settle on latest status and group',
+  borisSel.value === 'Работещ' && JSON.stringify(groups()) === JSON.stringify([
+    { name: 'Подаден Миграция', n: '2', rows: ['Анна Първа', 'Виктор Втори'] },
+    { name: 'Работещ', n: '1', rows: ['Борис Третия'] }
+  ]),
+  borisSel.value + ' / ' + JSON.stringify(groups()));
+
+// 7. Visual anchor scroll stabilization compensates when a group inserted above shifts layout down
+let fakeShift = 0;
+wrap.getBoundingClientRect = () => ({ top: 0, bottom: 300, height: 300, left: 0, right: 800, width: 800 });
+rowViktor.getBoundingClientRect = () => ({ top: 80 + fakeShift, bottom: 114 + fakeShift, height: 34, left: 0, right: 800, width: 800 });
+wrap.scrollTop = 200;
+const origInsert = w.HTMLElement.prototype.insertBefore;
+w.HTMLElement.prototype.insertBefore = function (...args) {
+  if (args[0] && args[0].classList && args[0].classList.contains('grp')) fakeShift = 68;
+  return origInsert.apply(this, args);
+};
+nextFetch = async () => ({
+  ok: true, status: 200,
+  json: async () => ({
+    ok: true, errors: {}, status: 'Нов', delay: '',
+    days_in_status: 0, residence_days: null, residence_band: 'none',
+    values: { status: 'Нов' }
+  })
+});
+borisSel.value = 'Нов';
+borisSel.dispatchEvent(new w.Event('change', { bubbles: true }));
+await new Promise(r => setTimeout(r, 30));
+w.HTMLElement.prototype.insertBefore = origInsert;
+check('scrollTop compensates for group inserted above anchor row', wrap.scrollTop === 268, String(wrap.scrollTop));
+
+// 8. Active status filter hides row on status change and informs user clearly
+if (process.env.GRID_FILTERED_HTML) {
+  const fpage = readFileSync(process.env.GRID_FILTERED_HTML, 'utf8');
+  const fScript = [...fpage.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).find(s => s.includes('agrid-cols'));
+  const fdom = new JSDOM(fpage.replace(/<script[\s\S]*?<\/script>/g, ''), {
+    runScripts: 'outside-only', url: 'http://localhost/schedule?status=%D0%9D%D0%BE%D0%B2'
+  });
+  const fw = fdom.window, fd = fw.document;
+  fw.scrollTo = () => {};
+  fw.fetch = async () => ({
+    ok: true, status: 200,
+    json: async () => ({
+      ok: true, errors: {}, status: 'Готови документи', delay: '',
+      days_in_status: 0, residence_days: null, residence_band: 'none',
+      values: { status: 'Готови документи' }
+    })
+  });
+  fw.eval(readFileSync(new URL('../../docautomate/static/agrid.js', import.meta.url), 'utf8'));
+  fw.eval(fScript);
+  const fSel = fd.querySelector('#sched tr[data-id] select[data-field="status"]');
+  fSel.value = 'Готови документи';
+  fSel.dispatchEvent(new fw.Event('change', { bubbles: true }));
+  await new Promise(r => setTimeout(r, 25));
+  check('active status filter updates shown count and explains hidden row',
+    fd.getElementById('shown-n').textContent === '1'
+    && fd.getElementById('save-msg').textContent.includes('скрит от активния филтър'),
+    fd.getElementById('shown-n').textContent + ' / ' + fd.getElementById('save-msg').textContent);
+}
+
 if (bad) { console.log(bad + ' failed'); process.exit(1); }
 console.log('all passed');

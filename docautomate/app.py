@@ -101,13 +101,15 @@ def install_masters(conn, templates_dir: Path) -> None:
     # active copy, nothing more is installed while such a row exists (staff can upload a master by hand).
     legacy_unmatched = conn.execute(
         "SELECT count(*) FROM doc_template WHERE is_master=1 AND master_key IS NULL").fetchone()[0]
+    sm_mode = portal.instance_key() == "stafconsult"
     for i, item in enumerate(items):
         fname = item["file"]
         if conn.execute("SELECT 1 FROM doc_template WHERE master_key=?", (fname,)).fetchone():
             continue
         if legacy_unmatched:
             continue
-        src = MASTERS_DIR / fname
+        sm_src = MASTERS_DIR / "sm" / fname
+        src = sm_src if (sm_mode and sm_src.exists()) else (MASTERS_DIR / fname)
         if not src.exists():
             continue
         shutil.copy2(src, templates_dir / fname)
@@ -119,6 +121,21 @@ def install_masters(conn, templates_dir: Path) -> None:
              item.get("countries", ""), item.get("exclude_countries", ""), 1 if item.get("for_interview") else 0),
         ).lastrowid
         _link_case_types(conn, tid, item)
+    # One time (client, 03.12.2026): install the official Staff Management Word templates
+    # (aligned BG/EN contract, standard ДХ, standard Обосновка) on the isolated Staff Management instance.
+    if sm_mode and not dbm.step_done(conn, "sm_official_templates_2026_12"):
+        sm_dir = MASTERS_DIR / "sm"
+        if sm_dir.is_dir():
+            for sm_file in sorted(sm_dir.glob("*.docx")):
+                t = conn.execute("SELECT id, filename FROM doc_template WHERE master_key=?",
+                                 (sm_file.name,)).fetchone()
+                if not t:
+                    continue
+                dst = templates_dir / t["filename"]
+                shutil.copy2(sm_file, dst)
+                chk = render.check_template(dst)
+                conn.execute("UPDATE doc_template SET placeholders=? WHERE id=?",
+                             (",".join(sorted(chk.used)), t["id"]))
     # One time (a1): databases that already passed the older template-set migration still need the
     # master links of the newly seeded SM mirror types. Only mirror links are added; SC customisations
     # and later operator detaches are not rewritten.
@@ -580,12 +597,32 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         else:
             ws.write(i, j, v, fmt)
 
+    def _ordered_export_rows(rows, groups):
+        """Preserve the exact on-screen sequence of people (grouped order, plus optional ?ids= from the grid)."""
+        ordered = [x for _, items in groups for x in items] if groups else list(rows)
+        raw_ids = request.args.get("ids", "").strip()
+        if raw_ids:
+            seen, req_ids = set(), []
+            for part in raw_ids.split(","):
+                if part.isdigit():
+                    cid = int(part)
+                    if cid not in seen:
+                        seen.add(cid)
+                        req_ids.append(cid)
+            if req_ids:
+                by_id = {x["r"]["id"]: x for x in ordered}
+                picked = [by_id[cid] for cid in req_ids if cid in by_id]
+                if picked:
+                    return picked
+        return ordered
+
     @app.get("/schedule.xlsx")
     def schedule_xlsx():
         """Excel export of the currently filtered grid (xlsxwriter)."""
         import xlsxwriter
         d = get_db()
-        (rows, _g), _f = _schedule_rows(d)
+        (rows, groups), _f = _schedule_rows(d)
+        rows = _ordered_export_rows(rows, groups)
         cols = _grid_cols()
         files = _worker_files(d)
         out = io.BytesIO()
@@ -633,7 +670,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 font = "GridFont"
                 break
         d = get_db()
-        (rows, _g), _f = _schedule_rows(d)
+        (rows, groups), _f = _schedule_rows(d)
+        rows = _ordered_export_rows(rows, groups)
         cols = _grid_cols()
         files = _worker_files(d)
         st = ParagraphStyle("cell", fontName=font, fontSize=7, leading=8.5)
@@ -1066,7 +1104,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         d = get_db()
         return {
             "employers": d.execute("SELECT id, name FROM employer ORDER BY name").fetchall(),
-            "positions": d.execute("SELECT id, employer_id, title, nkpd FROM position ORDER BY title").fetchall(),
+            "positions": d.execute("SELECT id, employer_id, title, nkpd, occupation_class FROM position ORDER BY title").fetchall(),
             "addresses": d.execute("SELECT id, employer_id, address FROM employer_address"
                                    " ORDER BY employer_id, sort_order, id").fetchall(),
         }
@@ -1084,12 +1122,14 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             return out
         eid = out["employer_id"] = emp["id"]
         new_title = re.sub(r"\s+", " ", form.get("position_new", "")).strip()
-        new_nkpd = re.sub(r"\s+", "", form.get("position_new_nkpd", ""))
+        pos_nkpd = re.sub(r"\s+", "", form.get("position_nkpd", ""))
+        pos_class = form.get("position_class", "").strip()
+        new_nkpd = re.sub(r"\s+", "", form.get("position_new_nkpd", "")) or pos_nkpd
         new_salary = form.get("position_new_salary", "").strip()
         praw = form.get("position_id", "").strip()
         if new_title:
             # SQLite lower() knows only Latin letters, so compare in Python (Готвач = готвач)
-            p = next((r for r in d.execute("SELECT id, title, nkpd, salary FROM position WHERE employer_id=?", (eid,))
+            p = next((r for r in d.execute("SELECT id, title, nkpd, occupation_class, salary FROM position WHERE employer_id=?", (eid,))
                       if r["title"].casefold() == new_title.casefold()), None)
             if p:
                 out["position_id"] = p["id"]
@@ -1097,6 +1137,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                     fill = {}
                     if new_nkpd and not (p["nkpd"] or "").strip():
                         fill["nkpd"] = new_nkpd
+                    if pos_class and not (p["occupation_class"] or "").strip():
+                        fill["occupation_class"] = pos_class
                     if new_salary and not (p["salary"] or "").strip():
                         fill["salary"] = new_salary
                     if fill:
@@ -1104,19 +1146,37 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             elif not errs:  # create the new position only when the whole form is valid
                 out["position_id"] = _insert(
                     "position",
-                    {"employer_id": eid, "title": new_title, "nkpd": new_nkpd, "salary": new_salary},
+                    {"employer_id": eid, "title": new_title, "nkpd": new_nkpd,
+                     "occupation_class": pos_class, "salary": new_salary},
                 )
         elif praw.isdigit():
-            p = d.execute("SELECT id, employer_id FROM position WHERE id=?", (int(praw),)).fetchone()
+            p = d.execute("SELECT id, employer_id, nkpd, occupation_class FROM position WHERE id=?", (int(praw),)).fetchone()
             if not p or p["employer_id"] != eid:
                 errs["position_id"] = "Длъжност: не е на избрания работодател"
             else:
                 out["position_id"] = p["id"]
+                if not errs:
+                    fill = {}
+                    if pos_nkpd and pos_nkpd != (p["nkpd"] or "").strip():
+                        fill["nkpd"] = pos_nkpd
+                    if pos_class and pos_class != (p["occupation_class"] or "").strip():
+                        fill["occupation_class"] = pos_class
+                    if fill:
+                        _update("position", p["id"], fill)
         else:
             # nothing chosen: when the employer has exactly one position, that is the worker's position
-            only = d.execute("SELECT id FROM position WHERE employer_id=?", (eid,)).fetchall()
+            only = d.execute("SELECT id, nkpd, occupation_class FROM position WHERE employer_id=?", (eid,)).fetchall()
             if len(only) == 1:
-                out["position_id"] = only[0]["id"]
+                p = only[0]
+                out["position_id"] = p["id"]
+                if not errs:
+                    fill = {}
+                    if pos_nkpd and pos_nkpd != (p["nkpd"] or "").strip():
+                        fill["nkpd"] = pos_nkpd
+                    if pos_class and pos_class != (p["occupation_class"] or "").strip():
+                        fill["occupation_class"] = pos_class
+                    if fill:
+                        _update("position", p["id"], fill)
         addr = form.get("workplace_address", "").strip()
         if addr:
             unchanged = row is not None and addr == (row["workplace_address"] or "").strip()                 and row["employer_id"] == eid

@@ -58,6 +58,7 @@ window.agridSearch = (function () {
     const prev = fallback !== undefined ? String(fallback ?? '') : (el.dataset.prev !== undefined ? el.dataset.prev : (el.defaultValue || ''));
     el.value = prev;
     syncSelectOptions(el);
+    el.dataset.prev = el.value;
   }
 
   function cellText(td) {
@@ -228,7 +229,10 @@ window.agridSearch = (function () {
     const n = doc.createElement('span');
     n.className = 'grp-n';
     n.textContent = '0';
-    td.append(btn, ' ', lbl, ' ', pill, ' ', n);
+    const inner = doc.createElement('span');
+    inner.className = 'grp-head-in';
+    inner.append(btn, ' ', lbl, ' ', pill, ' ', n);
+    td.appendChild(inner);
     tr.appendChild(td);
     tbody.appendChild(tr);
     return tbody;
@@ -241,6 +245,25 @@ window.agridSearch = (function () {
     else tbody.appendChild(tr);
   }
 
+  function findScrollAnchor(wrap, table, excludeTr) {
+    if (!wrap || typeof wrap.getBoundingClientRect !== 'function') return null;
+    const wRect = wrap.getBoundingClientRect();
+    if (!wRect || wRect.height <= 0) return null;
+    const thead = table.querySelector('thead');
+    const headBottom = thead ? thead.getBoundingClientRect().bottom : wRect.top;
+    const minTop = Math.max(wRect.top, headBottom) - 1;
+    const rows = table.querySelectorAll('tr[data-id]:not(.filter-miss):not(.search-miss)');
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (r === excludeTr || r.hidden) continue;
+      const rr = r.getBoundingClientRect();
+      if (rr.height > 0 && rr.bottom > minTop && rr.top < wRect.bottom) {
+        return { el: r, offset: rr.top - wRect.top };
+      }
+    }
+    return null;
+  }
+
   function regroup(wrap, cfg, changedTr) {
     cfg = cfg || {};
     const table = wrap.querySelector('table.agrid') || wrap.querySelector('table');
@@ -249,6 +272,7 @@ window.agridSearch = (function () {
     const win = doc.defaultView;
     const scrollTop = wrap.scrollTop, scrollLeft = wrap.scrollLeft;
     const winX = win ? win.scrollX : 0, winY = win ? win.scrollY : 0;
+    const anchor = findScrollAnchor(wrap, table, changedTr);
 
     const rowsToUpdate = changedTr ? [changedTr] : Array.from(table.querySelectorAll('tr[data-id]'));
     rowsToUpdate.forEach(function (tr) {
@@ -299,7 +323,17 @@ window.agridSearch = (function () {
     }
 
     const shown = apply(wrap, cfg.query || '');
-    wrap.scrollTop = scrollTop;
+    let nextTop = scrollTop;
+    if (anchor && anchor.el.isConnected && !anchor.el.hidden
+        && !anchor.el.classList.contains('filter-miss') && !anchor.el.classList.contains('search-miss')) {
+      const wRectAfter = wrap.getBoundingClientRect();
+      const aRectAfter = anchor.el.getBoundingClientRect();
+      if (wRectAfter.height > 0 && aRectAfter.height > 0) {
+        const delta = (aRectAfter.top - wRectAfter.top) - anchor.offset;
+        if (Math.abs(delta) >= 1) nextTop = Math.max(0, scrollTop + delta);
+      }
+    }
+    wrap.scrollTop = nextTop;
     wrap.scrollLeft = scrollLeft;
     if (win && typeof win.scrollTo === 'function') {
       try { win.scrollTo(winX, winY); } catch (_) { /* jsdom */ }
@@ -307,14 +341,113 @@ window.agridSearch = (function () {
     return shown;
   }
 
+  function visibleRows(wrap) {
+    return Array.from(wrap.querySelectorAll('tr[data-id]:not(.search-miss):not(.filter-miss)'));
+  }
+
+  function visibleRowIds(wrap) {
+    return visibleRows(wrap).map(function (tr) { return tr.dataset.id; }).filter(Boolean);
+  }
+
+  function copyCellText(td) {
+    if (!td) return '';
+    const col = td.dataset.col || '';
+    if (col === 'name_cyr') {
+      const a = td.querySelector('a');
+      return a ? a.textContent.trim() : td.textContent.replace('⤢', '').trim();
+    }
+    if (col.startsWith('att_')) {
+      const att = td.querySelector('.att');
+      if (!att) return '';
+      return (att.getAttribute('title') || att.textContent || '').trim();
+    }
+    const sel = td.querySelector('select');
+    if (sel) {
+      if (!sel.value) return '';
+      return sel.selectedOptions.length ? sel.selectedOptions[0].text.trim() : '';
+    }
+    const inp = td.querySelector('input');
+    if (inp) return inp.value.trim();
+    return td.textContent.trim();
+  }
+
+  function clearColumnSelection(wrap) {
+    wrap.querySelectorAll('.col-sel').forEach(function (el) { el.classList.remove('col-sel'); });
+    wrap.querySelectorAll('.col-sel-head').forEach(function (el) { el.classList.remove('col-sel-head'); });
+    delete wrap.dataset.selCol;
+  }
+
+  function columnLabel(wrap, col) {
+    const th = wrap.querySelector('th[data-col="' + col + '"]');
+    if (!th) return col;
+    return (th.querySelector('.th-in') || th).textContent.replace(/[×↑↓]/g, '').trim();
+  }
+
+  function selectColumn(wrap, col) {
+    clearColumnSelection(wrap);
+    if (!col) return { col: '', label: '', count: 0, values: [] };
+    const th = wrap.querySelector('th[data-col="' + col + '"]');
+    if (th) th.classList.add('col-sel-head');
+    const values = [];
+    visibleRows(wrap).forEach(function (tr) {
+      if (tr.hidden) return;
+      const td = tr.querySelector('td[data-col="' + col + '"]');
+      if (td && td.style.display !== 'none') {
+        td.classList.add('col-sel');
+        values.push(copyCellText(td));
+      }
+    });
+    if (values.length) wrap.dataset.selCol = col;
+    return { col: col, label: columnLabel(wrap, col), count: values.length, values: values };
+  }
+
+  function selectColumnRange(wrap, col, trA, trB) {
+    clearColumnSelection(wrap);
+    if (!col || !trA || !trB) return { col: '', label: '', count: 0, values: [] };
+    const rows = visibleRows(wrap).filter(function (tr) { return !tr.hidden; });
+    const iA = rows.indexOf(trA), iB = rows.indexOf(trB);
+    if (iA < 0 || iB < 0) return { col: '', label: '', count: 0, values: [] };
+    const lo = Math.min(iA, iB), hi = Math.max(iA, iB);
+    const th = wrap.querySelector('th[data-col="' + col + '"]');
+    if (th) th.classList.add('col-sel-head');
+    const values = [];
+    for (let i = lo; i <= hi; i++) {
+      const td = rows[i].querySelector('td[data-col="' + col + '"]');
+      if (td && td.style.display !== 'none') {
+        td.classList.add('col-sel');
+        values.push(copyCellText(td));
+      }
+    }
+    if (values.length) wrap.dataset.selCol = col;
+    return { col: col, label: columnLabel(wrap, col), count: values.length, values: values };
+  }
+
+  function getColumnSelection(wrap) {
+    const col = wrap.dataset.selCol || '';
+    if (!col) return { col: '', label: '', count: 0, text: '' };
+    const values = [];
+    visibleRows(wrap).forEach(function (tr) {
+      if (tr.hidden) return;
+      const td = tr.querySelector('td.col-sel[data-col="' + col + '"]');
+      if (td && td.style.display !== 'none') values.push(copyCellText(td));
+    });
+    return { col: col, label: columnLabel(wrap, col), count: values.length, text: values.join('\n') };
+  }
+
   return {
     cellText: cellText,
+    copyCellText: copyCellText,
     rowText: rowText,
     apply: apply,
     regroup: regroup,
     remember: remember,
     commitValue: commitValue,
     revertValue: revertValue,
-    styleChip: styleChip
+    styleChip: styleChip,
+    visibleRowIds: visibleRowIds,
+    selectColumn: selectColumn,
+    selectColumnRange: selectColumnRange,
+    clearColumnSelection: clearColumnSelection,
+    getColumnSelection: getColumnSelection
   };
 })();

@@ -49,9 +49,9 @@
   </div>
   <div class="field {{ 'has-error' if errors.get('position_id') }}">
     <label for="f-position_id">Длъжност</label>
-    <select id="f-position_id" name="position_id" data-help="position" title="Длъжността на работника. От нея идват НКПД, обосновката и ДХ">
+    <select id="f-position_id" name="position_id" data-help="position" title="Длъжността на работника. От нея идват НКПД, класът професии, обосновката и ДХ">
       <option value="">—</option>
-      {% for p in positions %}<option value="{{ p.id }}" data-emp="{{ p.employer_id }}" {{ 'selected' if values.get('position_id')|string == p.id|string }}>{{ p.title }}{% if p.nkpd %} ({{ p.nkpd }}){% endif %}</option>{% endfor %}
+      {% for p in positions %}<option value="{{ p.id }}" data-emp="{{ p.employer_id }}" data-nkpd="{{ p.nkpd or '' }}" data-class="{{ p.occupation_class or '' }}" {{ 'selected' if values.get('position_id')|string == p.id|string }}>{{ p.title }}{% if p.nkpd %} ({{ p.nkpd }}){% endif %}</option>{% endfor %}
     </select>
     <button type="button" class="btn link" id="pos-new-toggle" aria-expanded="{{ 'true' if values.get('position_new') else 'false' }}" aria-controls="pos-new-box" data-help="position-new-toggle" title="Длъжност, която липсва в списъка: при запис се създава нова длъжност при работодателя (с НКПД и заплата по избор)">+ нова длъжност</button>
     <div id="pos-new-box" class="pos-new-box" {{ '' if values.get('position_new') else 'hidden' }}>
@@ -61,10 +61,21 @@
     </div>
     {% if errors.get('position_id') %}<p class="err">{{ errors.position_id }}</p>{% else %}<p class="help">Длъжностите на работодателя. Ако е само една, избира се сама.</p>{% endif %}
   </div>
-  {% set extra_names = ('birth_country_id', 'passport_issued_by', 'phone', 'marital_status', 'education', 'specialty', 'qualification') %}
+  {% set sel_pos = positions|selectattr('id', 'equalto', values.get('position_id')|int)|first if values.get('position_id') else none %}
+  <div class="field">
+    <label for="f-position_nkpd">Код по НКПД</label>
+    <input id="f-position_nkpd" name="position_nkpd" value="{{ values.get('position_nkpd') if values.get('position_nkpd') is not none else (sel_pos.nkpd if sel_pos else '') }}" placeholder="напр. 96220001" data-help="position-nkpd" title="Код по НКПД за избраната длъжност (8 цифри). Записва се в длъжността и се попълва автоматично за следващите работници">
+    <p class="help">Записва се веднъж за длъжността и излиза автоматично.</p>
+  </div>
+  <div class="field">
+    <label for="f-position_class">Клас професии</label>
+    <input id="f-position_class" name="position_class" value="{{ values.get('position_class') if values.get('position_class') is not none else (sel_pos.occupation_class if sel_pos else '') }}" placeholder="напр. неквалифицирани работници" data-help="position-class" title="Клас професии за избраната длъжност (Заявление). Записва се в длъжността и се попълва автоматично за следващите работници">
+    <p class="help">Записва се веднъж за длъжността и излиза автоматично.</p>
+  </div>
+  {% set extra_names = ('contact', 'birth_country_id', 'passport_issued_by', 'phone', 'marital_status', 'education', 'specialty', 'qualification') %}
   {% for f in fields if not f.required and f.name not in extra_names %}{{ field(f, values, errors, countries) }}{% endfor %}
   <details class="field wide extra-fields">
-    <summary data-help="extra" title="Показва още полета, повечето за Заявлението">Още полета <span class="muted">(държава на раждане, издаден от, телефон, семейно положение, образование, специалност, квалификация)</span></summary>
+    <summary data-help="extra" title="Показва още полета: контакт и допълнителни данни за Заявлението">Още полета <span class="muted">(контакт, държава на раждане, издаден от, телефон, семейно положение, образование, специалност, квалификация)</span></summary>
     <div class="grid-form inner">
       {% for f in fields if f.name in extra_names %}{{ field(f, values, errors, countries) }}{% endfor %}
     </div>
@@ -311,7 +322,17 @@
   });
   // Address and position lists show only the chosen employer's entries.
   const emp = document.getElementById('f-employer_id');
-  function filterByEmployer() {
+  const posSel = document.getElementById('f-position_id');
+  const posNkpd = document.getElementById('f-position_nkpd');
+  const posClass = document.getElementById('f-position_class');
+  function syncPositionMeta(preserveTyped) {
+    const opt = posSel && posSel.selectedOptions && posSel.selectedOptions[0];
+    const nkpd = (opt && opt.dataset && opt.dataset.nkpd) || '';
+    const cls = (opt && opt.dataset && opt.dataset.class) || '';
+    if (posNkpd && (!preserveTyped || !posNkpd.value.trim())) posNkpd.value = nkpd;
+    if (posClass && (!preserveTyped || !posClass.value.trim())) posClass.value = cls;
+  }
+  function filterByEmployer(init) {
     ['f-workplace_address', 'f-position_id'].forEach(function (id) {
       const sel = document.getElementById(id);
       const shown = [];
@@ -324,8 +345,11 @@
       // one choice only: take it (the server does the same when the field is left empty)
       if (id === 'f-position_id' && shown.length === 1 && !sel.value) sel.value = shown[0].value;
     });
+    syncPositionMeta(!!init);
   }
-  emp.addEventListener('change', filterByEmployer); filterByEmployer();
+  emp.addEventListener('change', () => filterByEmployer(false));
+  posSel.addEventListener('change', () => syncPositionMeta(false));
+  filterByEmployer(true);
   const posToggle = document.getElementById('pos-new-toggle'),
         posBox = document.getElementById('pos-new-box'),
         posInputs = ['f-position_new', 'f-position_new_nkpd', 'f-position_new_salary'].map(id => document.getElementById(id));

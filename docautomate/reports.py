@@ -6,8 +6,9 @@ from datetime import date, datetime, timedelta
 
 from . import schedule as sched
 
-# задание 08: the five calendar events and the График date each one comes from
+# задание 08 + client feedback: the calendar events and the График date each one comes from
 EVENTS = (
+    ("filed_date", "Дата на входиране"),
     ("visa_interview_date", "Интервю за виза"),
     ("arrival_date", "Пристигане"),
     ("migration_reg_date", "Регистрация"),

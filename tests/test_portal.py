@@ -245,9 +245,11 @@ def test_stafconsult_portal_card_proxy_and_cookie_isolation(app, synchro, monkey
         c = app.test_client()
         page = c.get("/portal", headers=TUNNEL).get_data(as_text=True)
         assert "/portal/go/docautomate" in page and "/portal/go/stafconsult" in page and "/portal/go/synchro" in page
-        assert "Docautomate – Стаф Консулт" in page and "не отговаря" not in page
+        assert "Docautomate – Стаф Мениджмънт" in page and "не отговаря" not in page
 
-        # Switch to the separate Staf Consult instance
+        # Switch to the separate Staff Management instance (both canonical and alias paths)
+        r = c.get("/portal/go/staffmanagement", headers=TUNNEL)
+        assert r.status_code == 302 and "portal=stafconsult" in r.headers["Set-Cookie"]
         r = c.get("/portal/go/stafconsult", headers=TUNNEL)
         assert r.status_code == 302 and "portal=stafconsult" in r.headers["Set-Cookie"]
         assert c.get("/employers", headers=TUNNEL).get_json()["instance"] == "stafconsult"
@@ -275,10 +277,10 @@ def test_stafconsult_portal_card_proxy_and_cookie_isolation(app, synchro, monkey
     finally:
         srv.shutdown()
 
-    # When Staf Consult is down, portal flags it and requests return 503 with link back
+    # When Staff Management is down, portal flags it and requests return 503 with link back
     monkeypatch.setenv("STAFCONSULT_URL", "http://127.0.0.1:9")
     c2 = app.test_client()
-    assert "Стаф Консулт не отговаря" in c2.get("/portal", headers=TUNNEL).get_data(as_text=True)
+    assert "Стаф Мениджмънт не отговаря" in c2.get("/portal", headers=TUNNEL).get_data(as_text=True)
     c2.set_cookie("portal", "stafconsult")
     down = c2.get("/", headers=TUNNEL)
     assert down.status_code == 503 and "/portal/go/docautomate" in down.get_data(as_text=True)
@@ -294,8 +296,8 @@ def test_isolated_stafconsult_instance_uses_separate_db_cookie_and_no_airtable(a
     monkeypatch.setenv("DOCAUTOMATE_NO_AIRTABLE", "1")
     monkeypatch.setenv("DOCAUTOMATE_SESSION_COOKIE", "stafconsult_session")
     monkeypatch.setenv("DOCAUTOMATE_PORTAL_KEY", "stafconsult")
-    monkeypatch.setenv("DOCAUTOMATE_APP_NAME", "Docautomate – Стаф Консулт")
-    monkeypatch.setenv("DOCAUTOMATE_APP_MARK", "С")
+    monkeypatch.setenv("DOCAUTOMATE_APP_NAME", "Docautomate – Стаф Мениджмънт")
+    monkeypatch.setenv("DOCAUTOMATE_APP_MARK", "СМ")
 
     assert airtable_sync.enabled() is False
     app2 = create_app(data_dir=tmp_path / "data-stafconsult", testing=True)
@@ -303,7 +305,7 @@ def test_isolated_stafconsult_instance_uses_separate_db_cookie_and_no_airtable(a
     assert app2.config["DATABASE"] != app.config["DATABASE"]
 
     c2 = connect(Path(app2.config["DATABASE"]))
-    c2.execute("INSERT INTO employer (name, eik) VALUES ('Само Стаф Консулт ЕООД', '209999999')")
+    c2.execute("INSERT INTO employer (name, eik) VALUES ('Само Стаф Мениджмънт ЕООД', '209999999')")
     c2.commit()
     c2.close()
 
@@ -311,7 +313,7 @@ def test_isolated_stafconsult_instance_uses_separate_db_cookie_and_no_airtable(a
     assert c1.execute("SELECT count(*) FROM employer").fetchone()[0] == 0
     c1.close()
 
-    # Login page renders distinct Staf Consult branding and links back to Docautomate and Synchro
+    # Login page renders distinct Staff Management branding and links back to Docautomate and Synchro
     html = app2.test_client().get("/setup").get_data(as_text=True)
-    assert "Docautomate – Стаф Консулт" in html
+    assert "Docautomate – Стаф Мениджмънт" in html
     assert 'href="/portal/go/docautomate"' in html and 'href="/portal/go/synchro"' in html

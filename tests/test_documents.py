@@ -148,13 +148,13 @@ def test_generated_documents_carry_the_worker_data(client, app):
         "SELECT original_name FROM attachment WHERE owner_id=? AND category='visa_interview'", (cid,))]
     assert sorted(att) == ["Invitation Letter", "Декларация за жилище"]
     inv = texts["Invitation Letter"]
-    assert "Federal Democratic Republic of Nepal" in inv and "New Delhi, India" in inv
+    assert "Republic of Nepal" in inv and "Federal Democratic" not in inv and "New Delhi, India" in inv
     assert "Ms Worker NPL" in inv and "enabling her" in inv
     assert "gr. Varna, obekt 7" in inv and "гр. Варна" not in inv          # English letter: Latin, not Cyrillic
     assert "DANNI OOD" in inv                                              # company name transliterated
     en = texts["Трудов договор (BG/EN) – чернова"]
-    assert "citizen of the Federal Democratic Republic of Nepal" in en and "36 months" in en
-    assert "гражданка на Федерална демократична република Непал" in en  # the Bulgarian half
+    assert "citizen of the Republic of Nepal" in en and "36 months" in en
+    assert "гражданка на Република Непал" in en and "Федерална демократична" not in en  # the Bulgarian half
     assert "ДАННИ ООД" in en and "DANNI OOD" in en                        # both halves, each in its language
     assert "гр. Варна, ж.к. Тест, бл. 2" in texts["Декларация за жилище"]
     # the position has no free text: Обосновка and ДХ are not printed empty, the reason is recorded
@@ -351,3 +351,94 @@ def test_nothing_generated_is_not_reported_as_success(client, app):
     with app.test_request_context():
         gen_id, errors, skipped = app.generate_case(case_id)    # no template at all: three values, no crash
     assert gen_id is None and errors and skipped == []
+
+
+def test_nepal_name_agency_defaults_and_sm_official_templates(tmp_path, monkeypatch):
+    from docautomate import context
+    from docautomate.app import create_app
+
+    monkeypatch.setenv("DOCAUTOMATE_PORTAL_KEY", "stafconsult")
+    monkeypatch.setenv("DOCAUTOMATE_NO_AIRTABLE", "1")
+    monkeypatch.setenv("DOCAUTOMATE_NO_MAILER", "1")
+    monkeypatch.setattr(render, "to_pdf", lambda files, outdir: {})
+
+    sm_app = create_app(data_dir=tmp_path / "data-sm", testing=True)
+    c = connect(Path(sm_app.config["DATABASE"]))
+
+    # Nepal short official name and default agency contact details
+    npl = c.execute("SELECT * FROM country WHERE iso3='NPL'").fetchone()
+    assert npl["name_official"] == "Република Непал" and npl["name_en"] == "Republic of Nepal"
+    agency = context.agency_settings(c)
+    assert agency["phone"] == "0877018860"
+    assert agency["email"] == "staffconsulting.uz@gmail.com"
+    assert agency["notification_email"] == "staffconsulting.uz@gmail.com"
+
+    # Official SM templates were installed and do NOT require free position text
+    for fname in ("trudov-dogovor-bg-en.docx", "dlazhnostna-harakteristika.docx", "obosnovka.docx"):
+        tpl_path = Path(sm_app.config["DATA_DIR"]) / "templates" / fname
+        assert tpl_path.exists()
+        chk = render.check_template(tpl_path)
+        assert not chk.errors and not chk.unknown
+        assert not (chk.used & context.BODY_FIELDS)
+
+    # Create employer + position with EMPTY obosnovka/dh_duties + Nepali worker with empty birth_country_id
+    eid = c.execute(
+        "INSERT INTO employer (name, eik, address, rep_name, rep_role, rep_gender, rep_egn, phone, email)"
+        " VALUES ('Тест Логистикс ЕООД', '209000001', 'гр. София, ул. Тест 1', 'Иван Тестов', 'управител', 'M', '9001010000', '0888', 't@e.bg')"
+    ).lastrowid
+    pid = c.execute(
+        "INSERT INTO position (employer_id, title, title_en, nkpd, occupation_class, workplace, salary)"
+        " VALUES (?, 'Общ работник', 'General Worker', '96220001', 'неквалифицирани работници', 'гр. София, склад 1', '700')",
+        (eid,),
+    ).lastrowid
+    cid = c.execute(
+        "INSERT INTO candidate (name_cyr, name_lat, gender, birth_date, birth_place, citizenship_id,"
+        " passport_no, passport_issue_date, passport_expiry, employer_id, position_id, visa_type)"
+        " VALUES ('Тест Непал', 'Test Nepal', 'M', '2000-08-23', 'Kanchanpur', ?, 'P9999999', '2020-01-01', '2030-01-01', ?, ?, '3 години')",
+        (npl["id"], eid, pid),
+    ).lastrowid
+    c.commit()
+
+    # Log in via setup & generate documents for the worker
+    cl = sm_app.test_client()
+    cl.post("/setup", data={"username": "admin", "full_name": "Админ", "password": "Password123!", "password2": "Password123!"})
+    r = cl.post(f"/candidates/{cid}/generate")
+    assert r.status_code == 302
+
+    files = c.execute(
+        "SELECT g.folder, f.template_name, f.docx_name, f.error FROM generated_file f"
+        " JOIN generation g ON g.id=f.generation_id ORDER BY f.id"
+    ).fetchall()
+    by_name = {f["template_name"]: f for f in files}
+    for req in ("Заявление (Приложение № 3а)", "Трудов договор (BG/EN) – чернова", "Обосновка", "Длъжностна характеристика"):
+        assert req in by_name and by_name[req]["docx_name"], f"missing or failed: {req} -> {by_name.get(req)}"
+
+    def full_text(f):
+        doc = docx.Document(Path(sm_app.config["DATA_DIR"]) / "generated" / f["folder"] / f["docx_name"])
+        parts = [p.text for p in doc.paragraphs]
+        for s in doc.sections:
+            parts += [p.text for p in s.header.paragraphs]
+        for t in doc.tables:
+            for row in t.rows:
+                for cell in row.cells:
+                    parts += [p.text for p in cell.paragraphs]
+        return "\n".join(parts)
+
+    zay = full_text(by_name["Заявление (Приложение № 3а)"])
+    assert "държава/country Република Непал" in zay
+    assert "Федерална демократична" not in zay
+    assert "0877018860" in zay and "staffconsulting.uz@gmail.com" in zay
+    assert "96220001" in zay and "неквалифицирани работници" in zay
+
+    td = full_text(by_name["Трудов договор (BG/EN) – чернова"])
+    assert "Тест Логистикс ЕООД" in td and "700.00 евро" in td and "700.00 euro" in td
+    assert "96220001" in td and "Република Непал" in td and "Republic of Nepal" in td
+    assert "{{" not in td and "Жоши" not in td and "Уран Логистикс" not in td
+
+    dh = full_text(by_name["Длъжностна характеристика"])
+    assert "Тест Логистикс ЕООД" in dh and "96220001" in dh and "Тест Непал" in dh and "Управителя" in dh
+    assert "{{" not in dh and "Жоши" not in dh
+
+    ob = full_text(by_name["Обосновка"])
+    assert "Тест Логистикс ЕООД" in ob and "96220001" in ob and "Тест Непал" in ob and "Република Непал" in ob
+    assert "{{" not in ob and "Жоши" not in ob

@@ -11,11 +11,11 @@
       <span>{% if stafconsult_enabled %}Стаф Консултинг: работници, работодатели, документи за разрешения и визи, справки и статуси.{% else %}Работници, работодатели, документи за разрешения и визи, справки и статуси.{% endif %}</span>
     </a>
     {% if stafconsult_enabled %}
-    <a class="portal-card{{ ' on' if current == 'stafconsult' }}{{ ' off' if not stafconsult_ok }}" href="/portal/go/stafconsult" title="Отваря Docautomate – Стаф Консулт (отделна база, независима от Стаф Консултинг) и го помни на това устройство">
-      <span class="portal-mark sc" aria-hidden="true">С</span>
-      <b>Docautomate – Стаф Консулт</b>
+    <a class="portal-card{{ ' on' if current == 'stafconsult' }}{{ ' off' if not stafconsult_ok }}" href="/portal/go/stafconsult" title="Отваря Docautomate – Стаф Мениджмънт (отделна база, независима от Стаф Консултинг) и го помни на това устройство">
+      <span class="portal-mark sc" aria-hidden="true">СМ</span>
+      <b>Docautomate – Стаф Мениджмънт</b>
       <span>Отделна база (Стаф Мениджмънт): работници, работодатели, апостил, случаи и документи.</span>
-      {% if not stafconsult_ok %}<em>Стаф Консулт не отговаря в момента. Опитайте след минута.</em>{% endif %}
+      {% if not stafconsult_ok %}<em>Стаф Мениджмънт не отговаря в момента. Опитайте след минута.</em>{% endif %}
     </a>
     {% endif %}
     <a class="portal-card{{ ' on' if current == 'synchro' }}{{ ' off' if not synchro_ok }}" href="/portal/go/synchro" title="Отваря Synchro и го помни на това устройство">

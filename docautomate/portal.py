@@ -187,6 +187,8 @@ def register(app) -> None:
             )
         if path.startswith("/portal/go/"):
             target = path.rsplit("/", 1)[-1]
+            if target == "staffmanagement":
+                target = "stafconsult"
             allowed = {"docautomate", "synchro"} | ({"stafconsult"} if sc_url else set())
             if target not in allowed:
                 return redirect("/portal")
@@ -204,7 +206,7 @@ def register(app) -> None:
                 sc_url,
                 req_cookies={sc_cookie, COOKIE},
                 set_cookies={sc_cookie},
-                app_label="Docautomate – Стаф Консулт",
+                app_label="Docautomate – Стаф Мениджмънт",
                 safe_api_attachments=False,
             )
         if mode is None and path == "/" and request.method == "GET" and via_tunnel():

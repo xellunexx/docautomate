@@ -8,18 +8,18 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
-<header class="top">
+<header class="top{{ ' has-nav' if current_user }}">
   <a class="brand" href="{{ url_for('home') }}" data-help="brand" title="Отваря таблото – началната страница"><span class="brand-mark{{ ' sc' if app_brand.portal_key == 'stafconsult' }}" aria-hidden="true">{{ app_brand.mark }}</span><span class="brand-text">{{ app_brand.name }}<small>{{ app_brand.subtitle }}</small></span></a>
   {# the programs on this address: on every page, signed in or not (also on the login page) #}
   {% block apps %}
   <div class="apps" role="group" aria-label="Програма">
     {% if app_brand.portal_key == 'stafconsult' %}
     <a class="app" href="/portal/go/docautomate" data-help="app-docautomate" title="Превключва към основния Docautomate (Стаф Консултинг). Изборът се помни на това устройство">Docautomate</a>
-    <span class="app on sc" aria-current="page">Стаф Консулт</span>
+    <span class="app on sc" aria-current="page">Стаф Мениджмънт</span>
     {% else %}
     <span class="app on" aria-current="page">Docautomate</span>
     {% if app_brand.has_stafconsult %}
-    <a class="app" href="/portal/go/stafconsult" data-help="app-stafconsult" title="Превключва към Docautomate – Стаф Консулт (отделна база, независима от Стаф Консултинг). Изборът се помни на това устройство">Стаф Консулт</a>
+    <a class="app" href="/portal/go/stafconsult" data-help="app-stafconsult" title="Превключва към Docautomate – Стаф Мениджмънт (отделна база, независима от Стаф Консултинг). Изборът се помни на това устройство">Стаф Мениджмънт</a>
     {% endif %}
     {% endif %}
     <a class="app" href="/portal/go/synchro" data-help="app-synchro" title="Отваря Synchro (офис: заявки, договори, счетоводство). Изборът се помни на това устройство. Обратно – с бутона „Docautomate“ в Synchro или от /portal">Synchro →</a>
@@ -27,7 +27,8 @@
   {% endblock %}
   <button type="button" class="help-btn" id="help-open" data-help="help" aria-label="Помощ" aria-expanded="false" title="За какво е тази страница и какво прави всеки бутон и поле. Разходка стъпка по стъпка и търсене"><span class="help-q" aria-hidden="true">?</span>Помощ</button>
   {% if current_user %}
-  <nav aria-label="Главно меню">
+  <button type="button" class="nav-toggle" id="nav-toggle" data-help="nav-toggle" aria-expanded="false" aria-controls="main-nav" title="Отваря или затваря пълното меню, програмите и потребителя"><span aria-hidden="true">☰</span> Меню</button>
+  <nav id="main-nav" aria-label="Главно меню">
     {% set ep = request.endpoint or '' %}
     <a href="{{ url_for('home') }}" data-help="nav-home" class="{{ 'on' if ep == 'home' }}"
        title="{{ layout_help['nav-home'] }}">Табло</a>
@@ -82,15 +83,35 @@
 <script id="help-data" type="application/json">{{ help_data|tojson }}</script>
 <script src="{{ url_for('static', filename='help.js') }}"></script>
 <script>
-document.querySelectorAll('table.list').forEach(function (t) {
-  var heads = Array.from(t.querySelectorAll('thead th')).map(function (th) { return th.textContent.trim(); });
-  if (!heads.length) return;
-  t.querySelectorAll('tbody tr').forEach(function (tr) {
-    Array.from(tr.children).forEach(function (td, i) {
-      if (td.tagName === 'TD' && heads[i] && !td.hasAttribute('data-label')) td.setAttribute('data-label', heads[i]);
+(function () {
+  var hdr = document.querySelector('header.top');
+  var toggle = document.getElementById('nav-toggle');
+  if (hdr && toggle) {
+    function setOpen(on) {
+      hdr.classList.toggle('nav-open', on);
+      toggle.setAttribute('aria-expanded', String(on));
+    }
+    toggle.addEventListener('click', function () { setOpen(!hdr.classList.contains('nav-open')); });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && hdr.classList.contains('nav-open')) { setOpen(false); toggle.focus(); }
+    });
+    if (window.innerWidth <= 768) {
+      var active = hdr.querySelector('#main-nav a.on');
+      if (active && typeof active.scrollIntoView === 'function') {
+        try { active.scrollIntoView({ inline: 'center', block: 'nearest' }); } catch (_) {}
+      }
+    }
+  }
+  document.querySelectorAll('table.list').forEach(function (t) {
+    var heads = Array.from(t.querySelectorAll('thead th')).map(function (th) { return th.textContent.trim(); });
+    if (!heads.length) return;
+    t.querySelectorAll('tbody tr').forEach(function (tr) {
+      Array.from(tr.children).forEach(function (td, i) {
+        if (td.tagName === 'TD' && heads[i] && !td.hasAttribute('data-label')) td.setAttribute('data-label', heads[i]);
+      });
     });
   });
-});
+})();
 </script>
 </body>
 </html>

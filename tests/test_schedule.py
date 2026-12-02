@@ -434,9 +434,59 @@ def test_inline_status_response_carries_values_for_regroup_and_revert(client, ap
     assert bad.json["status"] == "Готови документи" and bad.json["values"]["status"] == "Готови документи"
 
 
-def test_mobile_viewport_and_responsive_rules_present(client):
+def test_mobile_viewport_and_responsive_rules_present(client, app):
+    c = _db(app)
+    c.execute("INSERT INTO candidate (ref_no, name_cyr, name_lat, status) VALUES (1, 'Моб Тест', 'Mob Test', 'Нов')")
+    c.commit()
     html = client.get("/").get_data(as_text=True)
     assert '<meta name="viewport" content="width=device-width, initial-scale=1">' in html
+    assert 'class="top has-nav"' in html and 'id="nav-toggle"' in html and 'id="main-nav"' in html
+    sched_html = client.get("/schedule").get_data(as_text=True)
+    assert 'class="mobile-scroll-hint' in sched_html and 'class="grp-head-in"' in sched_html
     css = client.get("/static/style.css").get_data(as_text=True)
     assert "@media (max-width: 768px)" in css
     assert "min-height: 44px" in css and "-webkit-overflow-scrolling: touch" in css
+    assert ".nav-toggle { display: none; }" in css and "header.top.has-nav:not(.nav-open)" in css
+
+
+def test_excel_and_pdf_exports_preserve_grouped_and_explicit_person_order(client, app):
+    import io
+    import re
+    import xml.etree.ElementTree as ET
+    import zipfile
+
+    c = _db(app)
+    # Create workers in ref_no order 1001, 1002, 1003 with statuses that group as: 1002 (Нов), 1003 (Подаден Миграция), 1001 (Работещ)
+    id1 = c.execute("INSERT INTO candidate (ref_no, name_cyr, name_lat, status) VALUES (1001, 'Първи Работещ', 'First', 'Работещ')").lastrowid
+    id2 = c.execute("INSERT INTO candidate (ref_no, name_cyr, name_lat, status) VALUES (1002, 'Втори Нов', 'Second', 'Нов')").lastrowid
+    id3 = c.execute("INSERT INTO candidate (ref_no, name_cyr, name_lat, status) VALUES (1003, 'Трети Подаден', 'Third', 'Подаден Миграция')").lastrowid
+    c.commit()
+
+    def xlsx_names(resp_bytes):
+        zf = zipfile.ZipFile(io.BytesIO(resp_bytes))
+        ss_root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+        ns = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+        strings = ["".join(t.text or "" for t in si.findall(".//s:t", ns)) for si in ss_root.findall("s:si", ns)]
+        sheet_root = ET.fromstring(zf.read("xl/worksheets/sheet1.xml"))
+        rows = []
+        for row in sheet_root.findall(".//s:sheetData/s:row", ns)[1:]:
+            cells = row.findall("s:c", ns)
+            # col B (index 1) is „Име“
+            c1 = cells[1]
+            val = strings[int(c1.find("s:v", ns).text)] if c1.attrib.get("t") == "s" else ""
+            rows.append(val)
+        return rows
+
+    # Default grouped order (group=status) is preserved in Excel
+    names_grouped = xlsx_names(client.get("/schedule.xlsx").data)
+    assert names_grouped == ["Втори Нов", "Трети Подаден", "Първи Работещ"]
+
+    # Explicit ?ids= sequence (matching live grid DOM order) is preserved in both Excel and PDF
+    names_explicit = xlsx_names(client.get(f"/schedule.xlsx?ids={id3},{id1}").data)
+    assert names_explicit == ["Трети Подаден", "Първи Работещ"]
+
+    pdf_resp = client.get(f"/schedule.pdf?ids={id3},{id1}")
+    assert pdf_resp.status_code == 200 and pdf_resp.data.startswith(b"%PDF")
+    # Flat group=none preserves ref_no ascending order
+    names_flat = xlsx_names(client.get("/schedule.xlsx?group=none").data)
+    assert names_flat == ["Първи Работещ", "Втори Нов", "Трети Подаден"]

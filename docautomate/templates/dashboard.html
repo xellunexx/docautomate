@@ -58,7 +58,7 @@
     {% if residence.none %}<p class="muted small">Без въведена дата: {{ residence.none|length }}</p>{% endif %}
   </details>
   <details class="kpi">
-    <summary data-help="kpi-events" title="Интервю за виза, пристигане, регистрация, подаване и взимане на ЛК в избрания период. Кликнете за списъка."><b>{{ events|length }}</b><span>събития за периода</span>
+    <summary data-help="kpi-events" title="Дата на входиране, интервю за виза, пристигане, регистрация, подаване и взимане на ЛК в избрания период. Кликнете за списъка."><b>{{ events|length }}</b><span>събития за периода</span>
       <small>{% for k, l in event_kinds %}{{ l }} {{ event_counts[k] }}{{ ' · ' if not loop.last }}{% endfor %}</small></summary>
     {% if events %}<ul class="plain">{% for e in events %}<li>{{ e.date|bgdate }} · <b>{{ e.label }}</b> · {{ worker_link(e.r) }} · {{ e.r.employer or '' }} · {{ e.r.assigned }}</li>{% endfor %}</ul>
     {% else %}<p class="empty">Няма събития в периода.</p>{% endif %}

@@ -72,8 +72,31 @@ def test_inline_status_change_regroups_and_reverts_on_error(client, app, tmp_pat
     c.commit()
     page = tmp_path / "grid_grouped.html"
     page.write_text(client.get("/schedule").get_data(as_text=True), encoding="utf-8")
+    filtered = tmp_path / "grid_filtered.html"
+    filtered.write_text(client.get("/schedule?status=Нов").get_data(as_text=True), encoding="utf-8")
     os.environ["GRID_HTML"] = str(page)
+    os.environ["GRID_FILTERED_HTML"] = str(filtered)
     try:
         assert "all passed" in run_js("grid_regroup.mjs")
+        assert "all passed" in run_js("grid_col_copy.mjs")
     finally:
         os.environ.pop("GRID_HTML", None)
+        os.environ.pop("GRID_FILTERED_HTML", None)
+
+
+@needs_node
+def test_mobile_nav_drawer_and_table_card_labels(client, app, tmp_path):
+    """Mobile menu toggle opens/closes the drawer and Escape dismisses it; table.list cells get data-label."""
+    from pathlib import Path as P
+    from docautomate.db import connect
+    c = connect(P(app.config["DATABASE"]))
+    c.execute("INSERT INTO candidate (ref_no, name_cyr, name_lat, status) VALUES"
+              " (1, 'Анна Първа', 'Anna First', 'Нов')")
+    c.commit()
+    page = tmp_path / "candidates.html"
+    page.write_text(client.get("/candidates").get_data(as_text=True), encoding="utf-8")
+    os.environ["MOBILE_HTML"] = str(page)
+    try:
+        assert "all passed" in run_js("mobile_nav.mjs")
+    finally:
+        os.environ.pop("MOBILE_HTML", None)

@@ -64,8 +64,8 @@
   </tr></thead>
   {% if groups %}{% for name, items in groups %}
   <tbody class="grp">
-  <tr class="grp-head"><td colspan="99"><button type="button" class="grp-toggle" aria-expanded="true" data-help="grp-toggle" title="Свива / разгъва групата">▾</button>
-    <span class="grp-label">{{ group_label }}</span> <span class="pill" {{ name|chip(group if group in ('status', 'visa') else '') }}>{{ name }}</span> <span class="grp-n">{{ items|length }}</span></td></tr>
+  <tr class="grp-head"><td colspan="99"><span class="grp-head-in"><button type="button" class="grp-toggle" aria-expanded="true" data-help="grp-toggle" title="Свива / разгъва групата">▾</button>
+    <span class="grp-label">{{ group_label }}</span> <span class="pill" {{ name|chip(group if group in ('status', 'visa') else '') }}>{{ name }}</span> <span class="grp-n">{{ items|length }}</span></span></td></tr>
   {% for x in items %}{{ row(x) }}{% endfor %}
   </tbody>{% endfor %}
   {% else %}<tbody>{% for x in rows %}{{ row(x) }}{% endfor %}</tbody>{% endif %}
@@ -148,12 +148,18 @@
     <div class="col-list"></div></div></details>
   <label class="check" title="Показва или скрива наведнъж колоните, които са само в програмата: датите за виза, пристигане, регистрация, ЛК и изчислените (дни в статус, забавяне, дни до изтичане)"><input type="checkbox" id="addinfo-toggle" checked data-help="appcols" title="Показва или скрива наведнъж колоните, които са само в програмата"> Колони само в програмата (Addition info)</label>
   <span class="at-spacer"></span>
-  <a class="btn" href="{{ url_for('schedule_xlsx', **request.args.to_dict(flat=False)) }}" data-export="{{ url_for('schedule_xlsx', **request.args.to_dict(flat=False)) }}" data-help="xlsx" title="Сваля работниците с тези филтри и подредба като Excel – колоните, които се виждат, в същия ред. Скритите колони не влизат. Търсенето не се отчита">⬇ Excel</a>
-  <a class="btn" href="{{ url_for('schedule_pdf', **request.args.to_dict(flat=False)) }}" data-export="{{ url_for('schedule_pdf', **request.args.to_dict(flat=False)) }}" data-help="pdf" title="Сваля работниците с тези филтри и подредба като PDF – колоните, които се виждат, в същия ред. Скритите колони не влизат. Търсенето не се отчита">⬇ PDF</a>
+  <a class="btn" href="{{ url_for('schedule_xlsx', **request.args.to_dict(flat=False)) }}" data-export="{{ url_for('schedule_xlsx', **request.args.to_dict(flat=False)) }}" data-help="xlsx" title="Сваля работниците с тези филтри, подредба и последователност като Excel – колоните и редовете, които се виждат, в същия ред">⬇ Excel</a>
+  <a class="btn" href="{{ url_for('schedule_pdf', **request.args.to_dict(flat=False)) }}" data-export="{{ url_for('schedule_pdf', **request.args.to_dict(flat=False)) }}" data-help="pdf" title="Сваля работниците с тези филтри, подредба и последователност като PDF – колоните и редовете, които се виждат, в същия ред">⬇ PDF</a>
 </div>
-<p class="muted small">Промяна в клетка се записва веднага. Кликнете заглавие на дата, за да подредите. Показани: <span id="shown-n">{{ rows|length }}</span>.</p>
+<p class="muted small">Промяна в клетка се записва веднага. Кликнете заглавие на колона или плъзнете надолу по клетките ѝ, за да изберете и копирате само нея. Показани: <span id="shown-n">{{ rows|length }}</span>.</p>
+<div id="col-copy-bar" class="col-copy-bar" hidden>
+  <span id="col-copy-info"></span>
+  <button type="button" class="btn small primary" id="col-copy-btn" data-help="col-copy" title="Копира стойностите на избраните клетки от колоната (по един ред за клетка) – готово за поставяне в Excel или таблица">Копирай колоната</button>
+  <button type="button" class="btn small link" id="col-copy-clear" data-help="col-copy-clear" title="Маха маркирането на колоната">Изчисти избора</button>
+</div>
 <div id="save-msg" role="status" aria-live="polite" class="save-msg"></div>
 {% if rows %}
+<p class="mobile-scroll-hint muted small" aria-hidden="true">← Плъзнете таблицата настрани за статус, дати и останалите колони →</p>
 <div class="agrid-wrap" id="sched">
 {{ table(rows, groups, {'status': 'Статус', 'visa': 'Тип виза', 'employer': 'Работодател', 'contact': 'Контакт', 'assigned': 'Отговорник'}.get(group, '')) }}
 </div>
@@ -189,9 +195,11 @@
   function refresh() {
     const hidden = Object.keys(boxes).filter(c => !boxes[c].checked);
     counter.textContent = hidden.length ? ' (' + hidden.length + ' скрити)' : '';
+    const ids = window.agridSearch.visibleRowIds(wrap);
     document.querySelectorAll('a[data-export]').forEach(function (a) {
       const u = new URL(a.dataset.export, location.href);
       hidden.forEach(c => u.searchParams.append('hide', c));
+      if (ids.length && ids.length <= 1500) u.searchParams.set('ids', ids.join(','));
       a.href = u.pathname + u.search;
     });
     const app = Object.keys(boxes).filter(c => wrap.querySelector('th.appcol[data-col="' + c + '"]'));
@@ -237,6 +245,144 @@
   document.getElementById('grid-search').addEventListener('input', function (e) {
     const n = window.agridSearch.apply(wrap, e.target.value);
     if (shownEl) shownEl.textContent = n;
+    refresh();
+    updateColBar();
+  });
+
+  // --- single-column selection & copy (Airtable-style) ---
+  const copyBar = document.getElementById('col-copy-bar');
+  const copyInfo = document.getElementById('col-copy-info');
+  const copyBtn = document.getElementById('col-copy-btn');
+  const copyClear = document.getElementById('col-copy-clear');
+  let colAnchor = null;
+  let colDrag = null;
+  let colDragging = false;
+
+  function updateColBar() {
+    const sel = window.agridSearch.getColumnSelection(wrap);
+    if (!copyBar) return;
+    if (sel.count > 0) {
+      copyBar.hidden = false;
+      copyInfo.textContent = 'Избрана колона „' + sel.label + '“ (' + sel.count + ')';
+    } else {
+      copyBar.hidden = true;
+      copyInfo.textContent = '';
+    }
+  }
+
+  function clearSel() {
+    window.agridSearch.clearColumnSelection(wrap);
+    colAnchor = null;
+    updateColBar();
+  }
+
+  async function writeClipboard(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try { await navigator.clipboard.writeText(text); return true; } catch (_) {}
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+    ta.remove();
+    return ok;
+  }
+
+  if (copyBtn) copyBtn.addEventListener('click', async function () {
+    const sel = window.agridSearch.getColumnSelection(wrap);
+    if (!sel.count) return;
+    const ok = await writeClipboard(sel.text);
+    say(ok ? ('Копирани ' + sel.count + ' клетки от колона „' + sel.label + '“.') : 'Копирането не успя.', ok ? 'ok' : 'error');
+  });
+  if (copyClear) copyClear.addEventListener('click', clearSel);
+
+  // Header click selects the entire single column (click again to clear; sort links keep sorting unless Shift is held)
+  wrap.addEventListener('click', function (e) {
+    const th = e.target.closest('th[data-col]');
+    if (!th || e.target.closest('.col-hide')) return;
+    if (e.target.closest('a.sort') && !e.shiftKey) return;
+    if (e.target.closest('a.sort')) e.preventDefault();
+    const col = th.dataset.col;
+    if (wrap.dataset.selCol === col && wrap.querySelectorAll('td.col-sel').length === window.agridSearch.visibleRowIds(wrap).length) {
+      clearSel();
+    } else {
+      window.agridSearch.selectColumn(wrap, col);
+      colAnchor = null;
+      updateColBar();
+    }
+  });
+
+  // Vertical cell drag / Shift+click strictly inside one column
+  wrap.addEventListener('mousedown', function (e) {
+    if (e.button !== 0) return;
+    const td = e.target.closest('td[data-col]');
+    const tr = td ? td.closest('tr[data-id]') : null;
+    if (!td || !tr) return;
+    const col = td.dataset.col;
+    const interactive = !!e.target.closest('input,select,a,button');
+    if (e.shiftKey && colAnchor && colAnchor.col === col) {
+      e.preventDefault();
+      window.agridSearch.selectColumnRange(wrap, col, colAnchor.tr, tr);
+      updateColBar();
+      return;
+    }
+    colDrag = { col: col, tr: tr, interactive: interactive };
+    colDragging = false;
+    if (!interactive) {
+      colAnchor = { col: col, tr: tr };
+      window.agridSearch.selectColumnRange(wrap, col, tr, tr);
+      updateColBar();
+    }
+  });
+
+  wrap.addEventListener('mousemove', function (e) {
+    if (!colDrag) return;
+    const tr = e.target.closest('tr[data-id]');
+    if (!tr) return;
+    if (!colDragging && tr === colDrag.tr) return;
+    if (!colDragging) {
+      colDragging = true;
+      wrap.classList.add('agrid-col-dragging');
+      if (document.activeElement && typeof document.activeElement.blur === 'function') document.activeElement.blur();
+      const s = window.getSelection && window.getSelection();
+      if (s && s.removeAllRanges) s.removeAllRanges();
+    }
+    colAnchor = { col: colDrag.col, tr: colDrag.tr };
+    window.agridSearch.selectColumnRange(wrap, colDrag.col, colDrag.tr, tr);
+    updateColBar();
+  });
+
+  document.addEventListener('mouseup', function () {
+    if (colDragging) wrap.classList.remove('agrid-col-dragging');
+    colDrag = null;
+    colDragging = false;
+  });
+
+  document.addEventListener('copy', function (e) {
+    const sel = window.agridSearch.getColumnSelection(wrap);
+    if (!sel.count) return;
+    const ae = document.activeElement;
+    if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA') && ae.selectionStart !== ae.selectionEnd) return;
+    if (e.clipboardData) {
+      e.clipboardData.setData('text/plain', sel.text);
+      e.preventDefault();
+      say('Копирани ' + sel.count + ' клетки от колона „' + sel.label + '“.', 'ok');
+    }
+  });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && wrap.dataset.selCol) clearSel();
+  });
+
+  document.addEventListener('click', function (e) {
+    if (!wrap.dataset.selCol) return;
+    if (wrap.contains(e.target) || (copyBar && copyBar.contains(e.target))) return;
+    clearSel();
   });
 
   // --- colour of a status / visa chip after a change ---
@@ -257,8 +403,7 @@
     query: ''
   };
   function recolor(el) {
-    const bg = (COLORS[el.dataset.kind] || {})[el.value] || '';
-    el.style.background = bg; el.style.color = bg === '#f82b60' ? '#fff' : (bg ? '#1d1f25' : '');
+    window.agridSearch.styleChip(el, el.value, el.dataset.kind, COLORS);
   }
   window.agridSearch.remember(wrap);
 
@@ -286,59 +431,96 @@
     } catch (err) { document.getElementById('card-body').textContent = 'Няма връзка със сървъра.'; }
   });
 
-  // --- inline save ---
+  // --- inline save (serialized per control so rapid edits never race or revert to stale values) ---
   const searchInput = document.getElementById('grid-search');
-  wrap.addEventListener('change', async (e) => {
+  const saveQueues = new WeakMap();
+  const statusBaseTitle = 'Изборът се записва веднага, без проверките на „Следваща стъпка“';
+  wrap.addEventListener('change', (e) => {
     const el = e.target.closest('.cell');
     if (!el) return;
     const tr = el.closest('tr');
     const field = el.dataset.field;
-    const prev = el.dataset.prev !== undefined ? el.dataset.prev : el.defaultValue;
-    const body = {}; body[field] = el.value;
+    const chosen = el.value;
+    const seq = (el._saveSeq || 0) + 1;
+    el._saveSeq = seq;
     el.classList.remove('bad'); el.classList.add('saving');
-    function fail(text, d) {
-      el.classList.remove('saving');
-      let restore = prev;
-      if (d) {
-        if (field === 'status' && d.status !== undefined) restore = d.status;
-        else if (field === 'assigned_user_id' && d.assigned_user_id !== undefined) restore = d.assigned_user_id ?? '';
-        else if (d.values && d.values[field] !== undefined) restore = d.values[field] ?? '';
+
+    const prevChain = saveQueues.get(el) || Promise.resolve();
+    const run = prevChain.then(async () => {
+      const prev = el.dataset.prev !== undefined ? el.dataset.prev : el.defaultValue;
+      const body = {}; body[field] = chosen;
+      function fail(text, d) {
+        if (el._saveSeq !== seq) return;
+        el.classList.remove('saving');
+        let restore = prev;
+        if (d) {
+          if (field === 'status' && d.status !== undefined) restore = d.status;
+          else if (field === 'assigned_user_id' && d.assigned_user_id !== undefined) restore = d.assigned_user_id ?? '';
+          else if (d.values && d.values[field] !== undefined) restore = d.values[field] ?? '';
+        }
+        window.agridSearch.revertValue(el, restore);
+        if (el.dataset.kind) recolor(el);
+        el.classList.add('bad');
+        say(text, 'error');
       }
-      window.agridSearch.revertValue(el, restore);
-      if (el.dataset.kind) recolor(el);
-      el.classList.add('bad');
-      say(text, 'error');
-    }
-    try {
-      const r = await fetch('{{ url_for("schedule") }}/' + tr.dataset.id, {
-        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
-      let d = null;
-      try { d = await r.json(); } catch (_) { d = null; }
-      if (!r.ok || !d || !d.ok) {
-        const errText = (d && d.errors && Object.values(d.errors).length)
-          ? Object.values(d.errors).join(' ')
-          : 'Промяната не беше приета от сървъра. Не е записано.';
-        return fail(errText, d);
+      try {
+        const r = await fetch('{{ url_for("schedule") }}/' + tr.dataset.id, {
+          method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+        let d = null;
+        try { d = await r.json(); } catch (_) { d = null; }
+        if (!r.ok || !d || !d.ok) {
+          const errText = (d && d.errors && Object.values(d.errors).length)
+            ? Object.values(d.errors).join(' ')
+            : 'Промяната не беше приета от сървъра. Не е записано.';
+          return fail(errText, d);
+        }
+        if (el._saveSeq !== seq) {
+          // A newer edit on this control is already queued; record server state only as fallback baseline.
+          if (field === 'status' && d.status !== undefined) el.dataset.prev = String(d.status);
+          else if (field === 'assigned_user_id' && d.assigned_user_id !== undefined) el.dataset.prev = String(d.assigned_user_id ?? '');
+          else if (d.values && d.values[field] !== undefined) el.dataset.prev = String(d.values[field] || '');
+          return;
+        }
+        el.classList.remove('saving');
+        if (field === 'status' && d.status !== undefined) window.agridSearch.commitValue(el, d.status);
+        else if (field === 'assigned_user_id' && d.assigned_user_id !== undefined) window.agridSearch.commitValue(el, d.assigned_user_id ?? '');
+        else if (d.values && d.values[field] !== undefined) window.agridSearch.commitValue(el, d.values[field] || '');
+        else window.agridSearch.commitValue(el, chosen);
+        const sel = tr.querySelector('.status-sel');
+        if (sel) {
+          sel.classList.remove('delay-none', 'delay-orange', 'delay-red');
+          sel.classList.add('pill-sel', 'delay-' + (d.delay || 'none'));
+          sel.title = (d.delay ? ('Забавяне: ' + d.days_in_status + ' дни в този статус. ') : '') + statusBaseTitle;
+        }
+        tr.querySelector('[data-out=days]').textContent = d.days_in_status ?? '';
+        tr.querySelector('[data-out=delay]').innerHTML = d.delay ? '<span class="tag delay-' + d.delay + '">' + (d.delay === 'red' ? 'червено' : 'оранжево') + '</span>' : '';
+        tr.querySelector('[data-out=res]').innerHTML = d.residence_days === null ? '' : '<span class="res-' + d.residence_band + '">' + d.residence_days + '</span>';
+        el.classList.add('saved'); setTimeout(() => el.classList.remove('saved'), 1200);
+        if (el.dataset.kind) recolor(el);
+        const oldBody = tr.closest('tbody');
+        GRID_CFG.query = searchInput ? searchInput.value : '';
+        const n = window.agridSearch.regroup(wrap, GRID_CFG, tr);
+        if (shownEl) shownEl.textContent = n;
+        refresh();
+        updateColBar();
+        if (tr.classList.contains('filter-miss')) {
+          say('Записано. Редът е скрит от активния филтър.', 'ok');
+        } else if (tr.classList.contains('search-miss')) {
+          say('Записано. Редът не отговаря на търсенето.', 'ok');
+        } else {
+          if (tr.closest('tbody') !== oldBody) {
+            tr.classList.remove('row-moved');
+            void tr.offsetWidth;
+            tr.classList.add('row-moved');
+            setTimeout(() => tr.classList.remove('row-moved'), 1500);
+          }
+          say('Записано.', 'ok');
+        }
+      } catch (err) {
+        fail('Няма връзка със сървъра. Не е записано.', null);
       }
-      el.classList.remove('saving');
-      if (field === 'status' && d.status !== undefined) window.agridSearch.commitValue(el, d.status);
-      else if (field === 'assigned_user_id' && d.assigned_user_id !== undefined) window.agridSearch.commitValue(el, d.assigned_user_id ?? '');
-      else if (d.values && d.values[field] !== undefined) window.agridSearch.commitValue(el, d.values[field] || '');
-      else window.agridSearch.commitValue(el, el.value);
-      const sel = tr.querySelector('.status-sel');
-      if (sel) sel.className = 'cell status-sel pill-sel delay-' + (d.delay || 'none');
-      tr.querySelector('[data-out=days]').textContent = d.days_in_status ?? '';
-      tr.querySelector('[data-out=delay]').innerHTML = d.delay ? '<span class="tag delay-' + d.delay + '">' + (d.delay === 'red' ? 'червено' : 'оранжево') + '</span>' : '';
-      tr.querySelector('[data-out=res]').innerHTML = d.residence_days === null ? '' : '<span class="res-' + d.residence_band + '">' + d.residence_days + '</span>';
-      el.classList.add('saved'); setTimeout(() => el.classList.remove('saved'), 1200);
-      if (el.dataset.kind) recolor(el);
-      GRID_CFG.query = searchInput ? searchInput.value : '';
-      const n = window.agridSearch.regroup(wrap, GRID_CFG, tr);
-      if (shownEl) shownEl.textContent = n;
-      say('Записано.', 'ok');
-    } catch (err) {
-      fail('Няма връзка със сървъра. Не е записано.', null);
-    }
+    });
+    saveQueues.set(el, run.catch(() => {}));
   });
 })();
 </script>

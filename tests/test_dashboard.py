@@ -227,3 +227,22 @@ def test_dashboard_permit_card_and_visa_type_in_reports_and_mails(client, app):
     with app.app_context():
         for kind in ("delays", "movement", "residence"):
             assert "<th>Тип виза</th>" in mailer.build(c, kind)[1], kind
+
+
+def test_calendar_includes_filed_date_event_and_filter(client, app):
+    eid, pid, cid, case_id = _setup_case(client, app)
+    monday, sunday = reports.week_bounds(date.today())
+    rows = [_rows(filed_date=monday.isoformat(), arrival_date=sunday.isoformat())]
+    evs = reports.events(rows, monday, sunday)
+    assert [e["field"] for e in evs] == ["filed_date", "arrival_date"]
+    assert [e["label"] for e in reports.events(rows, monday, sunday, ["filed_date"])] == ["Дата на входиране"]
+
+    c = _db(app)
+    c.execute("UPDATE candidate SET filed_date=? WHERE id=?", (monday.isoformat(), cid))
+    c.commit()
+    html = client.get("/").get_data(as_text=True)
+    assert 'value="filed_date"' in html and "Дата на входиране" in html
+    assert "cal-card ev-filed_date" in html
+    filtered = client.get("/?kind=filed_date").get_data(as_text=True)
+    assert "cal-card ev-filed_date" in filtered
+    assert "cal-card ev-filed_date" not in client.get("/?kind=arrival_date").get_data(as_text=True)

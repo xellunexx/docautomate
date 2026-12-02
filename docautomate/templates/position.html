@@ -13,12 +13,22 @@
 </form>
 {% endif %}
 {{ error_box(errors) }}
+{% set primary_fields = ('title', 'nkpd') %}
 {% set text_fields = ('obosnovka', 'obosnovka_ext', 'dh_purpose', 'dh_duties', 'dh_responsibilities', 'dh_rights', 'dh_requirements', 'dh_conditions') %}
 <form method="post" id="pos-form">
   <div class="grid-form">
-    {% for f in fields if f.name not in text_fields %}{{ field(f, values, errors) }}{% endfor %}
+    {% for f in fields if f.name in primary_fields %}{{ field(f, values, errors) }}{% endfor %}
+    <details class="field wide extra-fields" id="pos-extra">
+      <summary data-help="pos-extra" title="Показва допълнителните полета на длъжността: заплата, преводи, клас професии, място на работа, пряко подчинение (по подразбиране е Управителя)">Още полета за длъжността <span class="muted">(заплата, преводи, клас професии, място на работа, пряко подчинение)</span></summary>
+      <div class="grid-form inner">
+        {% for f in fields if f.name not in primary_fields and f.name not in text_fields %}{{ field(f, values, errors) }}{% endfor %}
+      </div>
+    </details>
     <div class="form-actions"><button class="btn primary" data-help="save" title="Записва длъжността и текстовете ѝ. Влизат в документите на всички работници на тази длъжност, генерирани след това">Запиши длъжността</button></div>
   </div>
+  <details class="panel extra-fields" id="pos-texts">
+    <summary data-help="pos-texts" title="Отваря текстовете и AI черновите за обосновка и длъжностна характеристика (ДХ)">Текст на обосновката и длъжностната характеристика (ДХ)
+      {% if row %}<span class="muted">{% if (row.obosnovka or '').strip() %} · обосновка: има{% endif %}{% if (row.dh_duties or '').strip() %} · ДХ: има{% endif %}</span>{% endif %}</summary>
   <section class="panel" id="ai-panel">
     <h2>Текст на обосновката и длъжностната характеристика (ДХ)</h2>
     <ol class="help">
@@ -53,7 +63,11 @@
     {% for f in fields if f.name in text_fields %}{{ field(f, values, errors) }}{% endfor %}
     <div class="form-actions"><button class="btn primary" data-help="save" title="Записва длъжността и текстовете ѝ. Влизат в документите на всички работници на тази длъжност, генерирани след това">Запиши длъжността</button></div>
   </div>
+  </details>
 </form>
+<script>
+if (location.hash === '#ai-panel') { const d = document.getElementById('pos-texts'); if (d) d.open = true; }
+</script>
 <script>
 (function () {
   const form = document.getElementById('pos-form'), out = document.getElementById('ai-out');

@@ -587,6 +587,14 @@ END;
             " WHERE p.id=candidate.position_id), '') WHERE position_id IS NOT NULL AND workplace_address=''")
 
 
+# Default consulting-agency contact details (Заявление: contact phone and email).
+AGENCY_DEFAULTS = {
+    "agency.phone": "0877018860",
+    "agency.email": "staffconsulting.uz@gmail.com",
+    "agency.notification_email": "staffconsulting.uz@gmail.com",
+}
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
     _migrate(conn)
@@ -601,6 +609,27 @@ def init_db(conn: sqlite3.Connection) -> None:
             " VALUES (?,?,?,?,?,?)",
             (iso3, name, official, ru_gen, ru_instr, ",".join(aliases)),
         )
+    # One time (client, 03.12.2026): shorten Nepal's official name to „Република Непал“ / „Republic of Nepal“.
+    if not step_done(conn, "nepal_short_official_name_2026_12"):
+        npl = conn.execute("SELECT id, aliases FROM country WHERE iso3='NPL'").fetchone()
+        if npl:
+            alias_list = [a.strip() for a in (npl["aliases"] or "").split(",") if a.strip()]
+            if "федерална демократична република непал" not in [a.lower() for a in alias_list]:
+                alias_list.append("федерална демократична република непал")
+            conn.execute(
+                "UPDATE country SET name_official='Република Непал',"
+                " name_ru_gen='Республики Непал', name_ru_instr='Республикой Непал',"
+                " name_en='Republic of Nepal', aliases=? WHERE id=?",
+                (",".join(alias_list), npl["id"]),
+            )
+    # Default agency contact phone and email (fill when missing, and align existing databases once).
+    for k, v in AGENCY_DEFAULTS.items():
+        conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?,?)", (k, v))
+        conn.execute("UPDATE settings SET value=? WHERE key=? AND trim(value)=''", (v, k))
+    if not step_done(conn, "agency_contact_defaults_2026_12"):
+        for k, v in AGENCY_DEFAULTS.items():
+            conn.execute("INSERT INTO settings (key, value) VALUES (?,?)"
+                         " ON CONFLICT(key) DO UPDATE SET value=excluded.value", (k, v))
     for name, ground, period, ext, sort in DEFAULT_CASE_TYPES:
         conn.execute(
             "INSERT OR IGNORE INTO case_type (name, legal_ground, residence_period, is_extension, sort_order)"
