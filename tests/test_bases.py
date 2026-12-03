@@ -159,9 +159,9 @@ def test_new_case_takes_employer_position_and_visa_from_worker(client, app):
     c.commit()
     ext = c.execute("SELECT id FROM case_type WHERE is_extension=1").fetchone()[0]
     html = client.get(f"/cases/new?candidate_id={cid}").data.decode()
-    assert re.search(rf'<option value="{eid}"\s+selected', html)
-    assert re.search(rf'<option value="{pid}"[^>]*selected', html)
-    assert re.search(rf'<option value="{ext}"\s+selected', html)
+    # opened from the worker's page the employer and position are the profile's, fixed (client, 03.12.2026)
+    assert f'name="employer_id" value="{eid}"' in html and f'name="position_id" value="{pid}"' in html
+    assert re.search(rf'<option value="{ext}"\s+selected', html), "the case type still follows the visa type"
 
 
 def test_old_database_is_migrated(tmp_path):

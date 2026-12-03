@@ -1562,6 +1562,16 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         d = get_db()
         row = _one('SELECT * FROM "case" WHERE id=?', case_id) if case_id else None
         copy_id = request.args.get("copy", type=int)
+        # Opened from a worker's page („+ Нов случай за работника“, „Копирай като нов случай“): the case is for THAT
+        # worker, with the employer and position of the profile, and nothing on the form can switch them. Client,
+        # 03.12.2026: the quick search of the worker list selects the first match while typing, and a case meant for
+        # № 1345 was saved for the first worker of the list.
+        locked = None
+        if not row and request.args.get("candidate_id", type=int):
+            locked = _one("SELECT ca.id, ca.ref_no, ca.name_cyr, ca.name_lat, ca.passport_no, ca.employer_id,"
+                          " ca.position_id, e.name AS employer, p.title AS position FROM candidate ca"
+                          " LEFT JOIN employer e ON e.id=ca.employer_id LEFT JOIN position p ON p.id=ca.position_id"
+                          " WHERE ca.id=?", request.args.get("candidate_id", type=int))
         if row:
             values = dict(row)
         elif copy_id:
@@ -1587,6 +1597,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                     " ORDER BY sort_order LIMIT 1", (w["visa_type"],) * 3).fetchone()
                 if ct and w["visa_type"]:
                     values["case_type_id"] = ct["id"]
+        if locked:
+            values.update(candidate_id=locked["id"], employer_id=locked["employer_id"], position_id=locked["position_id"])
         errors = {}
         if request.method == "POST":
             try:
@@ -1595,6 +1607,12 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 for k in CASE_LINKS:
                     v = request.form.get(k, "").strip()
                     links[k] = int(v) if v.isdigit() else None
+                if locked:   # the profile decides, whatever the browser sent
+                    if not locked["employer_id"]:
+                        raise forms.FormError({"Работодател": "Работодател: изберете работодател в профила на "
+                                                              "работника, после отворете случая оттам отново."})
+                    links.update(candidate_id=locked["id"], employer_id=locked["employer_id"],
+                                 position_id=locked["position_id"])
                 missing = [lbl for k, lbl in (("candidate_id", "Работник"), ("employer_id", "Работодател"),
                                               ("case_type_id", "Вид случай")) if not links[k]]
                 if missing:
@@ -1604,6 +1622,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                     if not p or p["employer_id"] != links["employer_id"]:
                         raise forms.FormError({"position_id": "Длъжността не е на избрания работодател."})
                 data.update(links)
+                msg = "Случаят е записан."
                 if row:
                     _update("case", case_id, data)
                 else:
@@ -1612,14 +1631,21 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                     case_id = _insert("case", data)
                     ct = d.execute("SELECT * FROM case_type WHERE id=?", (links["case_type_id"],)).fetchone()
                     if ct and case_pipeline.family_of(ct) == pipeline.FAMILY_SM:
-                        case_pipeline.ensure_progress(d, case_id)
+                        case_pipeline.ensure_progress(d, case_id)   # Стаф Мениджмънт: the stage lives in the case
                         d.commit()
-                flash("Случаят е записан.", "ok")
+                    elif set_status(links["candidate_id"], "Нов"):
+                        # client, 03.12.2026: a new case starts the worker's process again (written to the status
+                        # history under this person, so the Airtable read keeps it)
+                        msg += " Работникът е в статус „Нов“."
+                flash(msg, "ok")
                 return redirect(url_for("case_view", case_id=case_id))
             except forms.FormError as exc:
                 errors, values = exc.errors, {**values, **request.form.to_dict()}
+                if locked:
+                    values.update(candidate_id=locked["id"], employer_id=locked["employer_id"],
+                                  position_id=locked["position_id"])
         return render_template(
-            "case_edit.html", row=row, values=values, errors=errors, fields=forms.CASE, copy_id=copy_id,
+            "case_edit.html", row=row, values=values, errors=errors, fields=forms.CASE, copy_id=copy_id, locked=locked,
             candidates=d.execute("SELECT id, name_cyr, name_lat, passport_no FROM candidate ORDER BY name_cyr").fetchall(),
             employers=d.execute("SELECT id, name FROM employer ORDER BY name").fetchall(),
             positions=d.execute("SELECT id, employer_id, title, nkpd FROM position ORDER BY title").fetchall(),

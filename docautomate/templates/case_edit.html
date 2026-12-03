@@ -4,7 +4,8 @@
 {% block body %}
 <p class="crumbs"><a href="{{ url_for('cases') }}">Случаи</a> /</p>
 <h1>{{ 'Редакция на случай' if row else ('Нов случай – копие на случай №' ~ copy_id if copy_id else 'Нов случай') }}</h1>
-{% if copy_id and not row %}<p class="intro">Условията са копирани от случай №{{ copy_id }} (без № на договора и входящия номер). Изберете работника, за удължаване сменете „Вид случай“, проверете полетата и натиснете „Запиши случая“. Старият случай и документите му не се променят.</p>
+{% if locked %}<p class="intro">Нов случай за <b>№ {{ locked.ref_no }} {{ locked.name_cyr or locked.name_lat }}</b>{{ ' – условията са копирани от случай №' ~ copy_id ~ ' (без № на договора и входящия номер)' if copy_id }}. Работникът, работодателят и длъжността са от профила му и не се сменят тук. Изберете „Вид случай“, проверете условията и натиснете „Запиши случая“. След запис работникът минава в статус „Нов“ (при вид „Стаф Мениджмънт – …“ етапът се води в самия случай).</p>
+{% elif copy_id and not row %}<p class="intro">Условията са копирани от случай №{{ copy_id }} (без № на договора и входящия номер). Изберете работника, за удължаване сменете „Вид случай“, проверете полетата и натиснете „Запиши случая“. Старият случай и документите му не се променят.</p>
 {% elif row %}<p class="intro">Промените влизат в документите при следващото генериране. Вече генерираните документи не се променят. Внимание: „Генерирай документи“ в профила на работника сменя работодателя и длъжността тук с тези от профила.</p>
 {% else %}<p class="intro">Изберете работник, работодател и вид случай (задължителни), попълнете условията и натиснете „Запиши случая“. Документите се генерират от страницата на случая или от профила на работника.</p>{% endif %}
 {{ error_box(errors) }}
@@ -12,6 +13,25 @@
   <fieldset class="wide">
     <legend>Кой, при кого, какъв случай</legend>
     <div class="grid-form inner">
+      {% if locked %}
+      <div class="field">
+        <label>Работник</label>
+        <input type="hidden" name="candidate_id" value="{{ locked.id }}">
+        <p><a href="{{ url_for('candidate', cid=locked.id) }}" title="Отваря профила на работника">№ {{ locked.ref_no }} {{ locked.name_cyr or locked.name_lat }}</a>{{ ' · ' ~ locked.passport_no if locked.passport_no }}</p>
+        <p class="help">Случаят е за този работник – отворен е от профила му.</p>
+      </div>
+      <div class="field {{ 'has-error' if errors.get('Работодател') }}">
+        <label>Работодател</label>
+        <input type="hidden" name="employer_id" value="{{ locked.employer_id or '' }}">
+        {% if locked.employer %}<p>{{ locked.employer }}</p><p class="help">От профила на работника. Сменя се в профила.</p>
+        {% else %}<p><span class="tag warn" title="Без работодател случаят не се записва">няма</span> – изберете работодател в профила на <a href="{{ url_for('candidate', cid=locked.id) }}" title="Отваря профила на работника">работника</a>, после отворете случая оттам отново.</p>{% endif %}
+      </div>
+      <div class="field">
+        <label>Длъжност</label>
+        <input type="hidden" name="position_id" value="{{ locked.position_id or '' }}">
+        <p>{{ locked.position or '—' }}</p><p class="help">От профила на работника. Без длъжност обосновката и ДХ не се генерират.</p>
+      </div>
+      {% else %}
       <div class="field {{ 'has-error' if errors.get('Работник') }}">
         <label for="f-candidate">Работник <span class="req">*</span></label>
         <input id="cand-search" placeholder="Търси: име или паспорт…" autocomplete="off" aria-label="Търси работник в списъка по име или паспорт" data-help="cand-search" title="Пишете и първото съвпадение се избира в списъка отдолу">
@@ -37,6 +57,7 @@
         </select>
         {% if errors.get('position_id') %}<p class="err">{{ errors.position_id }}</p>{% else %}<p class="help">Показват се само длъжностите на избрания работодател. Без длъжност обосновката и ДХ не се генерират, а длъжността и НКПД в другите документи остават празни.</p>{% endif %}
       </div>
+      {% endif %}
       <div class="field {{ 'has-error' if errors.get('Вид случай') }}">
         <label for="f-ctype">Вид случай <span class="req">*</span></label>
         <select id="f-ctype" name="case_type_id" required data-help="ctype" title="Определя кои бланки се генерират. Задължително">
@@ -64,6 +85,7 @@
 {% block scripts %}
 <script>
 (function () {
+  // opened from a worker's page the worker, employer and position are fixed: there are no lists to wire
   const emp = document.getElementById('f-employer'), pos = document.getElementById('f-position');
   function filter() {
     for (const o of pos.options) {
@@ -73,10 +95,10 @@
       if (!show && o.selected) pos.value = '';
     }
   }
-  emp.addEventListener('change', filter); filter();
+  if (emp && pos) { emp.addEventListener('change', filter); filter(); }
   // quick search in the candidate list
   const search = document.getElementById('cand-search'), sel = document.getElementById('f-candidate');
-  search.addEventListener('input', () => {
+  if (search && sel) search.addEventListener('input', () => {
     const q = search.value.toLowerCase();
     let first = null;
     for (const o of sel.options) {
