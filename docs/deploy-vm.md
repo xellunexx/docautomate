@@ -72,7 +72,9 @@ Restart=on-failure
 ```
 
 `TZ=Europe/Sofia`: the server clock is UTC, but the program counts days, delays, „today“ and the e-mail send
-hour in Bulgarian time, and SQLite's `localtime` stamps (history, status history) follow `TZ` too.
+hour in Bulgarian time, and SQLite's `localtime` stamps (history, status history) follow `TZ` too. A command run
+by hand (`python -m docautomate.set_workplace`, `sm_import`, `sm_seed` …) gets the same zone: importing the
+package sets `TZ=Europe/Sofia` when it is unset (`docautomate/__init__.py`); a `TZ` that is set wins.
 
 `/etc/systemd/system/docautomate-synchro.service`:
 
