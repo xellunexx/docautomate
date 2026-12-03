@@ -808,7 +808,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         d = get_db()
         w = _one("SELECT ca.*, co.iso3 FROM candidate ca LEFT JOIN country co ON co.id=ca.citizenship_id"
                  " WHERE ca.id=?", cid)
-        plan = {"error": "", "case_type": None, "case_id": None, "templates": []}
+        plan = {"error": "", "case_type": None, "case_id": None, "templates": [],
+                "stale_workplace": _stale_workplace(w["workplace_address"], w["employer_id"])}
         if not w["visa_type"]:
             plan["error"] = "Изберете „Тип виза“ в профила. Той определя кои бланки се генерират."
             return plan
@@ -1247,12 +1248,13 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         d = get_db()
         row = _one("SELECT * FROM employer WHERE id=?", eid) if eid else None
         values, errors = (dict(row) if row else {"rep_role": "управител"}), {}
-        addresses = [r["address"] for r in d.execute(
+        # (address, the text the row was loaded with): the second tells an edited address from a new one
+        addresses = [(r["address"], r["address"]) for r in d.execute(
             "SELECT address FROM employer_address WHERE employer_id=? ORDER BY sort_order, id", (eid or 0,))]
         if request.method == "POST":
+            rows = _address_rows(request.form)
             new_addresses = []
-            for a in request.form.getlist("addresses"):
-                a = re.sub(r"\s+", " ", a).strip()
+            for a, _orig in rows:
                 if a and a not in new_addresses:
                     new_addresses.append(a)
             try:
@@ -1263,14 +1265,17 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 else:
                     eid = _insert("employer", data)
                 _save_addresses(eid, new_addresses)
+                moved = _follow_address_edits(eid, rows, new_addresses) if row else 0
                 new_files = [f for f in request.files.getlist("company_files") if f and f.filename]
                 if new_files:
                     _save_uploads("employer", eid, "company", new_files)
-                flash("Работодателят е записан.", "ok")
+                flash("Работодателят е записан." + (f" Поправеният адрес е сменен и при {moved} "
+                                                    f"{'работник' if moved == 1 else 'работници'}." if moved else ""),
+                      "ok")
                 return redirect(url_for("employer", eid=eid))
             except forms.FormError as exc:
                 errors, values = exc.errors, {**values, **request.form.to_dict()}
-                addresses = new_addresses
+                addresses = [r for r in rows if r[0] or r[1]]
         positions = d.execute("SELECT * FROM position WHERE employer_id=? ORDER BY title", (eid or 0,)).fetchall()
         workers = d.execute("SELECT id, ref_no, name_cyr, name_lat, visa_type FROM candidate WHERE employer_id=?"
                             " ORDER BY name_cyr", (eid or 0,)).fetchall()
@@ -1280,12 +1285,53 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                                files=_attachments("employer", eid) if eid else {})
 
     def _save_addresses(eid, new_addresses):
-        """Replace the employer's address list. Workers keep the text of the address they already have."""
+        """Replace the employer's address list. An edited address is carried into the workers by
+        _follow_address_edits; a removed one stays with its workers (flagged before generating)."""
         d = get_db()
         d.execute("DELETE FROM employer_address WHERE employer_id=?", (eid,))
         for i, a in enumerate(new_addresses):
             d.execute("INSERT INTO employer_address (employer_id, address, sort_order) VALUES (?,?,?)", (eid, a, i))
         d.commit()
+
+    def _address_rows(form):
+        """(address, text the row was loaded with) for each address row of the employer form, spaces normalised.
+        A form without the originals (a page opened before they existed) gives empty originals: nothing is then
+        taken for an edit, which is how saving behaved before."""
+        news = [_one_line(a) for a in form.getlist("addresses")]
+        origs = [_one_line(a) for a in form.getlist("addresses_orig")]
+        if len(origs) != len(news):
+            origs = [""] * len(news)
+        return list(zip(news, origs))
+
+    def _one_line(text):
+        return re.sub(r"\s+", " ", text or "").strip()
+
+    def _follow_address_edits(eid, rows, new_addresses) -> int:
+        """Client, 03.12.2026: a worker stores the TEXT of the address chosen from the employer's list, so after the
+        employer's address was corrected the workers who had chosen it kept the old text and their documents went
+        out with it. An address whose row now holds other text (and whose old text is no longer in the list) is an
+        edit: every worker of this employer with the old text gets the new one, through _update, so „История на
+        промените“ shows it under the person who saved the employer. Returns how many workers changed."""
+        kept = set(new_addresses)
+        edits = {orig: new for new, orig in rows if orig and new and new != orig and orig not in kept}
+        if not edits:
+            return 0
+        moves = [(w["id"], edits[_one_line(w["workplace_address"])]) for w in get_db().execute(
+            "SELECT id, workplace_address FROM candidate WHERE employer_id=?", (eid,))
+            if _one_line(w["workplace_address"]) in edits]
+        for wid, new in moves:
+            _update("candidate", wid, {"workplace_address": new})
+        return len(moves)
+
+    def _stale_workplace(addr, employer_id) -> str:
+        """The worker's chosen work address when the employer no longer lists it, else ''. It still goes into the
+        documents (it is what was chosen), so the documents panel says so before „Генерирай документи“."""
+        addr = _one_line(addr)
+        if not addr or not employer_id:
+            return ""
+        known = {_one_line(r["address"]) for r in get_db().execute(
+            "SELECT address FROM employer_address WHERE employer_id=?", (employer_id,))}
+        return "" if addr in known else addr
 
     # ------------------------------------------------------------ attachments
     def _attachments(owner_type, owner_id):
@@ -1669,8 +1715,10 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 "employers": d.execute("SELECT id, name FROM employer ORDER BY name").fetchall(),
                 "date_fields": [(k, dict(sched.DATE_FIELDS).get(k, k)) for k in case_pipeline.DATE_FIELDS],
             }
+        cand_addr = d.execute("SELECT workplace_address FROM candidate WHERE id=?", (c["candidate_id"],)).fetchone()
         return render_template("case_view.html", c=c, tpls=tpls, gens=gens, files=files,
-                               pdf=render.converter_name(), sm=sm, salary_info=salary_info)
+                               pdf=render.converter_name(), sm=sm, salary_info=salary_info,
+                               stale_workplace=_stale_workplace(cand_addr["workplace_address"], c["employer_id"]))
 
     @app.post("/cases/<int:case_id>/next-step")
     def sm_next_step(case_id):

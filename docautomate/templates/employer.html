@@ -14,7 +14,8 @@
   <div class="field wide" id="addr-field">
     <label>Адрес на месторабота (ако е различен от седалището)</label>
     <div id="addr-list">
-      {% for a in (addresses or ['']) %}<div class="addr-row"><input name="addresses" value="{{ a }}" aria-label="Адрес на месторабота" data-help="addr" title="Адрес на обект, където се работи реално">
+      {# each row keeps the text it was loaded with, so an edited address follows into the workers who had it #}
+      {% for a, orig in (addresses or [('', '')]) %}<div class="addr-row"><input name="addresses" value="{{ a }}" aria-label="Адрес на месторабота" data-help="addr" title="Адрес на обект, където се работи реално. Поправка на текста се прилага и при работниците, които имат този адрес"><input type="hidden" name="addresses_orig" value="{{ orig }}">
         <button type="button" class="btn link danger addr-del" data-help="addr-del" title="Маха този адрес при запис. Работник, който вече го има, го запазва, докато не му изберете друг">махни</button></div>{% endfor %}
     </div>
     <button type="button" class="btn" id="addr-add" data-help="addr-add" title="Добавя още един ред за адрес на месторабота">+ Още адрес</button>
@@ -72,7 +73,7 @@
   list.querySelectorAll('.addr-row').forEach(wire);
   document.getElementById('addr-add').addEventListener('click', function () {
     const row = list.firstElementChild.cloneNode(true);
-    row.querySelector('input').value = '';
+    row.querySelectorAll('input').forEach(function (i) { i.value = ''; });   // a new address: no original text
     list.appendChild(row); wire(row); row.querySelector('input').focus();
   });
 })();

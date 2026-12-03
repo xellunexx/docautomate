@@ -85,6 +85,20 @@ def test_inline_status_change_regroups_and_reverts_on_error(client, app, tmp_pat
 
 
 @needs_node
+def test_employer_address_rows_keep_their_original_text(client, app, tmp_path):
+    """„+ Още адрес“ adds an empty row (no original text); „махни“ drops the whole row."""
+    from test_app import _employer, _id_from
+    eid = _id_from(client.post("/employers/new", data={**_employer("ОБЕКТИ ЕООД"), "addresses": ["Обект А", "Обект Б"]}))
+    page = tmp_path / "employer.html"
+    page.write_text(client.get(f"/employers/{eid}").get_data(as_text=True), encoding="utf-8")
+    os.environ["EMPLOYER_HTML"] = str(page)
+    try:
+        assert "all passed" in run_js("employer_addr.mjs")
+    finally:
+        os.environ.pop("EMPLOYER_HTML", None)
+
+
+@needs_node
 def test_mobile_nav_drawer_and_table_card_labels(client, app, tmp_path):
     """Mobile menu toggle opens/closes the drawer and Escape dismisses it; table.list cells get data-label."""
     from pathlib import Path as P

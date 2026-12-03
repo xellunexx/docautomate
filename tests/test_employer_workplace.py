@@ -85,6 +85,119 @@ def test_an_address_removed_at_the_employer_stays_with_the_worker_until_changed(
     assert "не е от адресите на избрания работодател" in r.get_data(as_text=True)    # a new foreign address: no
 
 
+def _addr(app, cid):
+    return _db(app).execute("SELECT workplace_address FROM candidate WHERE id=?", (cid,)).fetchone()[0]
+
+
+def _uzb_id(app):
+    return _db(app).execute("SELECT id FROM country WHERE iso3='UZB'").fetchone()[0]
+
+
+def test_an_edited_employer_address_follows_into_the_workers_who_had_it(client, app):
+    """Client, 03.12.2026 (Стаф Мениджмънт): the employer's address was edited to add „корпус „D““, but the
+    workers who had chosen it earlier kept the old text, so their Обосновка, ДХ, Заявление and contracts went out
+    without it. Now an edited address follows into every worker of THAT employer who had the old text, and the
+    change is written to the history under the person who saved the employer."""
+    from test_app import _employer, _id_from
+    old, new = "гр. София, Обект А", "гр. София, Обект А, корпус „D“"
+    eid = _id_from(client.post("/employers/new", data={**_employer("ОБЕКТИ ЕООД"), "addresses": [old, "Обект Б"]}))
+    other = _id_from(client.post("/employers/new", data={**_employer("ДРУГО ЕООД", eik="200000777"),
+                                                          "addresses": [old]}))
+    uzb = _uzb_id(app)
+
+    def worker(emp, addr, passport):
+        return _id_from(client.post("/candidates/new", data={
+            **WORKER, "passport_no": passport, "citizenship_id": str(uzb), "employer_id": str(emp),
+            "workplace_address": addr}))
+    a, b, c = worker(eid, old, "XX0000001"), worker(eid, "Обект Б", "XX0000002"), worker(other, old, "XX0000003")
+    page = client.get(f"/employers/{eid}").get_data(as_text=True)
+    assert f'name="addresses_orig" value="{old}"' in page, "each address row remembers the text it was loaded with"
+
+    # a rejected save keeps which row was which, so the corrected save still carries the edit
+    r = client.post(f"/employers/{eid}", data={**_employer("ОБЕКТИ ЕООД", email="not-an-email"),
+                                                "addresses": [new, "Обект Б"], "addresses_orig": [old, "Обект Б"]})
+    html = r.get_data(as_text=True)
+    assert r.status_code == 200 and f'value="{new}"' in html and f'name="addresses_orig" value="{old}"' in html
+    assert _addr(app, a) == old, "nothing changes while the employer form has errors"
+
+    r = client.post(f"/employers/{eid}", data={**_employer("ОБЕКТИ ЕООД"), "addresses": [new, "Обект Б"],
+                                                "addresses_orig": [old, "Обект Б"]})
+    assert r.status_code == 302
+    assert (_addr(app, a), _addr(app, b), _addr(app, c)) == (new, "Обект Б", old), \
+        "only this employer's workers with the old text follow; the other employer's worker keeps it"
+    h = _db(app).execute("SELECT user_id, old_value, new_value FROM audit_log WHERE entity='candidate' AND entity_id=?"
+                         " AND field='workplace_address' ORDER BY id DESC LIMIT 1", (a,)).fetchone()
+    assert (h["old_value"], h["new_value"]) == (old, new) and h["user_id"] is not None
+    assert "вече не е в адресите на работодателя" not in client.get(f"/candidates/{a}").get_data(as_text=True)
+
+
+STALE = "вече не е в адресите на работодателя, а излиза в документите"
+
+
+def test_a_worker_address_the_employer_no_longer_has_is_flagged_before_generating(client, app):
+    """A removed address stays with the worker (see the test above it), but it must not go into the documents
+    unnoticed: the documents panel of the worker and of the case say so before „Генерирай документи“."""
+    from test_app import _employer, _id_from
+    from test_documents import _worker as doc_worker
+    eid = _id_from(client.post("/employers/new", data={**_employer("ОБЕКТИ ЕООД"), "addresses": ["Обект А", "Обект Б"]}))
+    cid = doc_worker(client, app, eid, "UZB", "3 години", workplace_address="Обект А")
+
+    def docs(url):
+        html = client.get(url).get_data(as_text=True)
+        return html[html.index("Документи за"):]
+    assert STALE not in docs(f"/candidates/{cid}")
+    client.post(f"/employers/{eid}", data={**_employer("ОБЕКТИ ЕООД"), "addresses": ["Обект Б"],
+                                           "addresses_orig": ["Обект Б"]})          # row „Обект А“ removed
+    assert _addr(app, cid) == "Обект А", "a removed address is not taken away from the worker"
+    sec = docs(f"/candidates/{cid}")
+    assert STALE in sec and "„Обект А“" in sec
+    client.post(f"/candidates/{cid}/generate")
+    case_id = _db(app).execute('SELECT id FROM "case" WHERE candidate_id=?', (cid,)).fetchone()[0]
+    assert STALE in docs(f"/cases/{case_id}")
+
+
+def test_the_set_workplace_tool_gives_every_worker_of_one_employer_one_address(client, app, capsys):
+    """`python -m docautomate.set_workplace`: one address for all workers of one employer (by ЕИК), put first in
+    the employer's address list (the old addresses stay as options), written to the history; dry run writes
+    nothing; a second run changes nothing."""
+    from test_app import _employer, _id_from
+    from docautomate import set_workplace
+    target = 'гр. София (1113), р-н Изгрев, "Драган Цанков", 36'
+    eid = _id_from(client.post("/employers/new", data={**_employer("УРАН ЕООД", eik="208000001"),
+                                                        "addresses": ["Склад, корпус „D“"]}))
+    other = _id_from(client.post("/employers/new", data={**_employer("ДРУГО ЕООД", eik="208000002"),
+                                                          "addresses": ["Склад"]}))
+    uzb = _uzb_id(app)
+    ids = []
+    for n, (emp, addr) in enumerate([(eid, "Склад, корпус „D“"), (eid, ""), (other, "Склад")]):
+        ids.append(_id_from(client.post("/candidates/new", data={
+            **WORKER, "passport_no": f"XX000010{n}", "citizenship_id": str(uzb), "employer_id": str(emp),
+            "workplace_address": addr})))
+    conn = _db(app)
+    conn.execute("UPDATE candidate SET workplace_address='Склад' WHERE id=?", (ids[1],))   # a stale copy
+    conn.commit()
+    db = app.config["DATABASE"]
+    args = ["--database", str(db), "--eik", "208000001", "--address", target]
+
+    assert set_workplace.main([*args, "--dry-run"]) == 0
+    assert [_addr(app, i) for i in ids] == ["Склад, корпус „D“", "Склад", "Склад"], "dry run writes nothing"
+    assert "2 работници" in capsys.readouterr().out
+
+    assert set_workplace.main([*args, "--seat", target]) == 0
+    assert [_addr(app, i) for i in ids] == [target, target, "Склад"], "the other employer is not touched"
+    conn = _db(app)
+    assert [r[0] for r in conn.execute("SELECT address FROM employer_address WHERE employer_id=?"
+                                       " ORDER BY sort_order, id", (eid,))] == [target, "Склад, корпус „D“"]
+    assert conn.execute("SELECT address FROM employer WHERE id=?", (eid,)).fetchone()[0] == target
+    h = conn.execute("SELECT user_id, username, old_value, new_value FROM audit_log WHERE entity='candidate'"
+                     " AND entity_id=? AND field='workplace_address' ORDER BY id DESC LIMIT 1", (ids[1],)).fetchone()
+    assert h["user_id"] is None and h["username"] == set_workplace.TOOL_USER and (h["old_value"], h["new_value"]) \
+        == ("Склад", target)
+    capsys.readouterr()
+    assert set_workplace.main(args) == 0 and "0 работници" in capsys.readouterr().out, "a second run changes nothing"
+    assert set_workplace.main(["--database", str(db), "--eik", "999", "--address", target]) == 2   # unknown ЕИК
+
+
 def test_an_inactive_responsible_user_stays_until_changed(client, app):
     """Bug found in the UI-text audit: a deactivated user was missing from the list, so saving the
     profile's График cleared the worker's Отговорник."""

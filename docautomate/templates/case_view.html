@@ -107,6 +107,7 @@
     </form>
   </div>
   <p class="help">Бланките идват от вида случай „{{ c.ctype }}“ и страната на произход. Списъкът се сменя в меню Бланки.</p>
+  {% if stale_workplace %}<p class="flash warn">Адрес на месторабота „{{ stale_workplace }}“ вече не е в адресите на работодателя, а излиза в документите. Изберете адрес в <a href="{{ url_for('candidate', cid=c.candidate_id) }}" title="Отваря профила на работника, където се избира адресът на месторабота">профила на работника</a> или го върнете при <a href="{{ url_for('employer', eid=c.employer_id) }}" title="Отваря работодателя и адресите му на месторабота">работодателя</a>.</p>{% endif %}
   {% if not pdf %}<p class="flash error">На сървъра няма програма за PDF. Ще се направят само Word файлове.</p>{% endif %}
   {% if tpls %}
   <ul class="tpl-list">
