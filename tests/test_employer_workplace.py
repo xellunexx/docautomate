@@ -17,6 +17,29 @@ def test_workplace_falls_back_from_worker_to_position_to_employer_to_seat():
     assert _ctx()["position"]["workplace"] == "гр. София, ул. Седалище 1", "no workplace anywhere: the seat"
 
 
+def test_english_place_of_work_is_the_seat_english_when_the_work_is_at_the_seat():
+    """Client, 03.12.2026 (Стаф Мениджмънт): the place of work became the seat. The English contract and the
+    Invitation Letter then wrote the same address twice in two forms: the seat in the English the staff typed,
+    the place of work as a transliteration. When the place of work IS the seat, its English is the seat's English."""
+    from docautomate import grammar
+    seat = 'гр. София (1113), р-н Изгрев, "Драган Цанков", 36'
+    en = 'Sofia (1113), Izgrev district, "Dragan Tsankov" 36'
+    ctx = _ctx(cand={"workplace_address": seat}, emp={"address": seat, "address_en": en})
+    assert ctx["position"]["workplace_en"] == en == ctx["employer"]["address_en"]
+    # the same address with other spaces/punctuation is still the seat
+    same = 'гр.София (1113),  р-н Изгрев, „Драган Цанков“ 36'
+    assert _ctx(cand={"workplace_address": same}, emp={"address": seat, "address_en": en})["position"]["workplace_en"] == en
+    # no workplace anywhere: the documents use the seat, so its English too
+    assert _ctx(emp={"address": seat, "address_en": en})["position"]["workplace_en"] == en
+    # another place: transliterated, as before
+    other = "гр. Пловдив, цех 2"
+    assert _ctx(cand={"workplace_address": other}, emp={"address": seat, "address_en": en})["position"]["workplace_en"] \
+        == grammar.translit_bg(other)
+    # the seat without an English form: the transliteration of the seat, as before
+    assert _ctx(cand={"workplace_address": seat}, emp={"address": seat})["position"]["workplace_en"] \
+        == grammar.translit_bg(seat)
+
+
 def test_employer_workplace_placeholder():
     assert _ctx(emp={"workplace": "гр. Пловдив, цех 2"})["employer"]["workplace"] == "гр. Пловдив, цех 2"
     assert _ctx()["employer"]["workplace"] == "гр. София, ул. Седалище 1"

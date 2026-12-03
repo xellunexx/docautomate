@@ -6,6 +6,7 @@ context builder must produce exactly these keys, and a test checks that.
 from __future__ import annotations
 
 import datetime as _dt
+import re
 import sqlite3
 
 from . import case_pipeline, grammar
@@ -102,7 +103,8 @@ PLACEHOLDERS: dict[str, tuple[str, str]] = {
     "position.title": ("Длъжност", "Общ работник"),
     "position.title_ru": ("Длъжност на руски (ако няма – българската)", "Подсобный рабочий"),
     "position.title_en": ("EN: длъжност на английски (при длъжността)", "General worker"),
-    "position.workplace_en": ("EN: място на работа на латиница", "gr. Sofia, ul. Rabotna 5"),
+    "position.workplace_en": ("EN: място на работа (ако е седалището – седалището на английски, иначе на латиница)",
+                              "gr. Sofia, ul. Rabotna 5"),
     "employer.name_en": ("EN: име на фирмата на латиница", "PRIMER OOD"),
     "employer.address_en": ("EN: седалище на латиница", "gr. Sofia, ul. Primerna 1"),
     "employer.rep_name_en": ("EN: МОЛ на латиница", "Georgi Ivanov Petrov"),
@@ -413,7 +415,10 @@ def assemble(cand: dict, emp: dict, pos: dict, case: dict, ctype: dict,
 
     def norm(d):
         return {k: (v if isinstance(v, (bool, list)) else _v(v)) for k, v in d.items()}
-    position["workplace_en"] = grammar.translit_bg(position["workplace"])
+    # work done at the seat: one address, so one English form – the seat's (typed by staff, else transliterated);
+    # any other place of work is transliterated
+    position["workplace_en"] = (employer["address_en"] if _same_address(position["workplace"], employer["address"])
+                                else grammar.translit_bg(position["workplace"]))
 
     return {
         "candidate": norm(candidate),
@@ -425,6 +430,13 @@ def assemble(cand: dict, emp: dict, pos: dict, case: dict, ctype: dict,
         "today": today.strftime("%d.%m.%Y"),
         "housing_workers": [candidate["names"]] if candidate["names"] else [],
     }
+
+
+def _same_address(a, b) -> bool:
+    """Two non-empty address texts that differ only in spaces, punctuation, quote style or case."""
+    def key(s):
+        return re.sub(r"[\W_]+", "", str(s or "").casefold())
+    return bool(key(a)) and key(a) == key(b)
 
 
 def flatten(ctx: dict, prefix: str = "") -> dict:
