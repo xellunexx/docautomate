@@ -81,19 +81,18 @@ PERMIT_STATUS = "Получено разрешение"
 
 
 def permits(rows, start: date, end: date, today: date | None = None) -> dict:
-    """Табло card „Получено разрешение“: the workers now in that status (longest since the permit first, with
-    their delay colour) and how many permits were received inside [start, end] by the permit date."""
+    """Табло card „Получено разрешение“: the permits received inside [start, end] (both included) by the permit
+    date, whatever the worker's status is now, earliest first, with days since the permit and the delay colour.
+    Client, 03.12.2026: the card used to list everyone still in that status, so a week's period showed October."""
     today = today or date.today()
-    now = []
+    out = []
     for r in rows:
-        if r["status"] != PERMIT_STATUS:
-            continue
         d = sched._day(r["permit_date"])
-        now.append({"r": r, "date": d, "days": (today - d).days if d else None,
-                    "delay": sched.addition_info(r, today)["delay"]})
-    now.sort(key=lambda x: (x["days"] is None, -(x["days"] or 0), x["r"]["ref_no"] or 0))
-    in_period = sum(1 for r in rows if (d := sched._day(r["permit_date"])) and start <= d <= end)
-    return {"now": now, "in_period": in_period}
+        if not d or not start <= d <= end:
+            continue
+        out.append({"r": r, "date": d, "days": (today - d).days, "delay": sched.addition_info(r, today)["delay"]})
+    out.sort(key=lambda x: (x["date"], x["r"]["ref_no"] or 0))
+    return {"rows": out}
 
 
 def by_status(rows) -> list[tuple[str, int]]:

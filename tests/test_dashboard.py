@@ -195,16 +195,18 @@ def test_mail_links_default_to_the_public_address(app, monkeypatch):
     assert mailer.settings(conn)["base_url"] == "http://127.0.0.1:5000"       # office PC: as before
 
 
-def test_permit_card_counts_the_workers_in_status_and_the_permits_of_the_period():
+def test_permit_card_shows_the_permits_received_in_the_period():
+    """Client, 03.12.2026: the period was this week (30.11–06.12) but the card listed permits from October – it
+    showed everyone still in status „Получено разрешение“. The card is the permits received inside От–До."""
     today = date(2026, 11, 26)
-    rows = [_rows(ref_no=1, status="Получено разрешение", permit_date="2026-11-24"),   # in status, in period
-            _rows(ref_no=2, status="Получено разрешение", permit_date="2026-09-01"),   # in status, long ago
-            _rows(ref_no=3, status="Получено разрешение"),                             # in status, no date
-            _rows(ref_no=4, status="Интервю за виза", permit_date="2026-11-23")]       # moved on, in period
+    rows = [_rows(ref_no=1, status="Получено разрешение", permit_date="2026-11-24"),   # in the period, waiting
+            _rows(ref_no=2, status="Получено разрешение", permit_date="2026-09-01"),   # long ago: not this period
+            _rows(ref_no=3, status="Получено разрешение"),                             # no date: in no period
+            _rows(ref_no=4, status="Интервю за виза", permit_date="2026-11-23"),       # in the period, moved on
+            _rows(ref_no=5, status="Получено разрешение", permit_date="2026-11-30")]   # after the period
     out = reports.permits(rows, date(2026, 11, 23), date(2026, 11, 29), today)
-    assert [x["r"]["ref_no"] for x in out["now"]] == [2, 1, 3]      # longest since the permit first
-    assert out["now"][0]["days"] == 86 and out["now"][2]["days"] is None
-    assert out["in_period"] == 2
+    assert [x["r"]["ref_no"] for x in out["rows"]] == [4, 1], "only the period; the earliest permit first"
+    assert [x["days"] for x in out["rows"]] == [3, 2]
 
 
 def test_dashboard_permit_card_and_visa_type_in_reports_and_mails(client, app):
@@ -217,9 +219,14 @@ def test_dashboard_permit_card_and_visa_type_in_reports_and_mails(client, app):
               ((date.today() - timedelta(days=70)).isoformat(), monday.isoformat(),
                (date.today() + timedelta(days=30)).isoformat(), cid))
     c.commit()
+    def permit_card(page):
+        card = page[page.index('data-help="kpi-permits"'):]
+        return card[:card.index("</details>")]
     html = client.get("/").data.decode()
-    assert 'data-help="kpi-permits"' in html and "1</b><span>получено разрешение" in html
-    assert "0 получени в периода" in html and '<td class="num">70</td>' in html
+    # the default period is this week: a permit from 70 days ago is not in the card (client, 03.12.2026);
+    # it is still a delay, so the „забавяния“ card keeps it
+    assert "0</b><span>получено разрешение" in html
+    assert "70" not in permit_card(html) and "Няма получени разрешения в този период." in permit_card(html)
     html = client.get("/reports").data.decode()
     assert html.count("<th>Тип виза</th>") == 3 and "<td>3 години</td>" in html   # delays, week, residence
     html = client.get(f"/reports?employer_report={eid}").data.decode()
@@ -227,6 +234,14 @@ def test_dashboard_permit_card_and_visa_type_in_reports_and_mails(client, app):
     with app.app_context():
         for kind in ("delays", "movement", "residence"):
             assert "<th>Тип виза</th>" in mailer.build(c, kind)[1], kind
+    # a permit received this week counts even after the worker moved on; the status column says where they are
+    c.execute("UPDATE candidate SET status='Интервю за виза', permit_date=? WHERE id=?", (monday.isoformat(), cid))
+    c.commit()
+    html = client.get("/").data.decode()
+    assert "1</b><span>получено разрешение" in html and "получени в периода" in html
+    card = permit_card(html)
+    assert "<th>Статус</th>" in card and "<td>Интервю за виза</td>" in card
+    assert f'<td class="num">{(date.today() - monday).days}</td>' in card
 
 
 def test_calendar_includes_filed_date_event_and_filter(client, app):
