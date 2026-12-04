@@ -165,6 +165,83 @@ def test_generated_documents_carry_the_worker_data(client, app):
     assert all("няма текст" in e for e in skipped.values())
 
 
+def _fake_to_pdf(calls):
+    """Stands in for Word->PDF: records which files were converted and writes a small PDF for each."""
+    def to_pdf(files, outdir):
+        calls.extend(Path(f).name for f in files)
+        out = {}
+        for f in files:
+            p = Path(outdir) / (Path(f).stem + ".pdf")
+            p.write_bytes(b"%PDF-1.4 converted")
+            out[f] = p
+        return out
+    return to_pdf
+
+
+def _interview_rows(client, app, cid):
+    r = client.post(f"/candidates/{cid}/interview-docs", follow_redirects=True)
+    c = _db(app)
+    rows = {f["template_name"]: f for f in c.execute(
+        "SELECT f.*, g.folder FROM generated_file f JOIN generation g ON g.id=f.generation_id ORDER BY f.id")}
+    att = [a[0] for a in c.execute(
+        "SELECT original_name FROM attachment WHERE owner_id=? AND category='visa_interview'", (cid,))]
+    c.close()
+    return r.data.decode(), rows, att
+
+
+def test_uzbek_interview_fills_the_visa_form_without_word(client, app, monkeypatch):
+    """„Генерирай документи интервю за виза“ for an Uzbek worker on the 3-year permit: the PDF form is filled
+    straight into the generation folder (no Word file, no Word->PDF) and attached under „Интервю виза“."""
+    calls = []
+    monkeypatch.setattr(render, "to_pdf", _fake_to_pdf(calls))
+    eid = _id_from(client.post("/employers/new", data=_employer("ВИЗА ООД")))
+    cid = _worker(client, app, eid, "UZB", "3 години", name_cyr="Тестов Алибек",
+                  residence_address="гр. София, ул. Жилищна 1")
+    html, rows, att = _interview_rows(client, app, cid)
+    form = rows[VISA_FORM]
+    assert form["pdf_name"] == f"{VISA_FORM} - Тестов Алибек.pdf" and form["docx_name"] == "", dict(form)
+    assert form["error"] == "", form["error"]
+    path = Path(app.config["DATA_DIR"]) / "generated" / form["folder"] / form["pdf_name"]
+    assert path.read_bytes()[:5] == b"%PDF-"
+    import pypdfium2 as pdfium
+    doc = pdfium.PdfDocument(str(path))
+    try:
+        assert len(doc) == 5
+        assert "P-UZB-3 години-2" in doc[0].get_textpage().get_text_range()     # the passport number, Q12
+    finally:
+        doc.close()
+    assert calls and not any(VISA_FORM in n for n in calls), calls      # Word->PDF only for the Word templates
+    assert rows["Декларация за жилище"]["docx_name"] and not rows["Декларация за жилище"]["error"]
+    assert form["pdf_name"] in att and any(a.startswith("Декларация за жилище") for a in att), att
+    assert "прикачени в „Интервю виза“ (2)" in html
+
+
+def test_a_broken_visa_form_is_recorded_for_that_template_only(client, app, monkeypatch):
+    monkeypatch.setattr(render, "to_pdf", _fake_to_pdf([]))
+    (Path(app.config["DATA_DIR"]) / "templates" / "viza-d-zayavlenie-ru.fields.json").unlink()
+    eid = _id_from(client.post("/employers/new", data=_employer("ВИЗА ООД")))
+    cid = _worker(client, app, eid, "UZB", "3 години", residence_address="гр. София, ул. Жилищна 1")
+    html, rows, att = _interview_rows(client, app, cid)
+    form = rows[VISA_FORM]
+    assert not form["pdf_name"] and "картата на полетата" in form["error"], dict(form)
+    decl = rows["Декларация за жилище"]
+    assert decl["pdf_name"] and not decl["error"]                       # the other document is still made
+    assert [a.split(" - ")[0] for a in att] == ["Декларация за жилище"]
+    assert "картата на полетата" in html                                  # and the operator is told
+
+
+def test_visa_form_text_that_does_not_fit_is_flagged(client, app, monkeypatch):
+    monkeypatch.setattr(render, "to_pdf", _fake_to_pdf([]))
+    eid = _id_from(client.post("/employers/new", data=_employer("ВИЗА ООД")))
+    cid = _worker(client, app, eid, "UZB", "3 години", name_lat="TESTOV ALIBEK SAIDABDURAKHMONOVICH UGLI",
+                  residence_address="гр. София, ул. Жилищна 1")
+    html, rows, att = _interview_rows(client, app, cid)
+    form = rows[VISA_FORM]
+    assert form["pdf_name"] and "не се побира" in form["error"], dict(form)   # made, but flagged
+    assert form["pdf_name"] in att
+    assert "не се побира – проверете на ръка" in html
+
+
 def test_seasonal_housing_lists_workers_at_the_same_address(client, app):
     eid = _id_from(client.post("/employers/new", data=_employer("СЕЗОН ООД")))
     a = _worker(client, app, eid, "IND", "3 месеца", residence_address="с. Поле 1", name_cyr="Първи Сезонен")

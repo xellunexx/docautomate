@@ -10,7 +10,8 @@ A master of this kind is a file that ends in .pdf plus a sidecar map <name>.fiel
 page is 1-based; x, y are PDF points from the bottom-left corner (y = the text baseline); width is the room
 on the line (text shrinks down to min_size to fit, and wraps when "lines" > 1). A value that is empty prints
 nothing (no dots): the form stays blank there. "tick_if" draws an X when the value equals the given one;
-"tick" draws a constant X.
+"tick" draws a constant X. Text still wider than its room at min_size is drawn anyway and reported (the
+field's "q" label + „не се побира – проверете на ръка“), so generation can tell the operator to check it.
 
 Rendering: reportlab draws one overlay page per form page with an embedded TrueType font (Cyrillic), then
 pdfium places each overlay page onto the form page as a form XObject. pdfium is not thread-safe: every
@@ -48,7 +49,10 @@ def map_path(template: Path) -> Path:
 
 
 def load_map(template: Path) -> list[dict]:
-    data = json.loads(map_path(template).read_text(encoding="utf-8"))
+    path = map_path(template)
+    if not path.exists():
+        raise RuntimeError(f"Липсва картата на полетата на PDF бланката ({path.name}).")
+    data = json.loads(path.read_text(encoding="utf-8"))
     return data["fields"] if isinstance(data, dict) else data
 
 
@@ -140,16 +144,23 @@ def _wrap(text: str, font: str, width: float, size: float) -> list[str]:
     return lines
 
 
-def _layout(text: str, field: dict, font: str) -> tuple[float, list[str]]:
-    """(size, lines) for a field: one line shrinks to fit; several lines wrap first, then shrink."""
+def layout(text: str, field: dict, font: str) -> tuple[float, list[str], bool]:
+    """(size, lines, fits) for a field: one line shrinks to fit; several lines wrap first, then shrink.
+    fits is False when some line is still wider than the field's room at min_size."""
+    from reportlab.pdfbase.pdfmetrics import stringWidth
     size = float(field.get("size", DEFAULT_SIZE))
     min_size = float(field.get("min_size", DEFAULT_MIN_SIZE))
     width = field.get("width")
     max_lines = int(field.get("lines", 1))
     if not width:
-        return size, [text]
+        return size, [text], True
+
+    def fits(s, lines):
+        return all(stringWidth(line, font, s) <= float(width) + 0.01 for line in lines)
+
     if max_lines <= 1:
-        return fit_size(text, font, width, size, min_size), [text]
+        s = fit_size(text, font, width, size, min_size)
+        return s, [text], fits(s, [text])
     s = size
     while True:
         lines = _wrap(text, font, width, s)
@@ -159,11 +170,18 @@ def _layout(text: str, field: dict, font: str) -> tuple[float, list[str]]:
     if len(lines) > max_lines:          # still too long at the minimum size: keep it on the last line
         lines = lines[:max_lines - 1] + [" ".join(lines[max_lines - 1:])]
         s = min(s, fit_size(lines[-1], font, width, s, min_size))
-    return s, lines
+    return s, lines, fits(s, lines)
 
 
-def _overlay_pdf(sizes: list[tuple[float, float]], fields: list[dict], flat: dict) -> bytes:
-    """One overlay page per form page (blank where nothing is drawn)."""
+def field_label(field: dict) -> str:
+    """How a warning names the field: its "q" (question) label from the map, else page and source."""
+    return str(field.get("q") or field.get("label") or f"стр. {field.get('page')}, {field.get('source', '')}")
+
+
+def _overlay_pdf(sizes: list[tuple[float, float]], fields: list[dict], flat: dict,
+                 warnings: list[str] | None = None) -> bytes:
+    """One overlay page per form page (blank where nothing is drawn). A field whose text does not fit its
+    room is added to `warnings`."""
     from reportlab.pdfgen import canvas
     font = font_name()
     buf = io.BytesIO()
@@ -176,7 +194,9 @@ def _overlay_pdf(sizes: list[tuple[float, float]], fields: list[dict], flat: dic
             text = field_text(f, flat)
             if not text:
                 continue
-            s, lines = _layout(text, f, font)
+            s, lines, ok = layout(text, f, font)
+            if not ok and warnings is not None:
+                warnings.append(f"„{field_label(f)}“: текстът не се побира – проверете на ръка")
             leading = float(f.get("leading", s * 1.2))
             for n, line in enumerate(lines):
                 c.setFont(font, s)
@@ -186,8 +206,9 @@ def _overlay_pdf(sizes: list[tuple[float, float]], fields: list[dict], flat: dic
     return buf.getvalue()
 
 
-def fill_template(template: Path, ctx: dict, out: Path) -> Path:
-    """Write `out`: the PDF form `template` with the values of `ctx` drawn at the places of its map."""
+def fill_template(template: Path, ctx: dict, out: Path) -> tuple[Path, list[str]]:
+    """Write `out`: the PDF form `template` with the values of `ctx` drawn at the places of its map.
+    Returns (out, warnings): one Bulgarian warning per field whose text does not fit its room."""
     import pypdfium2 as pdfium
     import pypdfium2.raw as raw
     fields = load_map(template)
@@ -197,7 +218,8 @@ def fill_template(template: Path, ctx: dict, out: Path) -> Path:
         doc = pdfium.PdfDocument(str(template))
         try:
             sizes = [doc[i].get_size() for i in range(len(doc))]
-            overlay = pdfium.PdfDocument(_overlay_pdf(sizes, fields, flat))
+            warnings: list[str] = []
+            overlay = pdfium.PdfDocument(_overlay_pdf(sizes, fields, flat, warnings))
             try:
                 for i in range(len(doc)):
                     if i + 1 not in pages:
@@ -222,4 +244,4 @@ def fill_template(template: Path, ctx: dict, out: Path) -> Path:
                 overlay.close()
         finally:
             doc.close()
-    return out
+    return out, warnings

@@ -1926,9 +1926,12 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             if pdf_overlay.is_overlay_master(t["filename"]):
                 # a PDF overlay master: the form itself is filled; no Word file, no conversion
                 try:
-                    pdf = pdf_overlay.fill_template(_template_path(t), ctx, folder / f"{base}.pdf")
+                    pdf, overflow = pdf_overlay.fill_template(_template_path(t), ctx, folder / f"{base}.pdf")
+                    warn = "; ".join(overflow)          # made, but text that does not fit is flagged
                     d.execute("INSERT INTO generated_file (generation_id, template_name, pdf_name, docx_name, error)"
-                              " VALUES (?,?,?,?,?)", (gen_id, t["name"], pdf.name, "", ""))
+                              " VALUES (?,?,?,?,?)", (gen_id, t["name"], pdf.name, "", warn))
+                    if warn:
+                        errors.append(f"{t['name']}: {warn}")
                     made_pdf = True
                 except Exception as exc:  # noqa: BLE001 - one bad template must not lose the others
                     errors.append(f"{t['name']}: {exc}")

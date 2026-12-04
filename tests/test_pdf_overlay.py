@@ -170,3 +170,30 @@ def test_templates_page_downloads_the_pdf_and_refuses_a_docx_replacement(client,
     c = connect(Path(app.config["DATABASE"]))
     assert c.execute("SELECT filename FROM doc_template WHERE id=?", (tid,)).fetchone()[0] == "viza-d-zayavlenie-ru.pdf"
     c.close()
+
+
+LONG_PATRONYMIC = "SAIDABDURAKHMONOVICH UGLI"      # 25 characters: does not fit the room of question 2
+
+
+def test_text_that_does_not_fit_is_reported(tmp_path):
+    assert len(LONG_PATRONYMIC) >= 25
+    _, warnings = pdf_overlay.fill_template(FORM, _ctx(name_lat=f"TESTOV ALIBEK {LONG_PATRONYMIC}"),
+                                            tmp_path / "long.pdf")
+    assert len(warnings) == 1 and warnings[0].startswith("„2") and "не се побира" in warnings[0], warnings
+    _, ok = pdf_overlay.fill_template(FORM, _ctx(), tmp_path / "ok.pdf")
+    assert ok == []                                    # a usual name fits: no warning
+
+
+def test_layout_flags_wrapped_text_still_too_long():
+    font = pdf_overlay.font_name()
+    field = {"width": 40, "lines": 2, "size": 9, "min_size": 8}
+    assert pdf_overlay.layout("SHORT", field, font)[2] is True
+    assert pdf_overlay.layout("ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE", field, font)[2] is False
+    assert pdf_overlay.layout("ANY TEXT", {"size": 9}, font)[2] is True          # no width: nothing to fit
+
+
+def test_a_missing_map_is_a_bulgarian_error(tmp_path):
+    lonely = tmp_path / "form.pdf"
+    lonely.write_bytes(FORM.read_bytes())
+    with pytest.raises(RuntimeError, match="картата на полетата"):
+        pdf_overlay.fill_template(lonely, _ctx(), tmp_path / "out.pdf")
