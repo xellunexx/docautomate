@@ -55,3 +55,25 @@ def test_b1_a_value_already_typed_in_an_existing_base_is_kept(lapp):
     assert (s["employee_contribution_pct"], s["vat_pct"]) == ("12.5", "")
     assert conn.execute("SELECT count(*) FROM a3_setting").fetchone()[0] == 2     # nothing else was written
     conn.close()
+
+
+# ---------------------------------------------------------------------------------------- B2 (Q5): employer of record
+
+def test_b2_the_employer_of_record_is_named_as_the_one_who_pays_the_contributions(lapp, staff):
+    """Q5: „този който плаща осигуровките“. The base has no field that says who pays; the default is the worker's
+    employer in the base, the main employer of the worker's case, i.e. the employer on the labour contract, who is
+    the insurer that pays (КСО чл. 5, ал. 1; чл. 6, ал. 3). The pages say so in those words."""
+    from test_help import _in_help_json
+    from test_lease_portal import portal, reserve
+    ns = seed(lapp)
+    a = portal(lapp, ns.ta)
+    reserve(a, ns.ramesh)
+    conn = db(lapp)
+    rid = conn.execute("SELECT id FROM a3_reservation").fetchone()[0]
+    conn.close()
+    for url, control in (("/leasing/settings", "set:employer_of_record_id"),
+                         (f"/leasing/reservations/{rid}", "as:employer_of_record_id")):
+        html = staff.get(url).get_data(as_text=True)
+        assert "Работодател по трудов договор (плаща осигуровките)" in html, url
+        texts = {c["key"]: c["text"] for c in _in_help_json(html)["page"]["controls"]}
+        assert "плаща осигуровките" in texts[control], url

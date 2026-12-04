@@ -22,8 +22,8 @@
 <form method="post" class="panel">
   <h2>Потвърди като назначение</h2>
   <div class="grid-form">
-    <div class="field wide"><label for="a-eor">Работодател по трудов договор</label>
-      <select id="a-eor" name="employer_of_record_id" data-help="as:employer_of_record_id" title="Фирмата, с която работникът има трудов договор при това назначение">
+    <div class="field wide"><label for="a-eor">Работодател по трудов договор (плаща осигуровките)</label>
+      <select id="a-eor" name="employer_of_record_id" data-help="as:employer_of_record_id" title="Фирмата, която има трудовия договор с работника и плаща осигуровките му при това назначение">
         <option value="">— изберете —</option>
         {% for e in employers %}<option value="{{ e.id }}" {{ 'selected' if values.employer_of_record_id|string == e.id|string }}>{{ e.name }}</option>{% endfor %}
       </select></div>
