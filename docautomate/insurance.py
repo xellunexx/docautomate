@@ -14,6 +14,7 @@ import io
 import re
 import smtplib
 import ssl
+import threading
 from datetime import date, datetime
 from email.message import EmailMessage
 
@@ -42,11 +43,30 @@ CREATE TABLE IF NOT EXISTS insurance_request (
     created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 CREATE INDEX IF NOT EXISTS ix_insurance_request_candidate ON insurance_request(candidate_id, state);
+-- one active (sent/marked) request per worker: a second one is refused by the database itself
+CREATE UNIQUE INDEX IF NOT EXISTS ux_insurance_request_active ON insurance_request(candidate_id)
+    WHERE state IN ('sent', 'marked');
 """
 
 # employer card fields the policyholder footer needs, with the name shown when one is missing
 EMPLOYER_NEEDS = (("name", "име"), ("eik", "ЕИК"), ("address", "адрес"), ("rep_name", "представляващ"),
                   ("rep_egn", "ЕГН на представляващия"))
+
+
+# One send/mark per employer at a time in this process: the re-check of who is pending, the SMTP talk and the
+# recording of the rows happen under the lock, so a double-click or two operators cannot mail the insurer twice.
+_LOCKS: dict = {}
+_LOCKS_GUARD = threading.Lock()
+
+
+def employer_lock(employer_id) -> threading.Lock:
+    with _LOCKS_GUARD:
+        return _LOCKS.setdefault(employer_id, threading.Lock())
+
+
+def _one_line(value) -> str:
+    """Header-safe text: line breaks and runs of whitespace become one space."""
+    return " ".join(str(value or "").split())
 
 
 def init(conn) -> None:
@@ -152,7 +172,8 @@ def mail_settings(conn) -> dict:
 
 
 def insurer(s: dict) -> list[str]:
-    return [x.strip() for x in (s.get("insurer_to") or "").split(",") if x.strip()]
+    # commas, semicolons and any whitespace (line breaks included) separate the addresses
+    return [x for x in re.split(r"[,;\s]+", s.get("insurer_to") or "") if x]
 
 
 def blockers(s: dict, group: dict) -> list[str]:
@@ -218,7 +239,7 @@ def _workers(n: int) -> str:
 
 
 def mail_text(employer: dict, rows: list[dict]) -> tuple[str, str]:
-    name = employer.get("name") or ""
+    name = _one_line(employer.get("name"))
     subject = f"Медицинска застраховка – {name} ({_workers(len(rows))})"
     by_start: dict = {}
     for r in rows:
@@ -235,8 +256,8 @@ def mail_text(employer: dict, rows: list[dict]) -> tuple[str, str]:
 
 # ------------------------------------------------------------------ recording and sending
 def _record(conn, rows, employer_id, state, user_id, mail_log_id=None) -> None:
-    for r in rows:
-        conn.execute("INSERT INTO insurance_request (candidate_id, employer_id, interview_date, start_date, end_date,"
+    for r in rows:     # OR IGNORE: the unique index keeps one active request per worker
+        conn.execute("INSERT OR IGNORE INTO insurance_request (candidate_id, employer_id, interview_date, start_date, end_date,"
                      " state, mail_log_id, created_by) VALUES (?,?,?,?,?,?,?,?)",
                      (r["id"], employer_id, r["interview"].isoformat(), r["start"].isoformat(),
                       r["end"].isoformat(), state, mail_log_id, user_id))
@@ -251,7 +272,26 @@ def _user_id(user):
 
 def send(conn, employer_id: int, user=None) -> tuple[bool, str, list[dict]]:
     """Mail the employer's file to the insurer. (ok, error, rows sent). Refuses (no mail, no log) when a
-    blocker is open. Same SMTP rules as mailer.send."""
+    blocker is open. Same SMTP rules as mailer.send. The re-check, the SMTP talk and the recording run under
+    the employer's lock, so overlapping requests mail the insurer once."""
+    with employer_lock(employer_id):
+        return _send_locked(conn, employer_id, user)
+
+
+def _message(s: dict, to: list[str], emp: dict, rows: list[dict]) -> EmailMessage:
+    subject, body = mail_text(emp, rows)
+    msg = EmailMessage()
+    msg["Subject"], msg["From"], msg["To"] = subject, s["mail_from"], ", ".join(to)
+    msg["Cc"] = s["mail_from"]
+    msg["Reply-To"] = s["mail_from"]
+    msg.set_content(body)
+    msg.add_attachment(build_xlsx(emp, rows), maintype="application",
+                       subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet", filename=filename(emp))
+    return msg
+
+
+def _send_locked(conn, employer_id: int, user=None) -> tuple[bool, str, list[dict]]:
+    conn.commit()                      # end any open read so the re-check sees what another request recorded
     group = group_for(conn, employer_id)
     s = mail_settings(conn)
     if group is None:
@@ -261,16 +301,9 @@ def send(conn, employer_id: int, user=None) -> tuple[bool, str, list[dict]]:
         return False, "; ".join(reasons), []
     emp, rows = group["employer"], group["rows"]
     to = insurer(s)
-    subject, body = mail_text(emp, rows)
-    msg = EmailMessage()
-    msg["Subject"], msg["From"], msg["To"] = subject, s["mail_from"], ", ".join(to)
-    msg["Cc"] = s["mail_from"]
-    msg["Reply-To"] = s["mail_from"]
-    msg.set_content(body)
-    msg.add_attachment(build_xlsx(emp, rows), maintype="application",
-                       subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet", filename=filename(emp))
     ok, error = True, ""
     try:
+        msg = _message(s, to, emp, rows)   # a header the library refuses is a failed send, not a crash
         port = int(s.get("smtp_port") or 465)
         if s.get("smtp_security") == "starttls":
             with smtplib.SMTP(s["smtp_host"], port, timeout=30) as smtp:
@@ -283,11 +316,11 @@ def send(conn, employer_id: int, user=None) -> tuple[bool, str, list[dict]]:
                 if s.get("smtp_user"):
                     smtp.login(s["smtp_user"], s.get("smtp_password", ""))
                 smtp.send_message(msg)
-    except Exception as exc:  # network, login, refused recipient…
+    except Exception as exc:  # bad header, network, login, refused recipient…
         ok, error = False, str(exc)[:500]
     log_id = conn.execute("INSERT INTO mail_log (kind, period, recipients, ok, error) VALUES (?,?,?,?,?)",
-                          (KIND, f"{date.today().isoformat()} / {emp['name']}", ", ".join(to + [s["mail_from"]]),
-                           1 if ok else 0, error)).lastrowid
+                          (KIND, f"{date.today().isoformat()} / {_one_line(emp['name'])}",
+                           ", ".join(to + [_one_line(s["mail_from"])]), 1 if ok else 0, error)).lastrowid
     if ok:
         _record(conn, rows, employer_id, "sent", _user_id(user), log_id)
     conn.commit()
@@ -362,13 +395,15 @@ def register(app) -> None:
     def insurance_mark(eid):
         _guard()
         d = get_db()
-        g = group_for(d, eid)
-        if not g or not g["rows"]:
-            flash("Няма работници с дата на интервю за отбелязване.", "error")
-            return redirect(url_for("insurance"))
-        _record(d, g["rows"], eid, "marked", _user_id(auth.current_user()))
-        _audit(g["rows"], lambda r: f"отбелязана като изпратена ръчно: {_bg(r['start'])} – {_bg(r['end'])}")
-        d.commit()
+        with employer_lock(eid):          # cannot race a send of the same employer
+            d.commit()
+            g = group_for(d, eid)
+            if not g or not g["rows"]:
+                flash("Няма работници с дата на интервю за отбелязване.", "error")
+                return redirect(url_for("insurance"))
+            _record(d, g["rows"], eid, "marked", _user_id(auth.current_user()))
+            _audit(g["rows"], lambda r: f"отбелязана като изпратена ръчно: {_bg(r['start'])} – {_bg(r['end'])}")
+            d.commit()
         flash(f"Отбелязано като изпратено: {g['employer']['name']} ({_workers(len(g['rows']))}). "
               "Нищо не е изпратено от програмата.", "ok")
         return redirect(url_for("insurance"))
@@ -389,7 +424,7 @@ def register(app) -> None:
     def insurance_settings():
         _guard()
         d = get_db()
-        value = ", ".join(x.strip() for x in request.form.get("insurer_to", "").split(",") if x.strip())
+        value = ", ".join(insurer({"insurer_to": request.form.get("insurer_to", "")}))
         d.execute("INSERT INTO setting (key, value) VALUES ('insurer_to', ?)"
                   " ON CONFLICT(key) DO UPDATE SET value=excluded.value", (value,))
         d.commit()

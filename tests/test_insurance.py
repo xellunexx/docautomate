@@ -345,6 +345,102 @@ def test_nothing_is_sent_without_the_operator(app):
     assert "Thread" not in src and "start_scheduler" not in src and "before_request" not in src
 
 
+# ------------------------------------------------------------------ review fixes: overlap and header crash
+def test_two_overlapping_sends_for_one_employer_mail_the_insurer_once(app, smtp, monkeypatch):
+    """A double-click (or two operators) must not mail the insurer twice nor record a worker twice."""
+    import threading
+    import time
+    ids = _seed(app)
+    _mail_settings(app)
+    real = FakeSMTP.send_message
+
+    def slow(self, msg):        # the SMTP talk takes a while: the second request arrives meanwhile
+        time.sleep(0.5)
+        real(self, msg)
+    monkeypatch.setattr(FakeSMTP, "send_message", slow)
+    results = []
+
+    def one():
+        conn = _db(app)
+        try:
+            results.append(ins.send(conn, ids["full"]))
+        finally:
+            conn.close()
+    workers = [threading.Thread(target=one) for _ in range(2)]
+    for w in workers:
+        w.start()
+        time.sleep(0.1)
+    for w in workers:
+        w.join(10)
+    assert len(smtp.sent) == 1
+    assert sorted(ok for ok, _, _ in results) == [False, True]
+    conn = _db(app)
+    active = conn.execute("SELECT candidate_id, count(*) FROM insurance_request WHERE state IN ('sent','marked')"
+                          " GROUP BY candidate_id HAVING count(*) > 1").fetchall()
+    assert active == []
+    conn.close()
+
+
+def test_the_database_refuses_a_second_active_request_for_a_worker(app):
+    import sqlite3
+    ids = _seed(app)
+    conn = _db(app)
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO insurance_request (candidate_id, employer_id, interview_date, start_date, end_date,"
+                     " state) VALUES (?,?,?,?,?,'marked')", (ids["sent"], ids["full"], "2026-11-10", "2026-12-10",
+                                                            "2027-06-10"))
+    conn.execute("UPDATE insurance_request SET state='superseded' WHERE candidate_id=?", (ids["sent"],))
+    conn.execute("INSERT INTO insurance_request (candidate_id, employer_id, interview_date, start_date, end_date,"
+                 " state) VALUES (?,?,?,?,?,'sent')", (ids["sent"], ids["full"], "2026-11-10", "2026-12-10",
+                                                       "2027-06-10"))   # superseded rows do not count
+    conn.close()
+
+
+def test_send_buttons_disable_themselves_on_submit(app, client):
+    ids = _seed(app)
+    html = client.get("/insurance").get_data(as_text=True)
+    for action in (f"/insurance/{ids['full']}/send", f"/insurance/{ids['full']}/mark"):
+        form = re.search(r'<form[^>]*action="' + re.escape(action) + r'"[^>]*>', html).group(0)
+        assert "disabled=true" in form.replace(" ", "")
+
+
+def test_line_breaks_in_the_employer_name_or_insurer_address_do_not_break_the_mail(app, client, smtp):
+    ids = _seed(app)
+    _mail_settings(app)
+    conn = _db(app)
+    conn.execute("UPDATE employer SET name=? WHERE id=?", ("Тест Фирма\r\nЕдно", ids["full"]))
+    conn.execute("UPDATE setting SET value=? WHERE key='insurer_to'", ("insurer@test.invalid\nsecond@test.invalid",))
+    conn.commit()
+    conn.close()
+    r = client.post(f"/insurance/{ids['full']}/send")
+    assert r.status_code == 302
+    assert len(smtp.sent) == 1
+    msg = smtp.sent[0]
+    assert "\n" not in msg["Subject"] and "Тест Фирма Едно" in msg["Subject"]
+    assert msg["To"] == "insurer@test.invalid, second@test.invalid"
+    conn = _db(app)
+    assert [x["ok"] for x in conn.execute("SELECT ok FROM mail_log WHERE kind='insurance'")] == [1]
+    conn.close()
+
+
+def test_a_mail_that_cannot_be_built_is_a_logged_failure_not_a_crash(app, client, smtp):
+    ids = _seed(app)
+    _mail_settings(app)
+    conn = _db(app)
+    conn.execute("UPDATE setting SET value=? WHERE key='mail_from'", ("office@test.invalid\nBcc: x@test.invalid",))
+    conn.commit()
+    conn.close()
+    r = client.post(f"/insurance/{ids['full']}/send")
+    assert r.status_code == 302
+    assert "Изпращането не успя" in client.get("/insurance").get_data(as_text=True)
+    assert smtp.sent == []
+    conn = _db(app)
+    log = conn.execute("SELECT ok FROM mail_log WHERE kind='insurance'").fetchall()
+    assert [x["ok"] for x in log] == [0]
+    assert conn.execute("SELECT count(*) FROM insurance_request WHERE state='sent'").fetchone()[0] == 1  # the seed
+    conn.close()
+
+
 # ------------------------------------------------------------------ Стаф Мениджмънт
 @pytest.fixture
 def sm_client(tmp_path, monkeypatch):
