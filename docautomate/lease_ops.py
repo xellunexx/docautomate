@@ -677,6 +677,24 @@ def set_comment_hidden(conn, aid: int, hidden: bool, reason: str = "") -> str:
 
 # ---------------------------------------------------------------- notices (spec 5.1) and the daily job
 
+def delete_refusal(conn, assignment_ids, *, worker: bool = False) -> str:
+    """Why these A2 assignments may not be deleted, or '' (review #1). A leasing assignment with worked hours or
+    invoice lines keeps them: deleting it would lose the hours and leave its invoices without their annex. The
+    trigger a3_keep_worked_assignment refuses the same in the database."""
+    ids = [int(i) for i in assignment_ids]
+    if not ids:
+        return ""
+    marks = ",".join("?" * len(ids))
+    hours = conn.execute(f"SELECT count(*) FROM a3_hours WHERE assignment_id IN ({marks})", ids).fetchone()[0]
+    lines = conn.execute(f"SELECT count(*) FROM a3_invoice_line WHERE assignment_id IN ({marks})", ids).fetchone()[0]
+    if not hours and not lines:
+        return ""
+    what = " и ".join(x for x in ("с отработени часове" if hours else "", "във фактура" if lines else "") if x)
+    who = "Работникът има преотдаване" if worker else "Това разпределение е преотдаване"
+    return (f"{who} {what} – не може да се изтрие: часовете и фактурите се пазят. Прекратете назначението от "
+            "„Преотдаване → Кой къде работи“; ако е въведено по грешка и няма фактура, първо изтрийте часовете му.")
+
+
 def notices(conn, today: date) -> dict:
     """Endings and document expiries inside the notice window, extension requests, disputed hours."""
     n = lease_db.int_setting(conn, "notice_days")

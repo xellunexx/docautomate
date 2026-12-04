@@ -91,6 +91,15 @@ def overlap_ids(rows) -> set[int]:
     return out
 
 
+def _leasing_delete_refusal(conn, aids) -> str:
+    """a3: where leasing is on, an assignment with worked hours or invoice lines is not deleted (review #1)."""
+    from flask import current_app
+    if not current_app.config.get("LEASING"):
+        return ""
+    from . import lease_ops
+    return lease_ops.delete_refusal(conn, aids)
+
+
 def _leasing_overlap(conn, cid: int, start: str, end: str | None, exclude_id: int | None) -> str:
     """a3: where leasing is on (Staff Management), two assignments of one worker may not overlap (spec 5.1):
     the save is refused with the reason. Elsewhere A2's rule stays: allowed and flagged."""
@@ -306,6 +315,10 @@ def register(app) -> None:
     def assignment_delete(aid):
         d = get_db()
         row = _one_or_404("SELECT * FROM a2_assignment WHERE id=?", aid)
+        why = _leasing_delete_refusal(d, [aid])   # a3: hours and invoices of a leasing assignment are kept
+        if why:
+            flash(why, "error")
+            return redirect(url_for("worker_profile", cid=row["candidate_id"]) + "#bulgaria")
         label = auth.record_label("a2_assignment", row)
         d.execute("DELETE FROM a2_assignment WHERE id=?", (aid,))
         auth.log("delete", "a2_assignment", aid, label, "",

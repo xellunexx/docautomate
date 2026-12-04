@@ -287,6 +287,15 @@ CREATE TABLE IF NOT EXISTS a3_notice_sent (
     sent_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
     PRIMARY KEY (kind, ref, due)
 );
+
+-- review #1: an assignment with worked hours or invoice lines is never deleted, whatever path the delete takes (the
+-- A2 page, deleting the worker, a script). The pages refuse first with the reason (lease_ops.delete_refusal).
+CREATE TRIGGER IF NOT EXISTS a3_keep_worked_assignment BEFORE DELETE ON a2_assignment
+WHEN EXISTS (SELECT 1 FROM a3_hours WHERE assignment_id = OLD.id)
+  OR EXISTS (SELECT 1 FROM a3_invoice_line WHERE assignment_id = OLD.id)
+BEGIN
+    SELECT RAISE(ABORT, 'a3: an assignment with worked hours or invoice lines is not deleted');
+END;
 """
 
 # Hour types: key, label. Coefficients are settings (empty until the accountant gives them; spec 5.2, mockup 6).

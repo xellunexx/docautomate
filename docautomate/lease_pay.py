@@ -447,7 +447,13 @@ def invoice_pdf(conn, row) -> bytes:
 def annex_pdf(conn, row) -> bytes:
     """Приложение: hours per worker and day of the month, by hour type (the employer's confirmed report)."""
     types = lease_db.hour_types(conn)
-    aids = [r[0] for r in conn.execute("SELECT DISTINCT assignment_id FROM a3_invoice_line WHERE invoice_id=?", (row["id"],))]
+    inv_lines = conn.execute("SELECT assignment_id, worker, hours FROM a3_invoice_line WHERE invoice_id=? ORDER BY id",
+                             (row["id"],)).fetchall()
+    aids = list(dict.fromkeys(r["assignment_id"] for r in inv_lines if r["assignment_id"] is not None))
+    lost: dict[str, list] = {}       # lines whose assignment was deleted before review #1 closed that path
+    for r in inv_lines:
+        if r["assignment_id"] is None:
+            lost.setdefault(r["worker"], []).append(r["hours"])
     first, last = lease_ops.month_bounds(row["period"])
     asg = {a["id"]: a for a in lease_ops.assignments(conn, date.today(), ids=aids)} if aids else {}
     hrs = lease_ops.hours_of(conn, aids, first, last)
@@ -462,8 +468,10 @@ def annex_pdf(conn, row) -> bytes:
         rows.append([(a["name"] if a else "—") + " – общо", ""] + [_h(p) for p in per])
     title = f"Приложение: отработени часове – {month_label(row['period'])}"
     intro = [f"{row['employer']} · " + (f"фактура № {row['number']}" if row["status"] == "issued" else "проформа")]
-    return _pdf(title, intro, ["Работник", "Ден"] + [t["label"] for t in types], rows,
-                [f"Общо часове: {_h(row['hours'])}"])
+    foot = [f"Общо часове: {_h(row['hours'])}"] + [
+        f"{w}: {_h(lease_calc.total(hs))} ч по фактурата без назначение (изтрито) – часовете по дни не са налични"
+        for w, hs in lost.items()]
+    return _pdf(title, intro, ["Работник", "Ден"] + [t["label"] for t in types], rows, foot)
 
 
 # ---------------------------------------------------------------- reports (spec 5.6)
@@ -481,7 +489,20 @@ def margin_report(conn, months: list[str], today: date) -> dict:
         lines = conn.execute(
             "SELECT l.*, i.employer_id, e.name AS employer FROM a3_invoice_line l JOIN a3_invoice i ON i.id=l.invoice_id"
             " JOIN employer e ON e.id=i.employer_id WHERE i.period=? AND i.status<>'cancelled'", (ym,)).fetchall()
-        asg_worker = {a["id"]: a["candidate_id"] for a in lease_ops.assignments(conn, today, ids={ln["assignment_id"] for ln in lines})} if lines else {}
+        known = {ln["assignment_id"] for ln in lines if ln["assignment_id"] is not None}
+        asg_worker = {a["id"]: a["candidate_id"] for a in lease_ops.assignments(conn, today, ids=known)} if known else {}
+        # a line whose assignment is gone (review #1): its revenue counts, under the line's worker, with no known cost
+        orphans: dict[tuple, list] = {}
+        for ln in lines:
+            if ln["assignment_id"] is None:
+                orphans.setdefault((ln["worker"], ln["employer_id"], ln["employer"]), []).append(ln["amount"])
+        for (wname, eid, ename), amounts in orphans.items():
+            m = lease_calc.margin(lease_calc.total(amounts), [], {})
+            by_worker.setdefault((None, f"{wname} (без назначение)"), []).append(m)
+            by_month.setdefault(ym, []).append(m)
+            by_employer.setdefault((eid, ename), []).append((m.invoice_net, lease_calc.total([])))
+            missing.append(f"{month_label(ym)}: {wname} – {lease_db.fmt_eur(m.invoice_net)} евро по фактура без "
+                           "назначение (изтрито); разходът не е известен")
         for r in pr["rows"]:
             s = r["slip"]
             if s is None:

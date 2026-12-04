@@ -1397,6 +1397,13 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         and the status history keep the record."""
         d = get_db()
         row = _one("SELECT * FROM candidate WHERE id=?", cid)
+        if app.config.get("LEASING"):   # a3: checked before any file is removed; hours and invoices are kept
+            from . import lease_ops
+            why = lease_ops.delete_refusal(d, [r[0] for r in d.execute(
+                "SELECT id FROM a2_assignment WHERE candidate_id=?", (cid,))], worker=True)
+            if why:
+                flash(why, "error")
+                return redirect(url_for("worker_profile", cid=cid))
         label = auth.record_label("candidate", row)
         for c in d.execute('SELECT id FROM "case" WHERE candidate_id=?', (cid,)).fetchall():
             for g_ in d.execute("SELECT folder FROM generation WHERE case_id=?", (c["id"],)).fetchall():
