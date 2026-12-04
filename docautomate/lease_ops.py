@@ -340,8 +340,32 @@ def check_hours(conn, a: dict, cells: dict, *, staff: bool, reason: str) -> list
     return sorted(set(errors))
 
 
+def save_hours(conn, batch, *, staff: bool, reason: str, source: str, who=None, named: bool = False
+               ) -> tuple[int, list[str]]:
+    """The one way hours are saved (staff grid, Excel import, employer): check and write as one writer.
+
+    batch: [(assignment, cells)]. The write lock (lease_reserve.begin, BEGIN IMMEDIATE) is taken before the check, so
+    an invoice approval – also one writer – waits until this save is committed and then sees the new hours (its own
+    gate refuses changed hours), or, approved first, is seen by the check here (re-review of lane L1, item 1).
+    Refused: (0, errors), nothing written and the lock released. Done: (days changed, []); the caller commits."""
+    lease_reserve.begin(conn)
+    try:
+        errors = []
+        for a, cells in batch:
+            errors += [f"{a['name']}: {e}" if named else e
+                       for e in check_hours(conn, a, cells, staff=staff, reason=reason)]
+        if errors:
+            conn.rollback()
+            return 0, errors
+        return sum(write_hours(conn, a, cells, source=source, who=who, reason=reason) for a, cells in batch), []
+    except Exception:
+        conn.rollback()
+        raise
+
+
 def write_hours(conn, a: dict, cells: dict, *, source: str, who=None, reason: str = "") -> int:
-    """Write checked cells; one journal line per changed day (with the reason when the day was locked)."""
+    """Write checked cells; one journal line per changed day (with the reason when the day was locked). Pages save
+    through save_hours, which checks and writes under the write lock."""
     types = lease_db.hour_types(conn)
     by_day: dict[date, dict] = {}
     for (day, typ), h in cells.items():

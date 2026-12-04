@@ -641,9 +641,8 @@ def hours_grid(aid):
         types = lease_db.hour_types(db)
         cells, errors = lease_ops.cells_from_form(request.form, a, ym, types)
         if not errors:
-            errors = lease_ops.check_hours(db, a, cells, staff=False, reason="")
+            n, errors = lease_ops.save_hours(db, [(a, cells)], staff=False, reason="", source="employer", who=who())
         if not errors:
-            n = lease_ops.write_hours(db, a, cells, source="employer", who=who())
             _notice(f"Записано: {n} дни." if n else "Нищо не е променено.")
             db.commit()
             return redirect(url_for(".hours_grid", aid=aid, m=ym))

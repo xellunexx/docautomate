@@ -348,3 +348,75 @@ def test_the_help_says_what_the_review_fixes_changed(lapp, staff):
     assert "интервалите нямат значение" in helped(f"/leasing/contracts/{ns.ca}")          # fix 7: one position match
     portal_help = _in_help_json(portal(lapp, ns.ta).get("/naem/fakturi").get_data(as_text=True))["page"]
     assert "данните на фактурата" in " ".join(c["text"] for c in portal_help["controls"])   # fix 4: the PDF holds data
+
+
+# ---------------------------------------------------------------------------------------- re-review: hours, write lock
+
+@pytest.mark.parametrize("route", ["staff grid", "excel import", "employer"])
+def test_r1_an_approval_landing_between_the_check_and_the_write_never_gets_hours_into_its_month(
+        lapp, staff, monkeypatch, route):
+    import io
+
+    from openpyxl import load_workbook
+
+    from docautomate import lease_db, lease_ops, lease_pay
+    from test_lease_ops import grid_form
+    ns = seed(lapp)
+    if route == "employer":                     # the employer edits days it has not confirmed; the month counts as
+        rates(lapp)                             # accepted after the deadline (Q7 on, deadline already past)
+        conn = db(lapp)
+        lease_db.set_setting(conn, "unconfirmed_hours_accepted", "on")
+        lease_db.set_setting(conn, "hours_confirm_days", "0")
+        conn.commit()
+        conn.close()
+        aid, first, _last = month_of_work(lapp, ns)
+        r = staff.post("/leasing/invoices/new", data={"client": str(ns.a), "m": ym(first)})
+        iid = int(r.headers["Location"].rstrip("/").rsplit("/", 1)[1])
+        a = portal(lapp, ns.ta)
+    else:                                       # staff change a confirmed month with a reason
+        aid, iid, first, a = invoiced(lapp, staff, ns, approve=False, issue=False)
+    day = first
+    real_check, seen = lease_ops.check_hours, []
+
+    def check_then_someone_approves(conn, a_, cells, *, staff, reason):
+        errors = real_check(conn, a_, cells, staff=staff, reason=reason)
+        if not seen and (reason or not staff):  # the route's own check (the import's pre-check has no reason)
+            other = db(lapp)
+            other.execute("PRAGMA busy_timeout = 200")
+            try:
+                refusal = lease_pay.approve(other, iid, TODAY)
+                if refusal:
+                    other.rollback()
+                else:
+                    other.commit()
+                seen.append(refusal or "approved")
+            except sqlite3.OperationalError as exc:              # the hours save holds the write lock
+                seen.append(str(exc))
+            other.close()
+        return errors
+
+    monkeypatch.setattr(lease_ops, "check_hours", check_then_someone_approves)
+    if route == "staff grid":
+        staff.post(f"/leasing/hours/{aid}", data={**grid_form(staff, day, regular="6"), "reason": "поправка"})
+    elif route == "excel import":
+        wb = load_workbook(io.BytesIO(staff.get(f"/leasing/hours/template?client={ns.a}&m={ym(first)}").data))
+        next(row for row in wb.active.iter_rows(min_row=4) if row[3].value in (day, day.strftime("%d.%m.%Y"))
+             or str(row[3].value).startswith(day.isoformat()))[4].value = 6
+        buf = io.BytesIO()
+        wb.save(buf)
+        staff.post("/leasing/hours/import", data={"client": str(ns.a), "m": ym(first), "reason": "поправка",
+                                                  "file": (io.BytesIO(buf.getvalue()), "chasove.xlsx")},
+                   content_type="multipart/form-data")
+    else:
+        a.post(f"/naem/chasove/{aid}", data=grid_form(a, day, regular="6"))
+    conn = db(lapp)
+    status = conn.execute("SELECT status FROM a3_invoice WHERE id=?", (iid,)).fetchone()[0]
+    live = conn.execute("SELECT hours FROM a3_hours WHERE assignment_id=? AND day=? AND hour_type='regular'",
+                        (aid, day.isoformat())).fetchone()
+    frozen = conn.execute("SELECT hours FROM a3_invoice_hours WHERE invoice_id=? AND day=? AND hour_type='regular'",
+                          (iid, day.isoformat())).fetchone()
+    conn.close()
+    assert seen, f"{route}: the route never reached its check"
+    assert not (status == "approved" and (live and live[0]) != (frozen and frozen[0])), \
+        f"{route}: hours written into a month approved in between ({seen[0]})"
+    assert "locked" in seen[0] and status == "proforma" and live[0] == "6"    # the approval waits for the save

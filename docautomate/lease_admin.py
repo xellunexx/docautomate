@@ -870,9 +870,8 @@ def hours_grid(aid):
     if request.method == "POST":
         cells, errors = lease_ops.cells_from_form(request.form, a, ym, lease_db.hour_types(db))
         if not errors:
-            errors = lease_ops.check_hours(db, a, cells, staff=True, reason=reason)
+            n, errors = lease_ops.save_hours(db, [(a, cells)], staff=True, reason=reason, source="admin")
         if not errors:
-            n = lease_ops.write_hours(db, a, cells, source="admin", reason=reason)
             db.commit()
             flash(f"Записано: {n} дни." if n else "Нищо не е променено.", "ok")
             return redirect(url_for(".hours_grid", aid=aid, m=ym))
@@ -912,14 +911,13 @@ def hours_import():
         return back
     by_aid, errors = lease_ops.read_import(db, client, ym, data, today)
     mine = {a["id"]: a for a in lease_ops.assignments(db, today, client_id=client, leasing_only=True)}
+    n = 0
     if not errors:
-        for aid, cells in by_aid.items():
-            errors += [f"{mine[aid]['name']}: {e}" for e in
-                       lease_ops.check_hours(db, mine[aid], cells, staff=True, reason=reason)]
+        n, errors = lease_ops.save_hours(db, [(mine[aid], cells) for aid, cells in by_aid.items()], staff=True,
+                                         reason=reason, source="import", named=True)
     if errors:
         flash("Нищо не е записано. " + "; ".join(errors[:12]) + (" …" if len(errors) > 12 else ""), "error")
         return back
-    n = sum(lease_ops.write_hours(db, mine[aid], cells, source="import", reason=reason) for aid, cells in by_aid.items())
     db.commit()
     flash(f"Внесено от Excel: {n} дни с промени.", "ok")
     return back
