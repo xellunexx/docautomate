@@ -195,6 +195,7 @@ def invoice_input(conn, client_id: int, ym: str, today: date) -> tuple[list, lis
     asg = lease_ops.assignments(conn, today, client_id=client_id, leasing_only=True, overlapping=(first, last))
     hrs = lease_ops.hours_of(conn, [a["id"] for a in asg], first, last)
     coefs = {t["key"]: t.get("bill_coef", "") for t in lease_db.hour_types(conn)}
+    names = labels(conn)
     lines, aids, problems = [], [], []
     for a in asg:
         rates = _contract_rates(conn, a["contract_id"])
@@ -209,6 +210,11 @@ def invoice_input(conn, client_id: int, ym: str, today: date) -> tuple[list, lis
             agreed = regular if t == "regular" else rates.get((a["position_title"], t), "")
             if not agreed and not regular:
                 problems.append(f"{a['name']}: няма ставка за фактуриране ({a['position_title'] or 'без длъжност'})")
+                continue
+            if t != "regular" and not agreed and not coefs.get(t):
+                # review #3: never bill these hours at the regular rate by default (payroll refuses the same)
+                problems.append(f"{a['name']}: „{names.get(t, t)}“ – няма договорена ставка или коефициент за "
+                                "фактуриране (Настройки → видове часове)")
                 continue
             lines.append(lease_calc.InvoiceLineIn(a["name"], a["position_title"], t, lease_calc.total(per[t]),
                                                   agreed or None, regular or None, coefs.get(t) or None))

@@ -127,3 +127,36 @@ def test_2_a_month_with_only_a_pro_forma_stays_open_to_a_change_with_a_reason(la
     r = staff.post(f"/leasing/hours/{aid}", data={**grid_form(staff, day, regular="6", overtime="4"),
                                                    "reason": "грешка в отчета"})
     assert r.status_code == 302                                              # confirmed, not invoiced: reason enough
+
+
+# ---------------------------------------------------------------------------------------- 3: billing coefficient
+
+def test_3_overtime_without_an_agreed_rate_or_a_billing_coefficient_stops_the_pro_forma(lapp, staff):
+    import json
+
+    from docautomate import lease_db
+    ns = seed(lapp)
+    rates(lapp)
+    conn = db(lapp)
+    types = lease_db.hour_types(conn)
+    for t in types:
+        if t["key"] == "overtime":
+            t["bill_coef"] = ""                       # the accountant has not given it yet
+    lease_db.set_setting(conn, "hour_types", json.dumps(types, ensure_ascii=False))
+    conn.commit()
+    aid, first, _last = month_of_work(lapp, ns)
+    conn.execute("UPDATE a3_assignment SET contract_id=? WHERE assignment_id=?", (ns.ca, aid))  # as confirmation sets it
+    conn.commit()
+    page = staff.post("/leasing/invoices/new", data={"client": str(ns.a), "m": ym(first)},
+                      follow_redirects=True).get_data(as_text=True)
+    assert "Извънредни" in page and "няма договорена ставка или коефициент за фактуриране" in page
+    assert conn.execute("SELECT count(*) FROM a3_invoice").fetchone()[0] == 0     # no pro forma at the regular rate
+    # an overtime rate agreed in the contract is enough without a coefficient
+    conn.execute("INSERT INTO a3_contract_rate (contract_id, position, hour_type, rate) VALUES (?, 'Готвач', 'overtime',"
+                 " '16.00')", (ns.ca,))
+    conn.commit()
+    assert staff.post("/leasing/invoices/new", data={"client": str(ns.a), "m": ym(first)}).status_code == 302
+    assert [tuple(r) for r in conn.execute("SELECT hour_type, rate, amount, fallback FROM a3_invoice_line ORDER BY id")] == [
+        ("regular", "10.00", "800.00", 0), ("overtime", "16.00", "64.00", 0)]
+    conn.close()
+
