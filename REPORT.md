@@ -299,3 +299,160 @@ Artifacts in that gitignored demo folder: `profile-17.html`, `profile-29.html`, 
 - `demo-data/` is gitignored and was not committed.
 - `pytest-a2-final.log` is a local verification artifact and is not to be committed.
 - No server was left running by the demonstration; HTML was rendered through Flask’s test client.
+
+
+## L1 report — Staff Management worker leasing (employer portal + operations)
+
+Lane L1, branch `sm/leasing`, worktree `C:\lab\docautomate\wt-leasing`, base `15780d1`. Built in three stages,
+portal first; each stage committed apart. Not pushed, not deployed. Design and the acceptance checklist with a
+status per line: `docs/leasing.md`. The arithmetic contract: `docs/lease-calc.md`. One line per slice with how it
+was measured: `PROGRESS.md`. Current state for whoever continues: `HANDOFF.md`.
+
+### Blockers
+
+None. Nothing was written under `BLOCKED` in `HANDOFF.md`. Lane L2 was not running (operator note); this lane
+built the three L2 files itself at the start of Stage 3 (`lease_calc.py`, `tests/test_lease_calc.py`,
+`docs/lease-calc.md`), on this branch, as its own commit.
+
+### Commits per stage
+
+| Stage | Commit | One line |
+|---|---|---|
+| design | `4ad1615` | Leasing design: decisions, tables, derived statuses, security rules, acceptance checklist |
+| 1 | `423a66d` | Leasing base: a3 tables and settings, the worker-data adapter, derived statuses, reservations |
+| 1 | `3362cbc` | Leasing for staff (/leasing): clients, contracts with rates, links, portal profiles, approval |
+| 1 | `dfbf0df` | Employer portal (/naem): link + e-mail code, catalogue cards/table, reservations |
+| 1 | `8788ef8` | Leasing Stage 1 record: CHANGELOG, progress log, handoff |
+| 2 | `e2f9869` | Leasing Stage 2 logic: assignments, hours, confirmations, ratings, extensions, daily notices |
+| 2 | `0113603` | Leasing Stage 2 pages: board, hours, ratings for staff; „Работници при нас“ and hours in the portal |
+| 2 | `b3c7dec` | Leasing Stage 2 record: CHANGELOG, design status, progress log, handoff |
+| 3 | `87163a3` | lease_calc: payroll, invoice and margin arithmetic in Decimal (lane L2 job, done by L1) |
+| 3 | `b465156` | Leasing Stage 3 logic: payroll, deductions and costs, invoices, payments, PDFs, reports |
+| 3 | `f3ba03f` | Leasing Stage 3 pages: payroll, deductions, invoices, reports for staff; „Фактури“ in the portal |
+| 3 | (last commit) | Leasing Stage 3 record and the L1 report: CHANGELOG, design status, progress log, handoff, REPORT.md |
+
+### Tests before and after
+
+| When | Full suite (`.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider`) |
+|---|---|
+| Baseline at `15780d1` | 321 passed, 3 skipped (14:53) |
+| After Stage 1 | 359 passed, 3 skipped (18:43) |
+| After Stage 2 | 378 passed, 3 skipped (15:41) |
+| After Stage 3 | 410 passed, 3 skipped (16:01) |
+
+New test files: `tests/test_lease_status.py`, `test_lease_source.py`, `test_lease_portal.py`, `test_lease_help.py`
+(Stage 1), `test_lease_ops.py` (Stage 2, 19), `test_lease_calc.py` (23) and `test_lease_pay.py` (9) (Stage 3),
+plus one new test in `tests/test_portal.py`. Mutation checks (each gate broken on purpose, one at a time, with the
+test that guards it run against the break): Stage 1 8/8 caught, Stage 2 7/7, Stage 3 12/12; the tree was restored
+after each run. The console of every full run, the baseline included, shows a few „Windows fatal exception
+0x800706be/0x800706ba“ lines from the existing Word/LibreOffice PDF tests; they do not fail any test.
+
+### Acceptance checklist (docs/leasing.md §7, 61 lines from the spec)
+
+56 done, 1 done in code, 2 partly, 2 not needed; none not done. The lines that are not plainly „done“:
+
+| Line | Status | Why |
+|---|---|---|
+| A14 (pulled: names, birth date, citizenship, gender…) | done in code | the PC copy of the base has no citizenship and no gender filled, so the demo cards say „Свободен/а“ and show no country |
+| A15 (documents status and validity) | partly | documents stage and the residence date („валидни до“) are shown; the base keeps no separate expiry for visa D and the work permit |
+| A41 (notice before a visa or permit expires) | partly | notices watch the assignment end and the residence date only, for the same reason |
+| A18, A19 (sync hourly, by API/Excel/link) | not needed | D1: one database read live through `lease_source.py`, no sync job — question Q1 |
+
+### Shared files touched and why (additive)
+
+| File | Stage | What and why |
+|---|---|---|
+| `docautomate/app.py` | 1 | register the two leasing blueprints and create the a3 tables, only where leasing is on (`lease_db.enabled()`, the Staff Management instance) |
+| `docautomate/auth.py` | 1 | the portal's endpoints (`lease_portal.*`) pass the staff login check (the portal has its own link + code + cookie); a3 entity labels join „История на промените“ |
+| `docautomate/help.py` | 1 | load the leasing help pages; list a page only where its endpoints are served (leasing pages not in Стаф Консултинг) |
+| `docautomate/portal.py` | 1 | the main instance passes `/naem` (and only the portal's own cookie) to the Staff Management instance, whatever the chooser cookie says |
+| `docautomate/templates/base.html` | 1 | the „Преотдаване“ menu item with its notice count and `lease.css`, only where leasing is on |
+| `docautomate/mailer.py` | 1, 2 | `send` split into `deliver` + `sender_ready` (leasing mails employers, not only super users; same mail_log); `JOBS` so the daily leasing notices run in the existing once-a-minute loop |
+| `docautomate/profiles.py` | 2 | the A2 assignment form refuses an overlapping assignment where leasing is on (spec 5.1); in Стаф Консултинг A2's rule „allowed and flagged“ stays |
+| `requirements.txt` | 2 | `openpyxl` to read the filled Excel hours template (`xlsxwriter` only writes) — the only new dependency |
+| `tests/test_portal.py` | 1 | one new test: `/naem` through the main instance with only the portal cookie passing (no existing test changed) |
+| `CHANGELOG.md` | 1–3 | one entry per stage |
+| `REPORT.md` | 3 | this section |
+
+Not touched: `db.py`, `static/style.css`, any other shared file. Stage 3 touched no shared file besides
+`CHANGELOG.md` and `REPORT.md`.
+
+### Existing tests changed
+
+None of the program's existing tests was changed. Within this lane's own files, the Stage 1 settings test takes
+its form from a helper (`settings_form` in `tests/test_lease_portal.py`) because Stages 2 and 3 add settings the
+form must post; its assertions are unchanged.
+
+### Where the pages differ from the mockups
+
+Rendered on a copy of the PC's `data-stafconsult` database: `demo-data/stage1/`, `stage2/`, `stage3/`
+(gitignored), each page saved beside its mockup name (`mockup-1-…` to `mockup-7-…`).
+
+- All portal pages: amounts and rates say „евро“ where the mockups say „EUR“ (the word the program already uses:
+  the default currency in `app.py` `CASE_DEFAULTS`);
+  a „?“ help button and a notice banner after an action (reserved, confirmed) that the mockups do not show.
+- Mockups 1–2 (catalogue): cards and table are one page with a „Карти / Таблица“ switch; the status filter is a
+  select plus a free-from date and „Покажи“; profession chips come from the professions actually set in the
+  leasing profiles (singular, as typed); the table view has checkboxes to reserve several workers at once; the
+  birth line says „роден/а“ with the date (setting: age instead).
+- Mockup 3 (worker and reservation): the hold is 2 working days (spec 4.4; the mockups say 5 — Q2); previous
+  employers generalised (setting — Q3).
+- Mockup 5 (workers at our site): „Удължи“ opens a small form (new end date, note) inside the row; the request
+  waits for staff approval.
+- Mockup 6 (worked hours): the sentence „…часовете се смятат за приети“ appears only when the setting is on
+  (default off — Q7); a table of the weeks with their own confirmation is added; a day grid per worker.
+- Mockup 7 (invoices): the VAT column says „ДДС, евро“ (rows may carry different rates), not „ДДС 20%, EUR“;
+  „Ставка по договора“ lists each position's rate instead of one price; the pro forma counter names the month
+  with its year; the „Сумите са примерни…“ footnote is not shown; the PDFs carry no logo or colours (Q12).
+
+### Not measured
+
+- Live data: the demos ran on the PC's copy of `data-stafconsult` (48 workers); the live VM database (54 workers
+  on 2026-12-03) was not opened. How the pages look with the live data is not measured.
+- Browsers: pages were rendered through Flask's test client only (no browser on the operator's desktop); look on
+  phones and in Safari not measured.
+- Real mail: every mail path ran against a fake SMTP in the tests; no real mail was sent.
+- PDF look and the Cyrillic font on the Linux VM (the code falls back to DejaVu Sans there): not measured; on
+  Windows both PDFs render (200, `%PDF`), visual layout not reviewed by a person.
+- An Excel hours file filled by a real employer: only this program's own template was round-tripped.
+- Statutory amounts: none entered; every payroll figure in the tests and the demo comes from invented rates.
+- Two staff users approving or numbering the same invoice at the same moment: not measured (the unique index on
+  the number refuses a duplicate; no concurrency test).
+- The daily notice job inside the real scheduler thread: the job function is tested; its timing in the loop is
+  not.
+- Speed with many workers, assignments and months: not measured.
+
+### Open questions for the operator (each with the default built)
+
+1. **Q1 — one database (D1).** The Staff Management instance is the spec's „current system“, so worker data is
+   read live, never copied, and there is no sync job (A18, A19). Default built: read live through
+   `lease_source.py` only; the leasing code never writes worker tables.
+2. **Q2 — reservation hold.** Spec 4.4 says 2 working days, the mockups 5. Default: 2 (setting).
+3. **Q3 — previous employers in the portal.** By name (spec 4.5) or generalised (mockups). Default: generalised
+   (setting).
+4. **Q4 — which documents stages mean „ready“** (free / reservable). Default: „Пристигане България“, „Работещ“
+   (setting).
+5. **Q5 — employer of record on a leasing assignment.** Default: the setting is empty, so the worker's own employer
+   in the base; staff can change it on the confirmation form.
+6. **Q6 — visa D and work-permit expiry.** The base keeps only their issue dates. Default: notices watch the
+   residence date („Срок на пребиваване“) only.
+7. **Q7 — unconfirmed hours after the deadline.** Mockup 6 says they count as accepted; spec 5.4 says invoices
+   come from confirmed hours. Default: off (setting); when on, only if the month is not disputed.
+8. **Q8 — statutory values.** Contributions (employee, employer), income tax, minimum and maximum insurable
+   income, VAT, and the pay/billing coefficients for overtime, night and holiday hours. Default: empty, and the
+   payroll is not computed until they are typed in „Настройки“ (list in `docs/lease-calc.md`).
+9. **Q9 — deductions that do not fit in the month's net.** Default: shown as „Неудържано“, not carried to the
+   next month.
+10. **Q10 — revenue in the margin report.** Default: every invoice that is not cancelled, pro formas included, so a
+    month shows before it is invoiced.
+11. **Q11 — tax invoice numbers.** Default: typed in from the accounting program; the setting „Номера на
+    фактурите от програмата“ (off) lets the program number them (10 digits).
+12. **Q12 — the invoice PDF.** Default: a data document (pro forma or the tax invoice's data) and the hours annex,
+    without logo; it is not the legal tax invoice. Mockup 7 asks for the logo and colours: the logo file and
+    whether the PDF should become the tax invoice are needed.
+13. **Q13 — cancelling an invoice.** The status „Анулирана“ exists in the table, but no page sets it (corrections
+    belong to the accounting program). Default: no cancel button.
+14. **Q14 — birth line in the portal.** Default: the date (setting: age).
+15. **Q15 — hours confirmation deadline.** Default: 5 days after the month (mockup 6: 05.12 for November).
+16. **Q16 — the PC copy versus the live data.** The PC copy has no gender, citizenship or position filled; the
+    live VM data was not looked at (see „Not measured“).

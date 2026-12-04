@@ -61,6 +61,39 @@ Stage 2 decisions (this lane; reversible):
   outside the month, a bad number, over 24 h a day, a locked day without a reason). `openpyxl` was added to
   read it (the only new dependency; `xlsxwriter` only writes).
 
+Stage 3 decisions (this lane; reversible):
+
+- **All money arithmetic is in `lease_calc`** (the L2 contract, built by this lane per the operator note): Decimal
+  only, each line rounded once (half up), totals are sums of rounded lines. `lease_pay` only gathers the inputs
+  and stores the results.
+- **No statutory value is built in.** Contributions (employee, employer), income tax, minimum and maximum
+  insurable income and VAT are settings typed as percents or euros; the hour types' pay and billing
+  coefficients too. While a rate the month needs is empty the payroll is not computed, the export refuses and a
+  pro forma without VAT is refused. The values to confirm with the accountant are listed in `docs/lease-calc.md`.
+- **Payroll**: one payslip per worker and month over all his leasing assignments in the month, each part at that
+  assignment's pay rate × the hour type's coefficient. A worker with hours on an assignment without a pay rate is
+  flagged and not computed (no default is guessed).
+- **Deductions** (accommodation, transport, advance, other): monthly from a month, until a month or until
+  stopped, or once. They never make the net negative; what does not fit is shown as „Неудържано“ and is **not**
+  carried to the next month (open question). **Costs carried by Staff Management** per worker and month
+  (accommodation, transport, other) are kept apart; a deduction of the same kind recovers that cost in the
+  margin, at most up to it.
+- **Invoice** per employer and month. The pro forma is made from the hours entered so far and can be made again
+  while it is a pro forma. Approval needs the month accepted (`lease_ops.month_accepted`) **and** the hours and
+  rates unchanged since the pro forma; the lines are then frozen. Billing rate: the assignment's, else the
+  contract's for the position; another hour type at the contract's rate for that type, else the regular rate ×
+  the type's billing coefficient (marked * on the pages and the PDF).
+- **The tax invoice** is issued in the accounting program; its number and dates are typed in (default). With the
+  setting „Номера на фактурите от програмата“ the program gives the next number itself (10 digits). The due date
+  defaults to the issue date plus the contract's payment term. One number is used once.
+- **Payments** are recorded per invoice (part payments allowed); unpaid / partly paid / paid / overdue are derived.
+- **PDFs** (reportlab, a system font with Cyrillic): the pro forma or invoice data and the hours annex. They are
+  not the legal tax invoice and carry no logo (mockup 7 says they should — open question).
+- **Reports** are for the super user only: margin by month, worker and employer (a worker's month cost is shared
+  between employers by the gross earned at each, largest remainder), workers freeing in 30/60 days, unpaid and
+  overdue invoices. Revenue counts every invoice that is not cancelled, pro formas included, so a month shows
+  before it is invoiced (open question).
+
 ## 2. Spec objects → tables
 
 | Spec object (section 6) | Table(s) | Notes |
@@ -75,8 +108,9 @@ Stage 2 decisions (this lane; reversible):
 | Отработени часове | `a3_hours`, `a3_hours_period` | per assignment × day × hour type; source admin/import/employer. `a3_hours_period`: the employer's weekly and monthly confirmation, „Има несъответствие“ note, lock. |
 | Оценка | `a3_rating` | one per assignment, 1–5, comment, hidden yes/no. |
 | (extra) удължаване | `a3_extension` | the employer's „Удължи“ request; the admin approves. |
-| (extra) ведомост | computed from hours (Stage 3) | |
-| (extra) удръжки | `a3_deduction` | accommodation, transport, advance, other; monthly or once. |
+| (extra) ведомост | computed from hours (Stage 3) | `lease_pay.payroll`, not stored; export to Excel/CSV. |
+| (extra) удръжки | `a3_deduction` | accommodation, transport, advance, other; monthly (from–to or until stopped) or once. |
+| (extra) разходи на фирмата | `a3_cost` | accommodation, transport, other carried by Staff Management per worker and month (margin). |
 | (extra) фактура | `a3_invoice`, `a3_invoice_line`, `a3_payment` | pro forma → approved → recorded tax invoice (number/date/due from the accounting program) → payments. |
 | (extra) настройки | `a3_setting` | key/value, §6. |
 | (extra) журнал | `audit_log` | new entity types `a3_*` in `auth.ENTITY_LABELS`; employer actions are logged with user „Работодател: <firm>“. |
@@ -139,7 +173,9 @@ Staff (prefix `/leasing`, behind the normal login of the Staff Management instan
 | `/leasing/assignments` (+ `?view=calendar&by=worker|employer`), `/leasing/assignments/<id>` | Кой къде работи; terms, extension, termination (Stage 2) |
 | `/leasing/hours` | hours per employer and month: entry, Excel template and import, unlock with reason (Stage 2) |
 | `/leasing/ratings` | ratings, hide a comment (Stage 2) |
-| `/leasing/payroll`, `/leasing/deductions`, `/leasing/invoices`, `/leasing/reports` | Stage 3 |
+| `/leasing/payroll` (+ `/export.csv`, `/export.xlsx`), `/leasing/deductions` | payroll per month, deductions and costs (Stage 3) |
+| `/leasing/invoices` (+ `/new`, `/<id>`, `/<id>/pdf.pdf`, `/<id>/annex.pdf`) | pro forma, approval, tax invoice data, payments (Stage 3) |
+| `/leasing/reports` | margin, freeing in 30/60 days, unpaid invoices — super user (Stage 3) |
 | `/leasing/settings` | settings (super user) |
 
 ## 5. Security and privacy (each line has a test)
@@ -171,9 +207,9 @@ Staff (prefix `/leasing`, behind the normal login of the Staff Management instan
 | hold_working_days | 2 | spec 4.4 (mockups say 5 — open question) |
 | holidays | empty | never invent holidays |
 | hour types (key, label, pay coefficient, billing coefficient) | Редовни (1), Извънредни, Нощни, Празнични — coefficients empty | spec 5.2 + mockup 6; no statutory value from memory |
-| employee / employer contribution rate, income tax rate, min / max insurable income | empty | to confirm with the accountant |
-| vat_rate | empty | to confirm with the accountant |
-| default_payment_term_days | empty | the contract carries it |
+| employee_contribution_pct, employer_contribution_pct, income_tax_pct (percent); min_insurable_income, max_insurable_income (euro) | empty | to confirm with the accountant; payroll is not computed without them |
+| vat_pct | empty | to confirm with the accountant; no pro forma without it |
+| (payment term) | — | not a setting: the contract carries it; due date = issue date + term |
 | notice_days | 30 | spec 5.1 |
 | hours_confirm_days (days after the month for the employer's confirmation) | 5 | mockup 6 (05.12 for November) |
 | unconfirmed_hours_accepted | off | spec 5.4 says invoices come from confirmed hours |
@@ -184,6 +220,7 @@ Staff (prefix `/leasing`, behind the normal login of the Staff Management instan
 | employer_of_record_id | empty = worker's base employer | open question |
 | code_minutes / code_attempts / codes_per_hour / device_days | 10 / 5 / 5 / 30 | security parameters |
 | own_invoice_numbering | off | the accounting program issues tax invoices |
+| invoice_next_number | 1 | used only with own numbering (10 digits) |
 | portal_name | the instance's program name | shown in the portal header |
 
 ## 7. Acceptance checklist (one line per spec sentence)
@@ -193,18 +230,18 @@ document; this list replaces them. Stage = where it is built. Status is filled i
 
 | # | Spec | Requirement (short) | Stage | Status |
 |---|---|---|---|---|
-| A1 | 1 | Whole cycle: free workers shown to the client → worker's pay and client's invoice | 1–3 | partly — Stages 1–2: reserved → assignment → hours; pay and invoice in Stage 3 |
-| A2 | 1 | Worker and employer are both charged by the hour | 2–3 | |
+| A1 | 1 | Whole cycle: free workers shown to the client → worker's pay and client's invoice | 1–3 | done — catalogue → reservation → assignment → hours → payroll and invoice (`test_invoice_pro_forma_approval_on_accepted_unchanged_hours_then_number_dates_and_payments`) |
+| A2 | 1 | Worker and employer are both charged by the hour | 2–3 | done — pay: hours × the assignment's pay rate × coefficient; invoice: hours × billing rate |
 | A3 | 1 | Portal: after a signed contract the employer gets a link, browses profiles, reserves | 1 | done — `test_lease_portal.py` (link, code, catalogue, reserve) |
-| A4 | 1 | Client profile: who and when reserved, invoices, other relevant information | 1–3 | partly — client page: contracts, links, reservations; invoices in Stage 3 |
-| A5 | 1 | Operations: who works where and until when; pay, invoice, hours, documents, revenue and costs | 2–3 | partly — who works where and until when, hours; pay, invoice, revenue in Stage 3 |
+| A4 | 1 | Client profile: who and when reserved, invoices, other relevant information | 1–3 | done — client page: contracts, links, reservations and its invoices |
+| A5 | 1 | Operations: who works where and until when; pay, invoice, hours, documents, revenue and costs | 2–3 | done — board, hours, payroll, invoices, reports (revenue and costs); documents stay in the worker's base profile |
 | A6 | 1 | Worker data is not entered again; it comes from the current system | 1 | done — `lease_source.py` reads the base live; `test_a_new_worker_in_the_base_appears_in_leasing_at_once` |
-| A7 | 1 | Portal and operations share the data: confirmed reservation → assignment; hours → pay and invoice | 1–3 | partly — confirmed reservation → assignment; hours entered and confirmed; pay and invoice in Stage 3 |
+| A7 | 1 | Portal and operations share the data: confirmed reservation → assignment; hours → pay and invoice | 1–3 | done — the same `a3_hours` rows give the payroll and the invoice |
 | A8 | 2 | Workers have no access in the first version | 1 | done — no worker login exists |
-| A9 | 2 | Администратор: sees everything; employers, contracts, links; approves reservations; hours; pay and invoices; reports and margin | 1–3 | partly — employers, contracts, links, approvals done; hours, pay, invoices, reports later |
-| A10 | 2 | Работодател: sees only the profiles allowed for its link and its own assignments, hours, invoices; filters, reserves, confirms hours, rates | 1–3 | partly — only the link's workers, own assignments, hours, ratings; 404 for another employer's ids |
-| A11 | 2 | User: as the administrator without reports/margin | 1–3 | partly — settings are super-only (`test_settings_drive_the_portal_text_and_only_the_super_user_edits_them`); reports in Stage 3 |
-| A12 | 2 | Every action (reservation, status change, hours change, invoice) is journaled: who, when, what | 1–3 | partly — reservations, assignments, extensions, hours (per day, with reasons), ratings, settings |
+| A9 | 2 | Администратор: sees everything; employers, contracts, links; approves reservations; hours; pay and invoices; reports and margin | 1–3 | done — staff pages for every object; reports and settings for the super user |
+| A10 | 2 | Работодател: sees only the profiles allowed for its link and its own assignments, hours, invoices; filters, reserves, confirms hours, rates | 1–3 | done — portal pages scoped by employer (404 for another employer's reservation, assignment, hours, invoice, PDF) |
+| A11 | 2 | User: as the administrator without reports/margin | 1–3 | done — an ordinary user gets 403 on settings and reports (`test_reports_are_for_the_super_user_only_and_show_margin_freeing_and_unpaid`) |
+| A12 | 2 | Every action (reservation, status change, hours change, invoice) is journaled: who, when, what | 1–3 | done — reservations, assignments, extensions, hours (with reasons), ratings, deductions, costs, invoices (made, approved, issued), payments, settings |
 | A13 | 3 | Current system = truth for personal data and documents; new = truth for assignments, hours, pay, invoices | 1 | done — personal data read from the base, never written (`test_lease_source.py`) |
 | A14 | 3 | Pulled: three names (Latin and Cyrillic), birth date, citizenship | 1 | done in code — the PC copy of the base has no citizenship and no gender filled (report) |
 | A15 | 3 | Pulled: documents status (visa D, work permit, ЕРПР) and validity dates | 1 | partly — documents stage and „валидни до“ (residence); visa D and permit dates not shown separately |
@@ -218,8 +255,8 @@ document; this list replaces them. Stage = where it is built. Status is filled i
 | A23 | 4.1 | First open: one-time e-mail code against forwarded links | 1 | done — 6-digit code by mail (staff see it when no mail is set up), rate limited |
 | A24 | 4.1 | Admin chooses which workers each link sees: all free / professions / hand-picked | 1 | done — all / by profession / hand-picked (`test_link_visibility_all_by_profession_and_hand_picked`) |
 | A25 | 4.2 | A card per worker; filters by profession, status, free-from date | 1 | done — cards (A) and table (B) on one page; filters profession, status, free from, rating |
-| A26 | 4.2 | Card fields: name, birth date (or age), profession, status, free from, previous employers in Bulgaria (only through SM), rating of each, video link, CV | 1 | partly — all fields built; ratings show „–“ until Stage 2 fills them |
-| A27 | 4.2 | Full profile: photo, experience, languages, assignment history with ratings | 1 | partly — photo, experience, languages, history; ratings with Stage 2 |
+| A26 | 4.2 | Card fields: name, birth date (or age), profession, status, free from, previous employers in Bulgaria (only through SM), rating of each, video link, CV | 1 | done — all fields; the card's stars come from the same ratings as the profile (the card itself is not asserted by a test) |
+| A27 | 4.2 | Full profile: photo, experience, languages, assignment history with ratings | 1 | done — photo, experience, languages, history, ratings with employer and hours (`test_rating_after_the_end_shows_in_the_profile_with_hours_and_staff_can_hide_the_comment`) |
 | A28 | 4.3 | Five statuses with their visibility and reservability | 1 | done — `lease_status.derive`, `test_lease_status.py` |
 | A29 | 4.3 | Statuses change by themselves: expired reservation → free; start of assignment → at work; end → free | 1–2 | done — derived on every read (hold expiry, assignment start and end); `test_board_lists_and_calendars_assignments_with_derived_status` |
 | A30 | 4.4 | „Резервирай“: start date, weeks/months, note, working hours from–to | 1 | done — start date, weeks/months list, note, working hours |
@@ -238,22 +275,22 @@ document; this list replaces them. Stage = where it is built. Status is filled i
 | A43 | 5.2 | Hours per day: regular, overtime | 2 | done — per day, four configurable hour types (regular, overtime, night, holiday) |
 | A44 | 5.2 | Entry by the admin, Excel import (template per employer), the employer in the portal | 2 | done — staff grid, Excel template + import (all or nothing), employer grid in the portal |
 | A45 | 5.2 | Employer confirms weekly and monthly; confirmed is locked; only the admin changes it, with a reason in the journal | 2 | done — week and month confirmation, lock, staff change with reason in the journal; dispute note |
-| A46 | 5.3 | Pay from hours and hourly rate | 3 | |
-| A47 | 5.3 | Contributions and tax from gross at the current rates, as settings | 3 | |
-| A48 | 5.3 | Deductions per worker: accommodation, transport, advances, other; monthly or once | 3 | |
-| A49 | 5.3 | Monthly payroll per worker (hours by type, gross, contributions, tax, deductions, net) + Excel/CSV export | 3 | |
-| A50 | 5.4 | Invoice = confirmed hours × billing rate, per hour type where rates differ | 3 | |
+| A46 | 5.3 | Pay from hours and hourly rate | 3 | done — `lease_calc.payslip` from `lease_pay.payroll` (`test_payroll_waits_for_the_rates_then_computes_each_worker_and_exports`) |
+| A47 | 5.3 | Contributions and tax from gross at the current rates, as settings | 3 | done — rates are settings (percent / euro); empty → not computed; no statutory value built in |
+| A48 | 5.3 | Deductions per worker: accommodation, transport, advances, other; monthly or once | 3 | done — /leasing/deductions; net never negative, the rest shown as „Неудържано“ |
+| A49 | 5.3 | Monthly payroll per worker (hours by type, gross, contributions, tax, deductions, net) + Excel/CSV export | 3 | done — /leasing/payroll with Excel and CSV export |
+| A50 | 5.4 | Invoice = confirmed hours × billing rate, per hour type where rates differ | 3 | done — lines per worker × hour type; agreed rate per type, else regular × coefficient (marked *) |
 | A51 | 5.4 | Rates per employer and position | 1 | done — contract rates per position (and hour type, used in Stage 3) |
-| A52 | 5.4 | Monthly period; pro forma → admin approval → invoice with VAT | 3 | |
-| A53 | 5.4 | Annex with hours per worker | 3 | |
-| A54 | 5.4 | Tax invoice may stay in the accounting program; the system gives its data | 3 | |
-| A55 | 5.5 | Example: 168 h × 3.20 / 10.00, 240 contributions, 200 accommodation → margin 702.40 | 3 | |
-| A56 | 5.5 | Margin deducts employer contributions, deductions and accommodation/transport carried by SM | 3 | |
-| A57 | 5.6 | Margin by employer, worker, month | 3 | |
-| A58 | 5.6 | Workers freeing in the next 30/60 days | 3 | |
-| A59 | 5.6 | Unpaid and overdue invoices | 3 | |
-| A60 | 6 | Eight objects, extended but not merged; plus payroll, invoice, deductions, settings, journal | 1–3 | partly — Stage 1 objects: client, contract, link, worker profile, reservation, assignment terms |
-| A61 | 7 | Three stages, portal first | 1–3 | partly — Stage 1 (portal) done first |
+| A52 | 5.4 | Monthly period; pro forma → admin approval → invoice with VAT | 3 | done — pro forma → approval only on accepted, unchanged hours → tax invoice data with VAT → payments |
+| A53 | 5.4 | Annex with hours per worker | 3 | done — „Приложение“ PDF (staff and portal), hours per worker and day by type |
+| A54 | 5.4 | Tax invoice may stay in the accounting program; the system gives its data | 3 | done — number and dates typed from the accounting program; own numbering as a setting |
+| A55 | 5.5 | Example: 168 h × 3.20 / 10.00, 240 contributions, 200 accommodation → margin 702.40 | 3 | done — `test_the_spec_example_gives_the_margin_702_40_end_to_end` (reports page shows 702,40) and `tests/test_lease_calc.py` |
+| A56 | 5.5 | Margin deducts employer contributions, deductions and accommodation/transport carried by SM | 3 | done — `lease_calc.margin`: employer contributions, costs carried less what deductions recovered |
+| A57 | 5.6 | Margin by employer, worker, month | 3 | done — /leasing/reports by month, worker, employer |
+| A58 | 5.6 | Workers freeing in the next 30/60 days | 3 | done — /leasing/reports „Освобождават се до 30 / 60 дни“ |
+| A59 | 5.6 | Unpaid and overdue invoices | 3 | done — /leasing/reports and the invoice list (unpaid, partly paid, overdue) |
+| A60 | 6 | Eight objects, extended but not merged; plus payroll, invoice, deductions, settings, journal | 1–3 | done — the eight objects plus extension, payroll, deductions, costs, invoice, payments, settings, journal |
+| A61 | 7 | Three stages, portal first | 1–3 | done — three stages in order, portal first, each committed apart |
 
 ## 8. Status per stage
 
@@ -274,3 +311,10 @@ dispute, reopen), ratings (portal, staff hide), notices on /leasing and the dail
 нас“ and „Отработени часове“ (summary like mockup 6, employer day grid), the overlap rule on the A2 form where
 leasing is on. Seven Stage 2 gates broken on purpose one at a time; each caught by its test. Demo:
 `demo-data/stage2/`.
+
+**Stage 3 — pay and invoices (2026-12-04).** Built: `lease_calc` (the L2 job, done here per the operator note),
+payroll per month with Excel/CSV, deductions and costs carried, invoices per employer and month (pro forma,
+approval on accepted and unchanged hours, the tax invoice's number and dates or own numbering, payments, PDFs of
+the data and the hours annex), the portal „Фактури“ page (mockup 7), the client page's invoices, reports for the
+super user (margin by month, worker, employer; freeing in 30/60 days; unpaid and overdue). Twelve Stage 3 gates
+broken on purpose one at a time; each caught by its test. Demo: `demo-data/stage3/`.
