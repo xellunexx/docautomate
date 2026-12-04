@@ -1147,6 +1147,160 @@ def deduction_stop(did):
     return redirect(url_for(".deductions"))
 
 
+# ---------------------------------------------------------------- changing a deduction or a cost (2026-12-05)
+
+EDIT_FIELDS = {"kind": "вид", "label": "описание", "amount": "сума", "from_month": "от месец", "to_month": "до месец",
+               "month": "месец", "note": "бележка"}
+
+
+def _deduction_text(kind, amount, mode, frm, to) -> str:
+    return (f"{lease_pay.DEDUCTION_LABELS[kind]} {lease_db.fmt_eur(amount)} евро, "
+            + ("еднократно " + frm if mode == "once" else f"всеки месец от {frm}" + (f" до {to}" if to else "")))
+
+
+def _edit_target(what, rid):
+    """(table, row, label for the history, kind labels, first month) of a deduction or a company cost."""
+    if what not in ("deduction", "cost"):
+        abort(404)
+    table = "a3_deduction" if what == "deduction" else "a3_cost"
+    row = dict(_one(f"SELECT * FROM {table} WHERE id=?", rid))
+    label = (f"удръжка: работник {row['candidate_id']}" if what == "deduction"
+             else f"разход на фирмата: работник {row['candidate_id']}")
+    kinds = lease_pay.DEDUCTION_LABELS if what == "deduction" else lease_pay.COST_LABELS
+    first = row["from_month"] if what == "deduction" else row["month"]
+    return table, row, label, kinds, first
+
+
+def _journal_changes(db, table, rid, label, kinds, before: dict, after: dict) -> None:
+    for k, v in after.items():
+        old, new = before.get(k), v
+        if k == "kind":
+            old, new = kinds.get(old, old), kinds.get(new, new)
+        old, new = "" if old is None else str(old), "" if new is None else str(new)
+        if old != new:
+            lease_db.journal(db, "update", table, rid, label, EDIT_FIELDS.get(k, k), old, new)
+
+
+@bp.route("/deductions/<what>/<int:rid>", methods=["GET", "POST"])
+def deduction_edit(what, rid):
+    """One deduction or company cost, changed after it was entered. A monthly deduction with months already passed
+    changes from a chosen month (this month or later): the old row ends the month before and a new row starts, so the
+    past months keep their amounts. A monthly deduction that has not started, a one-off deduction and a company cost
+    change in place. Every change is a line in the change history."""
+    db = get_db()
+    now = date.today().strftime("%Y-%m")
+    table, row, label, kinds, first = _edit_target(what, rid)
+    monthly = what == "deduction" and row["mode"] == "monthly"
+    split = monthly and row["from_month"] < now                              # some of its months have passed
+    over = monthly and bool(row["to_month"]) and row["to_month"] < now        # all of them have
+    names = {w.id: f"№ {w.ref_no or w.id} {w.name_lat or w.name_cyr}" for w in lease_source.workers(db)}
+    v = {**row, "effective": now, "month": first}
+    errors = []
+    if request.method == "POST":
+        if over:
+            flash("Всички месеци на тази удръжка са минали – тя не се променя.", "error")
+            return redirect(url_for(".deduction_edit", what=what, rid=rid))
+        f = request.form
+        kind = f.get("kind")
+        if kind not in kinds:
+            errors.append("Вид: невалиден избор")
+        try:
+            amount = lease_db.money(f.get("amount"))
+        except ValueError:
+            amount = None
+        if amount is None or amount <= 0:
+            errors.append("Сума: положително число, напр. 200,00")
+        text = f.get("label" if what == "deduction" else "note", "").strip()
+        new = {"kind": kind, ("label" if what == "deduction" else "note"): text,
+               "amount": str(amount) if amount is not None else f.get("amount", "")}
+        if split:
+            to = _month_field(f.get("to_month"))
+            effective = _month_field(f.get("effective"))
+            same = kind == row["kind"] and text == row["label"] and amount is not None \
+                and amount == lease_db.money(row["amount"])
+            if to == "":
+                errors.append("До месец: невалиден месец")
+            if same:
+                if to and to < lease_ops.shift_month(now, -1):
+                    errors.append(f"До месец: удръжката не може да спре в минали месеци – най-рано "
+                                  f"{lease_ops.shift_month(now, -1)} (след миналия месец)")
+            else:
+                if not effective:
+                    errors.append("Промяната важи от: изберете месец")
+                elif effective < now:
+                    errors.append(f"Промяната важи от: не по-рано от текущия месец ({now}) – миналите месеци остават, "
+                                  "както са")
+                elif row["to_month"] and effective > row["to_month"]:
+                    errors.append(f"Промяната важи от: удръжката свършва в {row['to_month']}; за по-късни месеци "
+                                  "добавете нова удръжка")
+                if to and effective and to < effective:
+                    errors.append("До месец: не може да е преди „Промяната важи от“")
+            v = {**v, **new, "to_month": to if to is not None else "", "effective": f.get("effective", "")}
+            if not errors:
+                if same and to == row["to_month"]:
+                    flash("Няма промяна.", "ok")
+                    return redirect(url_for(".deductions"))
+                if same:
+                    db.execute("UPDATE a3_deduction SET to_month=? WHERE id=?", (to, rid))
+                    _journal_changes(db, table, rid, label, kinds, row, {"to_month": to})
+                else:
+                    end = lease_ops.shift_month(effective, -1)
+                    db.execute("UPDATE a3_deduction SET to_month=? WHERE id=?", (end, rid))
+                    _journal_changes(db, table, rid, label, kinds, row, {"to_month": end})
+                    nid = db.execute("INSERT INTO a3_deduction (candidate_id, kind, label, amount, mode, from_month,"
+                                     " to_month, created_by) VALUES (?,?,?,?, 'monthly', ?,?,?)",
+                                     (row["candidate_id"], kind, text, str(amount), effective, to,
+                                      auth.username())).lastrowid
+                    lease_db.journal(db, "create", table, nid, label, "сума", "",
+                                     _deduction_text(kind, amount, "monthly", effective, to)
+                                     + f" (промяна на удръжка {rid}; до {end} остава старата)")
+                db.commit()
+                flash("Удръжката е променена от " + (effective if not same else "края ѝ") + ".", "ok")
+                return redirect(url_for(".deductions"))
+        else:
+            if monthly:
+                frm, to = _month_field(f.get("from_month")), _month_field(f.get("to_month"))
+                if not frm or to == "" or (to and to < frm):
+                    errors.append("Месеци: „от“ е задължителен, „до“ не може да е преди него")
+                new.update({"from_month": frm, "to_month": to})
+            else:
+                month = _month_field(f.get("month"))
+                if not month:
+                    errors.append("Месец: задължително")
+                new["from_month" if what == "deduction" else "month"] = month
+            v = {**v, **new, "month": f.get("month", first)}
+            if not errors:
+                db.execute(f"UPDATE {table} SET {', '.join(k + '=?' for k in new)} WHERE id=?", [*new.values(), rid])
+                _journal_changes(db, table, rid, label, kinds, row, new)
+                db.commit()
+                flash("Записано.", "ok")
+                return redirect(url_for(".deductions"))
+    return render_template("lease_deduction_edit.html", what=what, row=row, v=v, kinds=kinds, errors=errors,
+                           worker=names.get(row["candidate_id"], "—"), split=split, over=over, now=now,
+                           deletable=first >= now, fmt=_fmt,
+                           text=(_deduction_text(row["kind"], row["amount"], row["mode"], row["from_month"],
+                                                 row["to_month"]) if what == "deduction" else
+                                 f"{kinds[row['kind']]} {lease_db.fmt_eur(row['amount'])} евро за {row['month']}"))
+
+
+@bp.post("/deductions/<what>/<int:rid>/delete")
+def deduction_delete(what, rid):
+    """Only while none of the row's months has passed: a passed month may already be in a payroll."""
+    db = get_db()
+    now = date.today().strftime("%Y-%m")
+    table, row, label, kinds, first = _edit_target(what, rid)
+    if first < now:
+        flash("Изтрива се само докато нито един от месеците ѝ не е минал. Променете я или я спрете.", "error")
+        return redirect(url_for(".deduction_edit", what=what, rid=rid))
+    text = (_deduction_text(row["kind"], row["amount"], row["mode"], row["from_month"], row["to_month"])
+            if what == "deduction" else f"{kinds[row['kind']]} {lease_db.fmt_eur(row['amount'])} евро за {row['month']}")
+    db.execute(f"DELETE FROM {table} WHERE id=?", (rid,))
+    lease_db.journal(db, "delete", table, rid, label, "сума", text, "")
+    db.commit()
+    flash("Изтрито.", "ok")
+    return redirect(url_for(".deductions"))
+
+
 @bp.get("/invoices")
 def invoices():
     db = get_db()

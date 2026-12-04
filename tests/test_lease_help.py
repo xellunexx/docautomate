@@ -60,6 +60,12 @@ def lease_pages(app, staff_client):  # noqa: F811
     conn = db(app)
     pro = conn.execute("SELECT id FROM a3_invoice").fetchone()[0]
     prev = (first - timedelta(days=1)).strftime("%Y-%m")
+    past_d = conn.execute("SELECT min(id) FROM a3_deduction").fetchone()[0]       # from last month: changes from a month
+    cost_x = conn.execute("SELECT min(id) FROM a3_cost").fetchone()[0]
+    fresh_d = conn.execute("INSERT INTO a3_deduction (candidate_id, kind, amount, mode, from_month) VALUES"
+                           " (?, 'transport', '10', 'monthly', ?)", (ns.anil, date.today().strftime("%Y-%m"))).lastrowid
+    once_d = conn.execute("INSERT INTO a3_deduction (candidate_id, kind, amount, mode, from_month) VALUES"
+                          " (?, 'advance', '50', 'once', ?)", (ns.anil, ym)).lastrowid
     appr = conn.execute("INSERT INTO a3_invoice (employer_id, period, status, vat_rate) VALUES (?,?,'approved','0.2')",
                         (ns.a, prev)).lastrowid
     iss = conn.execute("INSERT INTO a3_invoice (employer_id, period, status, vat_rate, gross, number, issue_date, due_date)"
@@ -70,7 +76,11 @@ def lease_pages(app, staff_client):  # noqa: F811
     for pid, url in [("lease_payroll", f"/leasing/payroll?m={ym}"), ("lease_deductions", "/leasing/deductions"),
                      ("lease_invoices", "/leasing/invoices"), ("lease_invoice", f"/leasing/invoices/{pro}"),
                      ("lease_invoice", f"/leasing/invoices/{appr}"), ("lease_invoice", f"/leasing/invoices/{iss}"),
-                     ("lease_reports", f"/leasing/reports?from={ym}&to={ym}"), ("lease_client", f"/leasing/clients/{ns.a}")]:
+                     ("lease_reports", f"/leasing/reports?from={ym}&to={ym}"), ("lease_client", f"/leasing/clients/{ns.a}"),
+                     ("lease_deduction_edit", f"/leasing/deductions/deduction/{past_d}"),
+                     ("lease_deduction_edit", f"/leasing/deductions/deduction/{fresh_d}"),
+                     ("lease_deduction_edit", f"/leasing/deductions/deduction/{once_d}"),
+                     ("lease_deduction_edit", f"/leasing/deductions/cost/{cost_x}")]:
         r = staff_client.get(url)
         assert r.status_code == 200, url
         out.append((pid, url, r.get_data(as_text=True)))
