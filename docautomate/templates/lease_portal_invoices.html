@@ -15,7 +15,7 @@
       <td>{{ fmt(r.net) }}</td><td>{{ fmt(r.vat) }}</td><td><strong>{{ fmt(r.gross) }}</strong></td>
       <td>{{ r.due_date|bgdate if r.due_date else '—' }}</td>
       <td>{% if x.pay %}{{ x.pay.label }}{% if x.pay.state == 'paid' and x.pay.last %} {{ x.pay.last[8:10] }}.{{ x.pay.last[5:7] }}{% endif %}{% elif not x.accepted %}Чака часовете{% else %}{{ x.label }}{% endif %}</td>
-      <td><a href="{{ url_for('lease_portal.invoice_pdf', iid=r.id) }}" data-help="iv-pdf" title="Фактурата или проформата като PDF">PDF</a> · <a href="{{ url_for('lease_portal.invoice_annex', iid=r.id) }}" data-help="iv-annex" title="Приложение: часовете по работник и ден">Часове</a></td></tr>
+      <td><a href="{{ url_for('lease_portal.invoice_pdf', iid=r.id) }}" data-help="iv-pdf" title="Проформата или данните на фактурата като PDF">PDF</a> · <a href="{{ url_for('lease_portal.invoice_annex', iid=r.id) }}" data-help="iv-annex" title="Приложение: часовете по работник и ден">Часове</a></td></tr>
   {% else %}<tr><td colspan="9" class="muted">Още няма фактури.</td></tr>{% endfor %}</tbody>
 </table></section>
 {% endblock %}

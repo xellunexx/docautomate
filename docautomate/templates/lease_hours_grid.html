@@ -4,7 +4,7 @@
 {% include '_lease_nav.html' %}
 <p><a href="{{ url_for('lease_admin.hours', client=a.client_employer_id, m=ym) }}" data-help="hg-back" title="Обратно към часовете на работодателя">← Отработени часове</a></p>
 <h1>№ {{ a.ref_no or a.candidate_id }} {{ a.name }} – {{ a.client_name }}</h1>
-<p class="intro">{{ a.position_title }} · {{ a.start|bgdate }} – {{ a.eff_end|bgdate if a.eff_end else 'без край' }}. Празна клетка = 0. Сивите дни са извън назначението. Потвърдените от работодателя дни се сменят само с причина.</p>
+<p class="intro">{{ a.position_title }} · {{ a.start|bgdate }} – {{ a.eff_end|bgdate if a.eff_end else 'без край' }}. Празна клетка = 0. Сивите дни са извън назначението. Потвърдените от работодателя дни се сменят само с причина. Месец с одобрена или издадена фактура не се сменя: поправката се прави в счетоводната програма.</p>
 <p><a class="btn small" href="{{ url_for('lease_admin.hours_grid', aid=a.id, m=prev) }}" data-help="hg-prev" title="Предишният месец">‹</a>
   <strong>{{ ym[5:] }}.{{ ym[:4] }}</strong>
   <a class="btn small" href="{{ url_for('lease_admin.hours_grid', aid=a.id, m=next) }}" data-help="hg-next" title="Следващият месец">›</a></p>

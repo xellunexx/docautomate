@@ -94,7 +94,7 @@
     <tbody>{% for t in hour_types %}<tr><td>{{ t.key }}</td>
       <td><input name="ht-{{ t.key }}-label" value="{{ t.label }}" data-help="ht-label" title="Името на вида часове в програмата и в портала"></td>
       <td>{% if t.key == 'regular' %}1{% else %}<input name="ht-{{ t.key }}-pay" value="{{ t.pay_coef|replace('.', ',') }}" inputmode="decimal" size="6" data-help="ht-pay" title="Колко пъти редовната ставка на работника, напр. 1,5">{% endif %}</td>
-      <td><input name="ht-{{ t.key }}-bill" value="{{ t.bill_coef|replace('.', ',') }}" inputmode="decimal" size="6" data-help="ht-bill" title="Колко пъти редовната ставка за фактуриране, когато договорът няма ставка за този вид"></td></tr>{% endfor %}</tbody></table>
+      <td><input name="ht-{{ t.key }}-bill" value="{{ t.bill_coef|replace('.', ',') }}" inputmode="decimal" size="6" data-help="ht-bill" title="Колко пъти редовната ставка за фактуриране, когато договорът няма ставка за този вид; празно и без ставка в договора – проформата спира"></td></tr>{% endfor %}</tbody></table>
     <p class="help">Програмата не знае законовите надбавки за извънреден, нощен и празничен труд – въведете ги от счетоводителя. Без коефициент такива часове не влизат във ведомостта.</p>
   </fieldset>
   <div class="field"><label for="s-code_minutes">{{ meta['code_minutes'][0] }}</label>

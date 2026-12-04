@@ -332,3 +332,19 @@ def test_12_a_contract_cannot_hold_two_rates_for_the_same_position_spelled_diffe
         "rate_position": ["Главен готвач", "главен  готвач "], "rate_type": ["", ""],
         "rate_value": ["12.00", "14.00"]}).get_data(as_text=True)
     assert "въведена два пъти" in page                                       # one key for entry and for lookup
+
+
+def test_the_help_says_what_the_review_fixes_changed(lapp, staff):
+    from test_help import _in_help_json
+    ns = seed(lapp)
+
+    def helped(url):
+        html = staff.get(url).get_data(as_text=True)
+        page = _in_help_json(html)["page"]
+        return " ".join([html, page["purpose"], *(c["text"] for c in page["controls"])])
+    settings_page = helped("/leasing/settings")
+    assert "Празно = 1" not in settings_page and "проформата спира" in settings_page    # fix 3: no silent default
+    assert "одобрена или издадена фактура" in helped("/leasing/hours")                    # fix 2: invoiced month locked
+    assert "интервалите нямат значение" in helped(f"/leasing/contracts/{ns.ca}")          # fix 7: one position match
+    portal_help = _in_help_json(portal(lapp, ns.ta).get("/naem/fakturi").get_data(as_text=True))["page"]
+    assert "данните на фактурата" in " ".join(c["text"] for c in portal_help["controls"])   # fix 4: the PDF holds data
