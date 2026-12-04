@@ -428,9 +428,13 @@ table.cal td.today { outline: 2px solid var(--accent); outline-offset: -2px; }
 .board-col { min-width: 210px; max-width: 230px; background: var(--sunken); border-radius: var(--r); padding: 8px; }
 .board-col h2 { font-size: .9rem; margin: 2px 2px 8px; }
 .board-card { display: block; background: var(--surface); border-radius: 8px; padding: 7px 9px; margin-bottom: 6px; text-decoration: none;
-  color: var(--ink); border-left: 4px solid var(--line); box-shadow: var(--shadow); font-size: .84rem; }
+  color: var(--ink); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: .84rem; }
 .board-card b, .board-card span, .board-card small { display: block; } .board-card small { color: var(--muted); }
-.board-card.delay-orange { border-left-color: #e3a43c; } .board-card.delay-red { border-left-color: var(--err); }
+/* a delayed worker: the whole card is tinted and the days line takes the colour (no bar down one side) */
+.board-card.delay-orange { background: var(--warn-bg); border-color: var(--warn-line); }
+.board-card.delay-orange small { color: var(--warn); }
+.board-card.delay-red { background: var(--err-bg); border-color: var(--err-line); }
+.board-card.delay-red small { color: var(--err); }
 .report h3 { margin: 14px 0 6px; font-size: .95rem; }
 @media print { .top, .no-print, .flash { display: none !important; } body { display: block; background: #fff; } .panel { box-shadow: none; border: 0; } }
 
