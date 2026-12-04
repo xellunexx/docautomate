@@ -169,10 +169,15 @@ def test_4_the_pdf_of_an_issued_invoice_says_it_holds_the_data_not_the_tax_invoi
     _aid, iid, _first, a = invoiced(lapp, staff, ns)
     conn = db(lapp)
     doc = lease_pay.invoice_doc(conn, lease_pay.invoice_row(conn, iid))
+    annex = lease_pay.annex_doc(conn, lease_pay.invoice_row(conn, iid))       # re-review item 2: the annex too
     conn.close()
     assert doc["title"].startswith("Данни за фактура № 0000000777")
     assert "Данъчната фактура се издава от счетоводната програма." in doc["intro"]
+    words = " ".join([annex["title"], *annex["intro"]])
+    assert "Данни за фактура № 0000000777" in words
+    assert "фактура № 0000000777" not in words.replace("Данни за фактура № 0000000777", "")
     assert a.get(f"/naem/fakturi/{iid}.pdf").status_code == 200
+    assert a.get(f"/naem/fakturi/{iid}/chasove.pdf").status_code == 200
 
 
 # ---------------------------------------------------------------------------------------- 5: one writer at a time

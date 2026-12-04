@@ -472,6 +472,12 @@ def _h(v) -> str:
     return lease_ops.fmt_h(lease_calc.dec(v))
 
 
+def doc_name(row) -> str:
+    """What the PDFs call the document: an issued invoice's PDFs hold its data, not the tax invoice, which the
+    accounting program issues (Q12; review #4, re-review item 2); before that it is a pro forma."""
+    return f"Данни за фактура № {row['number']}" if row["status"] == "issued" else "Проформа"
+
+
 def invoice_doc(conn, row) -> dict:
     """The words of the invoice PDF. It is a data document, not the tax invoice (Q12; review #4): the tax invoice
     is issued in the accounting program, so an issued invoice's PDF says „Данни за фактура № …“."""
@@ -479,8 +485,7 @@ def invoice_doc(conn, row) -> dict:
     brand = lease_db.portal_name(conn)
     lines = conn.execute("SELECT * FROM a3_invoice_line WHERE invoice_id=? ORDER BY id", (row["id"],)).fetchall()
     vat_pct = f"{lease_calc.as_percent(row['vat_rate']):f}".replace(".", ",")
-    title = ((f"Данни за фактура № {row['number']}" if row["status"] == "issued" else "Проформа")
-             + f" – {month_label(row['period'])}")
+    title = f"{doc_name(row)} – {month_label(row['period'])}"
     intro = [f"Доставчик: {brand}", f"Получател: {row['employer']}"]
     if row["status"] == "issued":
         intro.append(f"Дата: {lease_status.bg(lease_status.d(row['issue_date']))} · падеж: "
@@ -529,8 +534,8 @@ def annex_data(conn, row) -> dict:
             "total": row["hours"], "lost": lost, "frozen": bool(frozen) and row["status"] in ("approved", "issued")}
 
 
-def annex_pdf(conn, row) -> bytes:
-    """Приложение: hours per worker and day of the month, by hour type (the employer's confirmed report)."""
+def annex_doc(conn, row) -> dict:
+    """The words and rows of the „Приложение“ PDF: hours per worker and day of the month, by hour type."""
     types = lease_db.hour_types(conn)
     data = annex_data(conn, row)
     grid: dict[tuple, dict] = {}
@@ -544,11 +549,18 @@ def annex_pdf(conn, row) -> bytes:
         per = [lease_calc.total(v.get(t["key"], 0) for v in by_day.values()) for t in types]
         rows.append([name + " – общо", ""] + [_h(p) for p in per])
     title = f"Приложение: отработени часове – {month_label(row['period'])}"
-    intro = [f"{row['employer']} · " + (f"фактура № {row['number']}" if row["status"] == "issued" else "проформа")]
+    intro = [f"{row['employer']} · {doc_name(row)}"]
     foot = [f"Общо часове: {_h(row['hours'])}"] + [
         f"{w}: {_h(lease_calc.total(hs))} ч по фактурата без назначение (изтрито) – часовете по дни не са налични"
         for w, hs in data["lost"].items()]
-    return _pdf(title, intro, ["Работник", "Ден"] + [t["label"] for t in types], rows, foot)
+    return {"title": title, "intro": intro, "head": ["Работник", "Ден"] + [t["label"] for t in types], "rows": rows,
+            "foot": foot}
+
+
+def annex_pdf(conn, row) -> bytes:
+    """Приложение: hours per worker and day of the month, by hour type (the employer's confirmed report)."""
+    doc = annex_doc(conn, row)
+    return _pdf(doc["title"], doc["intro"], doc["head"], doc["rows"], doc["foot"])
 
 
 # ---------------------------------------------------------------- reports (spec 5.6)
