@@ -10,22 +10,22 @@
 {%- endmacro %}
 {% macro cell(key, label, kind, r, i) -%}
 {%- if kind == 'name' -%}
-    <td data-col="name_cyr" class="fz fz2"><button type="button" class="expand" data-card="{{ r.id }}" data-help="card" title="Отваря картата: основните данни и прикачените файлове (със снимките от паспорта)" aria-label="Карта на {{ r.name_cyr }}">⤢</button><a href="{{ url_for('candidate', cid=r.id) }}" data-help="row" title="Отваря профила на работника">{{ r.name_cyr }}</a></td>
+    <td data-col="name_cyr" class="fz fz2" role="rowheader"><button type="button" class="expand" data-card="{{ r.id }}" data-help="card" title="Отваря картата: основните данни и прикачените файлове (със снимките от паспорта)" aria-label="Карта на {{ r.name_cyr }}">⤢</button><a href="{{ url_for('candidate', cid=r.id) }}" data-help="row" title="Отваря профила на работника">{{ r.name_cyr }}</a></td>
 {%- elif kind == 'chip' -%}
     <td data-col="{{ key }}">{% if r[key] %}<span class="pill" {{ r[key]|chip }}>{{ r[key] }}</span>{% endif %}</td>
 {%- elif kind == 'status' -%}
     {#- the editable cells are plain text (Safari re-processed thousands of form controls on every typed key):
         data-field / data-kind / data-value tell the ONE shared editor (below the table) what it edits -#}
-    <td data-col="status" data-field="status" data-kind="status" data-value="{{ r.status or '' }}" tabindex="0" aria-label="Статус на {{ r.name_cyr }}"
+    <td data-col="status" data-field="status" data-kind="status" data-value="{{ r.status or '' }}" tabindex="0"
         data-help="g-status" title="{{ ('Забавяне: ' ~ i.days_in_status ~ ' дни в този статус. ') if i.delay }}Изборът се записва веднага, без проверките на „Следваща стъпка“">{% if r.status %}<span class="pill delay-{{ i.delay or 'none' }}" {{ r.status|chip('status') }}>{{ r.status }}</span>{% endif %}</td>
 {%- elif kind == 'visa' -%}
-    <td data-col="visa_type" data-field="visa_type" data-kind="visa" data-value="{{ r.visa_type or '' }}" tabindex="0" aria-label="Тип виза" data-help="g-visa" title="Тип виза – записва се веднага. Избира бланките и етапите на работника">{% if r.visa_type %}<span class="pill" {{ r.visa_type|chip('visa') }}>{{ r.visa_type }}</span>{% endif %}</td>
+    <td data-col="visa_type" data-field="visa_type" data-kind="visa" data-value="{{ r.visa_type or '' }}" tabindex="0" data-help="g-visa" title="Тип виза – записва се веднага. Избира бланките и етапите на работника">{% if r.visa_type %}<span class="pill" {{ r.visa_type|chip('visa') }}>{{ r.visa_type }}</span>{% endif %}</td>
 {%- elif kind == 'text' -%}
-    <td data-col="{{ key }}" data-field="{{ key }}" data-kind="text" data-value="{{ r[key] or '' }}" tabindex="0" aria-label="{{ label }}" data-help="s:{{ key }}" title="{{ label }} – записва се веднага след промяна">{{ r[key] or '' }}</td>
+    <td data-col="{{ key }}" data-field="{{ key }}" data-kind="text" data-value="{{ r[key] or '' }}" tabindex="0" data-help="s:{{ key }}" title="{{ label }} – записва се веднага след промяна">{{ r[key] or '' }}</td>
 {%- elif kind == 'date' and key == 'apostille_date' -%}{%- set v = r[key]|bgdate -%}
-    <td data-col="{{ key }}" data-field="{{ key }}" data-kind="date" data-value="{{ v }}" tabindex="0" aria-label="{{ label }}" data-help="apostille-date" title="{{ label }} (дд.мм.гггг) – записва се веднага. Попълва се сама с днешната дата, когато статусът стане „Подаден за апостил“; вече попълнена дата не се сменя">{{ v }}</td>
+    <td data-col="{{ key }}" data-field="{{ key }}" data-kind="date" data-value="{{ v }}" tabindex="0" data-help="apostille-date" title="{{ label }} (дд.мм.гггг) – записва се веднага. Попълва се сама с днешната дата, когато статусът стане „Подаден за апостил“; вече попълнена дата не се сменя">{{ v }}</td>
 {%- elif kind == 'date' -%}{%- set v = r[key]|bgdate -%}
-    <td data-col="{{ key }}"{% if key in app_only %} class="appcol"{% endif %} data-field="{{ key }}" data-kind="date" data-value="{{ v }}" tabindex="0" aria-label="{{ label }}" data-help="s:{{ key }}" title="{{ label }} (дд.мм.гггг) – записва се веднага">{{ v }}</td>
+    <td data-col="{{ key }}"{% if key in app_only %} class="appcol"{% endif %} data-field="{{ key }}" data-kind="date" data-value="{{ v }}" tabindex="0" data-help="s:{{ key }}" title="{{ label }} (дд.мм.гггг) – записва се веднага">{{ v }}</td>
 {%- elif kind == 'days' -%}
     <td data-col="days" class="appcol num" data-out="days">{{ i.days_in_status if i.days_in_status is not none }}</td>
 {%- elif kind == 'delay' -%}
@@ -33,7 +33,7 @@
 {%- elif kind == 'res' -%}
     <td data-col="res" class="appcol num" data-out="res">{% if i.residence_days is not none %}<span class="res-{{ i.residence_band }}">{{ i.residence_days }}</span>{% endif %}</td>
 {%- elif kind == 'assigned' -%}{%- set u = (users|selectattr('id', 'equalto', r.assigned_user_id)|first) if r.assigned_user_id -%}
-    <td data-col="assigned" data-field="assigned_user_id" data-kind="assigned" data-value="{{ r.assigned_user_id or '' }}" tabindex="0" aria-label="Отговорник" data-help="g-assigned" title="Отговорник – записва се веднага">
+    <td data-col="assigned" data-field="assigned_user_id" data-kind="assigned" data-value="{{ r.assigned_user_id or '' }}" tabindex="0" data-help="g-assigned" title="Отговорник – записва се веднага">
       {%- if not r.assigned_user_id %}<span class="ph">Без отговорник</span>{% elif u %}{{ u.full_name or u.username }}{{ ' (неактивен)' if not u.is_active }}{% else %}{{ r.assigned }}{% endif -%}
     </td>
 {%- elif kind == 'att' -%}{%- set cat = key[4:] -%}
@@ -190,6 +190,8 @@
   const boxes = {};
   function store() { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) { /* private window */ } }
   function setCol(col, on) {
+    // hiding columns is the user's own action: an editor open in one saves what was typed first, as a click away
+    if (!on && editor) editor.close();
     saved[col] = on;
     wrap.querySelectorAll('[data-col="' + col + '"]').forEach(c => c.style.display = on ? '' : 'none');
     if (boxes[col]) boxes[col].checked = on;
@@ -549,7 +551,14 @@
     });
     saveQueues.set(td, run.catch(() => {}));
   }
-  editor = A.attachEditor(wrap, GRID_CFG, save);
+  // the answer to an earlier save hid the row that was being typed in: what was typed there is not sent
+  function dropped(td, text) {
+    const tr = td.closest('tr');
+    const why = tr && tr.classList.contains('filter-miss') ? 'Редът е скрит от активния филтър'
+      : 'Редът не отговаря на търсенето';
+    say('Записано. ' + why + ' – написаното там „' + text + '“ не е записано.', 'error');
+  }
+  editor = A.attachEditor(wrap, GRID_CFG, save, dropped);
 })();
 </script>
 {% endblock %}

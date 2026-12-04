@@ -473,8 +473,11 @@ window.agridSearch = (function () {
      - lists: the select is put over the list cell under the pointer (pointerover / pointerdown / touchstart),
        invisible, so the real click or tap lands on it and the native list opens at once; the choice saves at
        once ('change'). From the keyboard (Enter / F2 / a character / Tab) it opens visibly.
-     save(td, value) does the saving: it gets the cell, so it does not depend on the editor still being there. */
-  function attachEditor(wrap, cfg, save) {
+     save(td, value) does the saving: it gets the cell, so it does not depend on the editor still being there.
+     Only the user's own actions save (Enter, Tab, a click away, a choice from the list). When the PROGRAM hides
+     the cell being typed in (the answer to an earlier save moves its row out of the filter or the search), the
+     editor closes without saving and dropped(td, text) is told what was typed and not sent. */
+  function attachEditor(wrap, cfg, save, dropped) {
     const doc = wrap.ownerDocument;
     const win = doc.defaultView;
     const inp = wrap.querySelector('input.agrid-ed');
@@ -482,6 +485,8 @@ window.agridSearch = (function () {
     if (!inp || !sel) return null;
     const raf = win.requestAnimationFrame ? win.requestAnimationFrame.bind(win) : function (f) { return win.setTimeout(f, 16); };
     let it = null;          // the cell the input is open over
+    let base = '';          // that cell's value as the input holds it: an <input> drops line breaks, so a value is
+                            // "unchanged" when the input still shows what it was given, not when it equals the cell
     let st = null;          // { td, kb }: the cell the select is over; kb = opened from the keyboard (visible)
     let filled = '';        // the options now in the select
     let selTd = null;       // the cell the select's options and value belong to (kept for a late 'change')
@@ -502,19 +507,42 @@ window.agridSearch = (function () {
       el.style.height = r.height + 'px';
     }
     function dress(el, td) {
-      // „Какво е това?“, the hover text and the name of the editor are the cell's own
+      // „Какво е това?“ and the hover text are the cell's own; the name says which column of which worker (the
+      // cells carry no aria-label: a screen reader names them by their value, their column and the row header)
       if (td.dataset.help) el.dataset.help = td.dataset.help;
       el.title = td.title || '';
-      const label = td.getAttribute('aria-label');
-      if (label) el.setAttribute('aria-label', label);
+      const who = td.parentNode.querySelector('td[data-col="name_cyr"] a');
+      el.setAttribute('aria-label', columnLabel(wrap, td.dataset.col) + (who ? ' на ' + who.textContent.trim() : ''));
     }
     function focusCell(td) {
       if (!shown(td)) return;
       try { td.focus({ preventScroll: true }); } catch (_) { td.focus(); }
     }
+    // the part of the grid's window that the sticky header and the frozen №/Име columns of the row do not cover
+    function openArea(tr) {
+      const w = wrap.getBoundingClientRect();
+      const left = w.left + (wrap.clientLeft || 0), top = w.top + (wrap.clientTop || 0);
+      const area = { left: left, top: top, right: left + wrap.clientWidth, bottom: top + wrap.clientHeight };
+      const th = wrap.querySelector('thead th');                   // the th cells are sticky, the thead is not
+      if (th) area.top = Math.max(area.top, th.getBoundingClientRect().bottom);
+      Array.prototype.forEach.call(tr.querySelectorAll('td.fz'), function (fz) {
+        area.left = Math.max(area.left, fz.getBoundingClientRect().right);
+      });
+      return area;
+    }
+    // an editor that opens where it can be seen: its cell first into view and clear of the sticky header and
+    // columns (they cover the editor as they cover the cell)
     function reveal(td) {
-      if (typeof td.scrollIntoView !== 'function') return;
-      try { td.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (_) { /* older browsers */ }
+      if (typeof td.scrollIntoView === 'function') {
+        try { td.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (_) { /* older browsers */ }
+      }
+      if (!wrap.clientWidth || !wrap.clientHeight) return;         // no layout (a DOM without a browser engine)
+      const a = openArea(td.parentNode);
+      const r = td.getBoundingClientRect();
+      if (r.top < a.top) wrap.scrollTop -= a.top - r.top;
+      else if (r.bottom > a.bottom) wrap.scrollTop += Math.min(r.bottom - a.bottom, r.top - a.top);
+      if (r.left < a.left) wrap.scrollLeft -= a.left - r.left;
+      else if (r.right > a.right) wrap.scrollLeft += Math.min(r.right - a.right, r.left - a.left);
     }
 
     function fill(td) {
@@ -564,14 +592,23 @@ window.agridSearch = (function () {
       td.classList.remove('ed-on');
       const v = inp.value;
       inp.hidden = true;
-      if (commit && v !== (td.dataset.value || '')) save(td, v);
+      if (commit && v !== base) save(td, v);
     }
-    function openInput(td, text, kb) {
+    // the PROGRAM hid the cell being typed in (the answer to an earlier save moved its row out of the filter or
+    // the search): close without saving - only the user's own actions save - and say what was typed and not sent
+    function dropInput() {
+      const td = it, typed = inp.value, was = base;
+      endInput(false);
+      if (typed !== was && dropped) dropped(td, typed);
+    }
+    function openInput(td, text) {
       if (it && it !== td) endInput(true);
       if (st && (st.kb || doc.activeElement === sel)) endSelect();
-      if (kb) reveal(td);
+      reveal(td);
       it = td;
-      inp.value = text !== undefined ? text : (td.dataset.value || '');
+      inp.value = td.dataset.value || '';
+      base = inp.value;
+      if (text !== undefined) inp.value = text;
       dress(inp, td);
       place(inp, td);
       inp.hidden = false;
@@ -713,7 +750,7 @@ window.agridSearch = (function () {
     // the editor follows its cell (scroll, resize, rows that move); a cell that is no longer shown closes it
     function reposition() {
       queued = false;
-      if (it) { if (shown(it)) place(inp, it); else endInput(true); }
+      if (it) { if (shown(it)) place(inp, it); else dropInput(); }
       if (st) { if (shown(st.td)) place(sel, st.td); else endSelect(); }
     }
     function later() {

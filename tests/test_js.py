@@ -22,6 +22,26 @@ def _jsdom_root():
 needs_node = pytest.mark.skipif(not shutil.which("node") or _jsdom_root() is None, reason="Node or jsdom missing")
 
 
+def _chromium():
+    """A Chromium for the real-engine checks: CHROMIUM_PATH, or one that Playwright installed (any revision)."""
+    c = os.environ.get("CHROMIUM_PATH")
+    if c and Path(c).is_file():
+        return Path(c)
+    base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".cache") / "ms-playwright"
+    for pattern in ("chromium_headless_shell-*/chrome-headless-shell-*/chrome-headless-shell.exe",
+                    "chromium_headless_shell-*/chrome-linux/headless_shell", "chromium-*/chrome-win/chrome.exe",
+                    "chromium-*/chrome-linux/chrome"):
+        found = sorted(base.glob(pattern), reverse=True)
+        if found:
+            return found[0]
+    return None
+
+
+needs_chromium = pytest.mark.skipif(not shutil.which("node") or _jsdom_root() is None
+                                    or not (_jsdom_root() / "playwright").is_dir() or _chromium() is None,
+                                    reason="Node, Playwright or a Chromium missing")
+
+
 def run_js(name):
     root = _jsdom_root()
     env = {**os.environ, "JSDOM_FROM": (root / "package.json").as_uri() if (root / "package.json").exists()
@@ -101,6 +121,42 @@ def test_grid_cells_are_text_with_one_shared_editor(client, app, tmp_path):
     finally:
         os.environ.pop("GRID_HTML", None)
         os.environ.pop("GRID_IDS", None)
+
+
+@needs_node
+def test_grid_editor_sends_nothing_from_a_row_the_program_hid(client, app, tmp_path):
+    """Only the user's own actions save (Enter, Tab, a click away): when the answer to an earlier save hides the row
+    that is being typed in (active filter, search), the half-typed text is not sent and the message says so."""
+    from test_schedule import _seed_grid
+    _seed_grid(app, 40)
+    page = tmp_path / "grid_filtered.html"
+    page.write_text(client.get("/schedule", query_string={"status": "Подаден Миграция", "group": "none"})
+                    .get_data(as_text=True), encoding="utf-8")
+    os.environ["GRID_FILTERED_HTML"] = str(page)
+    try:
+        assert "all passed" in run_js("grid_editor_hide.mjs")
+    finally:
+        os.environ.pop("GRID_FILTERED_HTML", None)
+
+
+@needs_chromium
+def test_grid_editor_stays_under_the_sticky_header_and_columns(client, app, tmp_path):
+    """Real engine (headless Chromium): the shared editor never takes a click meant for the sticky header or the
+    frozen Име column (a click on a column title or a name opened the status list), a cell opened from the keyboard
+    or by a click is scrolled clear of them first, and a screen reader hears a cell's value (no aria-label on the
+    cells; the worker name is the row header)."""
+    from test_schedule import _seed_grid
+    _seed_grid(app, 40)
+    page = tmp_path / "grid_layers.html"
+    page.write_text(client.get("/schedule?group=none").get_data(as_text=True), encoding="utf-8")
+    env = {"GRID_HTML": str(page), "STATIC_DIR": str(HERE.parent / "docautomate" / "static"),
+           "CHROMIUM": str(_chromium())}
+    os.environ.update(env)
+    try:
+        assert "all passed" in run_js("grid_layers.mjs")
+    finally:
+        for k in env:
+            os.environ.pop(k, None)
 
 
 @needs_node

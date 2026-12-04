@@ -81,6 +81,13 @@ check('the assigned cell shows the user name', cell(B, 'assigned_user_id').textC
   && cell(B, 'assigned_user_id').dataset.value === String(IDS.maria));
 check('the odd status still shows', cell(ODD, 'status').dataset.value === 'Стар статус'
   && cell(ODD, 'status').textContent.trim() === 'Стар статус');
+// a screen reader names a cell by what it shows (its value) and its column header: an aria-label on the cell would
+// replace the value; the worker's name is the row header
+check('the cells carry no aria-label (their name is their value)', table.querySelectorAll('td[data-field][aria-label]').length === 0,
+  table.querySelectorAll('td[data-field][aria-label]').length);
+check('the worker name is the row header', [...wrap.querySelectorAll('tr[data-id] td[data-col="name_cyr"]')]
+  .every(td => td.getAttribute('role') === 'rowheader'));
+const colName = (col) => wrap.querySelector('th[data-col="' + col + '"] .th-in').textContent.replace(/[×↑↓]/g, '').trim();
 
 // ---------------------------------------------------------------- 1. click a date cell: the editor opens over it
 const dateA = cell(A, 'filed_date');
@@ -94,6 +101,8 @@ check('…over that cell (left/top/width/height)',
   [ed.style.left, ed.style.top, ed.style.width, ed.style.height].join(' '));
 check('…with the cell value, help and hover text', ed.value === '' && ed.dataset.help === dateA.dataset.help
   && ed.title === dateA.title && dateA.classList.contains('ed-on'));
+check('…named after its column and the worker', ed.getAttribute('aria-label') === colName('filed_date') + ' на Работник 01',
+  ed.getAttribute('aria-label'));
 
 // the editor follows the cell when the grid scrolls
 dateA.getBoundingClientRect = () => ({ left: 300, top: 110, right: 400, bottom: 144, width: 100, height: 34 });
@@ -225,6 +234,32 @@ check('no network: reverted and „Няма връзка“', contactB.dataset.v
   && contactB.textContent === 'Контакт чрез клик навън' && contactB.classList.contains('bad') && msg.textContent.includes('Няма връзка'));
 answer = null;
 
+// ---------------------------------------------------------------- 7b. unchanged = what the user did not change
+// an <input> drops the line breaks of the value it is given: a contact on two lines (from Airtable), opened and
+// left without typing, must not be sent back joined into one line
+const R4 = row('Работник 04');
+const nl = cell(R4, 'contact');
+check('a contact on two lines keeps its line break in the cell', nl.dataset.value === 'Посредник Иван\n+359 888 000 111',
+  JSON.stringify(nl.dataset.value));
+const n0 = calls.length;
+click(nl); key(ed, 'Enter'); await tick();
+click(nl); key(ed, 'Tab'); await tick(); key(ed, 'Escape');
+click(nl); ed.blur(); await tick();
+check('a value with a line break, opened and left without typing, sends nothing (Enter, Tab, blur)',
+  calls.length === n0 && nl.dataset.value === 'Посредник Иван\n+359 888 000 111', JSON.stringify(calls.slice(n0)));
+click(nl); ed.value = ed.value + ' (стар)'; key(ed, 'Enter'); await tick();
+check('…a real change of it is sent (on one line, as an input holds it)', calls.length === n0 + 1
+  && calls[n0].body.contact === 'Посредник Иван+359 888 000 111 (стар)', JSON.stringify(calls.slice(n0)));
+// hiding the column of the open editor is the user's own action: what was typed is saved, as a click away saves
+const c6 = cell(row('Работник 06'), 'contact');
+click(c6);
+ed.value = 'Преди скриване';
+d.querySelector('.col-hide[data-hide="contact"]').click();
+await tick(40);
+check('the user hides the column of the open editor: what was typed is saved', ed.hidden
+  && JSON.stringify(calls[calls.length - 1].body) === JSON.stringify({ contact: 'Преди скриване' }), JSON.stringify(calls[calls.length - 1]));
+d.getElementById('col-all').click();
+
 // ---------------------------------------------------------------- 8. status: the shared select, one click
 const stB = cell(B, 'status');
 const before = calls.length;
@@ -235,6 +270,8 @@ check('pointer over a status cell puts the shared select over it (the click land
   !sel.hidden && sel.style.left === '490px' && sel.style.top === '280px' && sel.style.width === '120px', [sel.hidden, sel.style.left, sel.style.top].join(' '));
 check('…with the statuses and the row\'s value', JSON.stringify([...sel.options].map(o => o.value)) === JSON.stringify(statusList)
   && sel.value === 'Готови документи' && sel.dataset.help === 'g-status', sel.value);
+check('…named after its column and the worker', sel.getAttribute('aria-label') === colName('status') + ' на Работник 02',
+  sel.getAttribute('aria-label'));
 const permitBg = cell(C3, 'status').querySelector('.pill').style.background;
 sel.focus();
 sel.value = 'Получено разрешение';

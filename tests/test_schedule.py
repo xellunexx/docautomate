@@ -500,8 +500,9 @@ GRID_STATUSES = ("Нов", "Подаден Миграция", "Готови до
 
 def _seed_grid(app, n):
     """n workers for the grid tests: statuses, visa types, dates, contacts, an active and an inactive Отговорник
-    (the inactive one still assigned to „Работник 03“) and „Работник 05“ with an old status that is not in the
-    list. Returns the ids the tests need."""
+    (the inactive one still assigned to „Работник 03“), „Работник 05“ with an old status that is not in the
+    list and „Работник 04“ with a contact on two lines (Airtable keeps line breaks). Returns the ids the tests
+    need."""
     from werkzeug.security import generate_password_hash
     c = _db(app)
     pw = generate_password_hash("parola-123")
@@ -514,7 +515,8 @@ def _seed_grid(app, n):
         c.execute("INSERT INTO candidate (ref_no, name_cyr, name_lat, status, visa_type, contact, filed_date,"
                   " employer_id, assigned_user_id) VALUES (?,?,?,?,?,?,?,?,?)",
                   (i, f"Работник {i:02d}", f"Worker {i:02d}", "Стар статус" if i == 5 else GRID_STATUSES[i % 4],
-                   ("3 години", "3 месеца", "")[i % 3], f"Контакт {i:02d}" if i % 2 else "",
+                   ("3 години", "3 месеца", "")[i % 3],
+                   "Посредник Иван\n+359 888 000 111" if i == 4 else (f"Контакт {i:02d}" if i % 2 else ""),
                    f"2026-10-{i % 28 + 1:02d}" if i % 3 == 0 else None, emp,
                    petar if i == 3 else (maria if i % 2 == 0 else None)))
     c.commit()
