@@ -703,17 +703,23 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         return send_file(buf, mimetype="application/pdf", as_attachment=True,
                          download_name="spravki-grafik.pdf")
 
-    def set_status(cid, new_status, by=None):
-        """Manual status change: the only way a status moves. Writes the history row."""
-        d = get_db()
-        by = auth.username() if by is None else by
-        row = _one("SELECT * FROM candidate WHERE id=?", cid)
+    def status_changes(row, new_status) -> bool:
+        """False if the status stays; True if it moves to an allowed status; ValueError otherwise."""
         # unchanged first: the worker-page form always posts the current status, which may be an old value
         # that is not in the list – the rest of the form must still save
         if new_status == row["status"]:
             return False
         if new_status not in sched.worker_statuses():
             raise ValueError("невалиден статус")
+        return True
+
+    def set_status(cid, new_status, by=None):
+        """Manual status change: the only way a status moves. Writes the history row."""
+        d = get_db()
+        by = auth.username() if by is None else by
+        row = _one("SELECT * FROM candidate WHERE id=?", cid)
+        if not status_changes(row, new_status):
+            return False
         d.execute("UPDATE candidate SET status=?, status_changed_at=datetime('now','localtime'),"
                   " updated_at=datetime('now','localtime') WHERE id=?", (new_status, cid))
         d.execute("INSERT INTO status_history (candidate_id, old_status, new_status, changed_by) VALUES (?,?,?,?)",
@@ -774,13 +780,18 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                     values[k] = parse_date(str(v).strip())
                 except ValueError as exc:
                     errors[k] = f"{date_labels[k]}: {exc}"
-        if "status" in data and not errors:
+        new_status = str(data["status"]).strip() if "status" in data else None
+        if new_status is not None and not errors:
             try:
-                set_status(cid, str(data["status"]).strip())
+                status_changes(_one("SELECT * FROM candidate WHERE id=?", cid), new_status)
             except ValueError as exc:
                 errors["status"] = f"Статус: {exc}"
+        # the fields first, the status last: what the status change fills in (e.g. today's „Дата апостил“)
+        # is not wiped by an empty input of the same form, and a date typed in the form is kept
         if values and not errors:
             _update("candidate", cid, values)
+        if new_status is not None and not errors:
+            set_status(cid, new_status)
         if not errors:
             airtable_sync.enqueue(cid)
         row = get_db().execute("SELECT * FROM candidate WHERE id=?", (cid,)).fetchone()

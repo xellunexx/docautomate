@@ -10,8 +10,12 @@ FIELD = "apostille_date"
 
 
 def fill_date(conn: sqlite3.Connection, candidate_id, by: str = "") -> bool:
-    """Write today's Bulgarian date into an empty candidate.apostille_date, with an audit row. True if written."""
-    if not candidate_id:
+    """SM only: write today's Bulgarian date into an empty candidate.apostille_date, with an audit row.
+    True if written."""
+    from . import schedule as sched
+    # SM only, whatever the caller: SM-family case types exist in every instance, and Стаф Консултинг
+    # must not get the date or a „Дата апостил“ row in its change history
+    if not candidate_id or not sched.sm_instance():
         return False
     row = conn.execute("SELECT * FROM candidate WHERE id=?", (candidate_id,)).fetchone()
     if row is None or FIELD not in row.keys() or (row[FIELD] or "").strip():

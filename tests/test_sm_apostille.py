@@ -213,3 +213,58 @@ def test_saving_the_worker_page_with_an_off_list_status_works(client, app):
     # a real change to an off-list status is still refused
     r = client.post(f"/schedule/{cid}", json={"status": "Друг непознат"})
     assert r.status_code == 422
+
+
+# ---------------------------------------------------------------- review fixes
+def _apostille_audit(app, cid):
+    conn = _db(app)
+    try:
+        return conn.execute("SELECT * FROM audit_log WHERE entity='candidate' AND entity_id=? AND field='apostille_date'"
+                            " ORDER BY id", (cid,)).fetchall()
+    finally:
+        conn.close()
+
+
+def test_sm_worker_page_save_keeps_the_auto_filled_date(sm_client, sm_app):
+    """The worker-page form posts the (empty) date input together with the status: the auto-filled date stays."""
+    cid = _worker(sm_app)
+    r = sm_client.post(f"/schedule/{cid}", data={"status": APOSTILLE, "in_no": "", "apostille_date": ""})
+    assert r.status_code == 302
+    row = _row(sm_app, cid)
+    assert row["status"] == APOSTILLE and row["apostille_date"] == date.today().isoformat()
+    audit = _apostille_audit(sm_app, cid)
+    assert [a["new_value"] for a in audit] == [date.today().isoformat()]
+
+
+def test_sm_posted_date_with_the_status_change_is_kept(sm_client, sm_app):
+    cid = _worker(sm_app)
+    r = sm_client.post(f"/schedule/{cid}", data={"status": APOSTILLE, "apostille_date": "20.11.2026"})
+    assert r.status_code == 302
+    row = _row(sm_app, cid)
+    assert row["status"] == APOSTILLE and row["apostille_date"] == "2026-11-20"
+
+
+def test_sm_invalid_status_with_a_date_writes_nothing(sm_client, sm_app):
+    cid = _worker(sm_app)
+    r = sm_client.post(f"/schedule/{cid}", json={"status": "Друг непознат", "apostille_date": "20.11.2026"})
+    assert r.status_code == 422
+    assert _row(sm_app, cid)["apostille_date"] is None
+
+
+def test_sc_sm_family_case_at_apostille_writes_no_date(app):
+    """SM-family case types exist in every instance; in Стаф Консултинг nothing about apostille is written."""
+    from docautomate import case_pipeline
+    cid = _worker(app)
+    conn = _db(app)
+    eid = conn.execute("INSERT INTO employer (name, eik, address, rep_name) VALUES (?,?,?,?)",
+                       ("СК Фирма ООД", "987654321", "София", "Петър Петров")).lastrowid
+    ct = conn.execute("SELECT id FROM case_type WHERE pipeline_family='sm' ORDER BY sort_order LIMIT 1").fetchone()[0]
+    case_id = conn.execute('INSERT INTO "case" (candidate_id, employer_id, case_type_id, contract_months)'
+                           " VALUES (?,?,?,36)", (cid, eid, ct)).lastrowid
+    conn.commit()
+    with app.test_request_context():
+        assert case_pipeline.set_status(conn, case_id, APOSTILLE, by="test")
+        conn.commit()
+    conn.close()
+    assert _row(app, cid)["apostille_date"] is None
+    assert _apostille_audit(app, cid) == []
