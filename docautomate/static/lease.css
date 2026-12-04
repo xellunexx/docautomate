@@ -151,3 +151,8 @@ tr.warn-row td { background: #fff4e5; }
 .lp-cv-frame { display: block; width: 100%; height: 75vh; margin-top: 10px; border: 1px solid #e3e8ef; border-radius: 10px;
   background: #fff; }
 @media (max-width: 700px) { .lp-cv-frame { height: 60vh; } }
+/* radio buttons (link visibility, the portal's stars): style.css sizes every input like a text field and resets only
+   checkboxes, so a radio grew to the full width with a 38 px height; sized here like a checkbox */
+input[type=radio] { width: 16px; height: 16px; min-height: 0; padding: 0; margin: 0; flex: none; border-radius: 50%;
+  accent-color: var(--accent); }
+@media (max-width: 768px) { input[type=radio] { width: 20px; height: 20px; } }
