@@ -56,7 +56,7 @@ def _seed(app):
         "digits": worker("TEST WORKER ONE", full, passport="012345678"),
         "later": worker("TEST WORKER TWO", full, interview="2026-11-20", passport="AB1234567"),
         "nodate": worker("TEST WORKER THREE", full, interview=None),
-        "other_status": worker("TEST WORKER FOUR", full, status="Получена виза"),
+        "other_status": worker("TEST WORKER FOUR", full, status="Отказ"),   # ends the process: never listed
         "sent": worker("TEST WORKER FIVE", full),
         "marked": worker("TEST WORKER SIX", full),
         "w_part": worker("TEST WORKER SEVEN", part),
@@ -81,6 +81,11 @@ def _mail_settings(app, smtp=True, insurer=True):
                      (k, v))
     conn.commit()
     conn.close()
+
+
+@pytest.fixture(autouse=True)
+def _fixed_today(monkeypatch):
+    monkeypatch.setattr(ins, "_today", lambda: date(2026, 11, 1))
 
 
 @pytest.fixture(autouse=True)
@@ -123,7 +128,7 @@ def smtp(monkeypatch):
 
 
 # ------------------------------------------------------------------ pending
-def test_pending_lists_only_workers_in_the_status_not_yet_sent_or_marked_grouped_by_employer(app):
+def test_pending_lists_workers_by_interview_date_not_yet_sent_or_marked_grouped_by_employer(app):
     ids = _seed(app)
     conn = _db(app)
     groups = {g["employer"]["id"]: g for g in ins.pending(conn)}
@@ -136,6 +141,33 @@ def test_pending_lists_only_workers_in_the_status_not_yet_sent_or_marked_grouped
     assert (one["start"], one["end"]) == (date(2026, 12, 10), date(2027, 6, 10))
     assert one["citizenship"] == "Република Тестова държава"
     assert [r["id"] for r in groups[ids["part"]]["rows"]] == [ids["w_part"]]
+
+
+def test_the_interview_date_column_decides_who_is_listed_whatever_the_status(app):
+    """Client, 04.12.2026: „Колона интервю за виза – 1 месец след тази дата“. Listed = an interview date today or later,
+    not yet sent/marked, any status except Отказ / Уволнен / Избягал. In „Интервю за виза“ with no date = a warning."""
+    conn = _db(app)
+    emp = conn.execute("INSERT INTO employer (name) VALUES ('Тест Фирма Дата')").lastrowid
+
+    def worker(name, status, interview):
+        return conn.execute("INSERT INTO candidate (name_lat, status, visa_interview_date, employer_id) VALUES (?,?,?,?)",
+                            (name, status, interview, emp)).lastrowid
+    ids = {
+        "permit_future": worker("DATE ONE", "Получено разрешение", "2026-11-15"),
+        "passed_future": worker("DATE TWO", "Преминал интервю", "2026-11-20"),
+        "today": worker("DATE THREE", STATUS, "2026-11-01"),
+        "status_past": worker("DATE FOUR", STATUS, "2026-10-31"),
+        "refused": worker("DATE FIVE", "Отказ", "2026-11-15"),
+        "fired": worker("DATE SIX", "Уволнен", "2026-11-15"),
+        "ran": worker("DATE SEVEN", "Избягал", "2026-11-15"),
+        "no_date_new": worker("DATE EIGHT", "Нов", None),
+        "no_date_status": worker("DATE NINE", STATUS, ""),
+    }
+    conn.commit()
+    group = next(g for g in ins.pending(conn) if g["employer"] and g["employer"]["id"] == emp)
+    conn.close()
+    assert {r["id"] for r in group["rows"]} == {ids["permit_future"], ids["passed_future"], ids["today"]}
+    assert [r["id"] for r in group["missing"]] == [ids["no_date_status"]]
 
 
 # ------------------------------------------------------------------ Excel

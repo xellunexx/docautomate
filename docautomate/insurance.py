@@ -1,4 +1,4 @@
-"""Застраховки: medical-insurance requests to the insurer for workers in „Интервю за виза“ (Стаф Консултинг).
+"""Застраховки: medical-insurance requests to the insurer, by the „Интервю за виза“ date (Стаф Консултинг).
 
 The program PREPARES one Excel and one mail per employer; the operator presses „Изпрати“. Nothing is sent by
 itself (no background job here). Insurance starts one calendar month after the visa interview and runs 6 months,
@@ -21,6 +21,7 @@ from email.message import EmailMessage
 from flask import abort, flash, redirect, render_template, request, send_file, url_for
 
 from . import auth, mailer, portal
+from . import schedule as sched
 from .grammar import fmt_date
 from .db import get_db
 
@@ -115,30 +116,43 @@ def _bg(d) -> str:
 
 
 # ------------------------------------------------------------------ who is pending
+# Client, 04.12.2026: the „Интервю за виза“ DATE decides („1 месец след тази дата“), not the status. A worker is listed
+# when that date is today or later, whatever the status, except the statuses that end the process.
+OUT = sched.EXTRA_STATUSES   # Отказ, Уволнен, Избягал
+
 _ROWS_SQL = """
-SELECT ca.id, ca.name_lat, ca.birth_date, ca.passport_no, ca.visa_interview_date, ca.employer_id,
+SELECT ca.id, ca.name_lat, ca.birth_date, ca.passport_no, ca.visa_interview_date, ca.employer_id, ca.status,
        COALESCE(NULLIF(co.name_official, ''), co.name, '') AS citizenship
   FROM candidate ca LEFT JOIN country co ON co.id = ca.citizenship_id
- WHERE ca.status = ?
-"""
+ WHERE COALESCE(ca.status, '') NOT IN ({out})
+   AND NOT EXISTS (SELECT 1 FROM insurance_request ir WHERE ir.candidate_id = ca.id AND ir.state IN ('sent','marked'))
+ ORDER BY ca.name_lat, ca.id
+""".format(out=",".join("?" * len(OUT)))
+
+
+def _today() -> date:
+    """Bulgarian local date (the package sets TZ=Europe/Sofia when it is not given)."""
+    return date.today()
 
 
 def pending(conn) -> list[dict]:
-    """Workers in „Интервю за виза“ with no sent/marked request, grouped by employer (by employer name).
-    Each group: employer (dict or None), rows (with an interview date: start/end computed) and missing
-    (no interview date: shown with a warning, left out of the file and the mail)."""
-    rows = conn.execute(_ROWS_SQL + " AND NOT EXISTS (SELECT 1 FROM insurance_request ir WHERE ir.candidate_id=ca.id"
-                                    " AND ir.state IN ('sent','marked')) ORDER BY ca.name_lat, ca.id",
-                        (STATUS,)).fetchall()
+    """Workers to request insurance for, grouped by employer (by employer name). rows: an interview date today or
+    later (start/end computed). missing: in „Интервю за виза“ with no interview date – shown with a warning, left
+    out of the file and the mail. Dates are parsed in Python, so any stored date format counts."""
+    today = _today()
     employers = {r["id"]: dict(r) for r in conn.execute("SELECT * FROM employer")}
     groups: dict = {}
-    for r in rows:
+    for r in conn.execute(_ROWS_SQL, OUT).fetchall():
         x = dict(r)
+        interview = _as_date(r["visa_interview_date"])
+        if interview is None and r["status"] != STATUS:
+            continue
+        if interview is not None and interview < today:
+            continue
         g = groups.setdefault(r["employer_id"] if r["employer_id"] in employers else None,
                               {"employer": employers.get(r["employer_id"]), "rows": [], "missing": []})
-        span = dates(r["visa_interview_date"])
-        if span:
-            x["interview"], (x["start"], x["end"]) = _as_date(r["visa_interview_date"]), span
+        if interview is not None:
+            x["interview"], (x["start"], x["end"]) = interview, dates(interview)
             g["rows"].append(x)
         else:
             x["interview"] = x["start"] = x["end"] = None
@@ -151,14 +165,15 @@ def group_for(conn, employer_id: int) -> dict | None:
 
 
 def changed(conn) -> list[dict]:
-    """Sent/marked requests whose worker (still in „Интервю за виза“) now has a different interview date."""
+    """Sent/marked requests whose worker (not in Отказ / Уволнен / Избягал) now has a different interview date."""
     out = []
     for r in conn.execute(
             "SELECT ir.*, ca.name_lat, ca.visa_interview_date AS now_date, e.name AS employer_name"
             "  FROM insurance_request ir JOIN candidate ca ON ca.id = ir.candidate_id"
             "  LEFT JOIN employer e ON e.id = ir.employer_id"
-            " WHERE ir.state IN ('sent','marked') AND ca.status = ? ORDER BY ca.name_lat", (STATUS,)):
-        if _as_date(r["now_date"]) != _as_date(r["interview_date"]):
+            " WHERE ir.state IN ('sent','marked') AND COALESCE(ca.status, '') NOT IN ({})"
+            " ORDER BY ca.name_lat".format(",".join("?" * len(OUT))), OUT):
+        if _as_date(r["now_date"]) and _as_date(r["now_date"]) != _as_date(r["interview_date"]):
             out.append({**dict(r), "old": _as_date(r["interview_date"]), "new": _as_date(r["now_date"])})
     return out
 
