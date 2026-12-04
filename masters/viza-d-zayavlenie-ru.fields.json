@@ -1,0 +1,28 @@
+{
+  "about": "Карта на PDF бланката „Заявление за национална виза D“ (RU): страница (от 1), x/y в точки от долния ляв ъгъл (y = основната линия на текста), width = място на реда. Попълват се само въпросите, отбелязани от клиента; останалите остават празни.",
+  "fields": [
+    {"q": "1 Фамилия", "page": 1, "x": 125, "y": 587, "width": 300, "size": 9, "source": "candidate.surname_lat"},
+    {"q": "2 (по бележката: презиме)", "page": 1, "x": 374.5, "y": 568.4, "width": 53, "size": 9, "min_size": 4.5, "source": "candidate.patronymic_lat"},
+    {"q": "3 Собственное имя", "page": 1, "x": 212, "y": 552, "width": 215, "size": 9, "source": "candidate.given_name_lat"},
+    {"q": "4 Дата рождения", "page": 1, "x": 56, "y": 470, "width": 112, "size": 9, "source": "candidate.birth_date"},
+    {"q": "5 Место рождения", "page": 1, "x": 173, "y": 470, "width": 122, "size": 9, "source": "candidate.birth_place"},
+    {"q": "6 Страна рождения", "page": 1, "x": 301, "y": 470, "width": 126, "size": 9, "source": "candidate.birth_country_short"},
+    {"q": "7 Нынешнее гражданство", "page": 1, "x": 56, "y": 398, "width": 112, "size": 9, "source": "candidate.citizenship_short"},
+    {"q": "9 Пол: Мужской", "page": 1, "x": 52.75, "y": 288.1, "size": 8, "tick_if": ["candidate.gender", "M"]},
+    {"q": "9 Пол: Женский", "page": 1, "x": 52.75, "y": 274.1, "size": 8, "tick_if": ["candidate.gender", "F"]},
+    {"q": "11 Общегражданский паспорт", "page": 1, "x": 52.75, "y": 157.4, "size": 8, "tick": true},
+    {"q": "12 Номер документа", "page": 1, "x": 56, "y": 52.5, "width": 170, "size": 9, "source": "candidate.passport_no"},
+    {"q": "13 Дата выдачи", "page": 1, "x": 232, "y": 52.5, "width": 135, "size": 9, "source": "candidate.passport_issue_date"},
+    {"q": "14 Срок действия до", "page": 1, "x": 374, "y": 52.5, "width": 86, "size": 9, "source": "candidate.passport_expiry"},
+    {"q": "21 Цель: Работа", "page": 2, "x": 52.75, "y": 248.3, "size": 8, "tick": true},
+    {"q": "30 Работодатель", "page": 3, "x": 56, "y": 268.5, "width": 508, "lines": 2, "leading": 10.5, "size": 9,
+     "parts": [{"source": "employer.name"}, {"source": "employer.eik", "prefix": "ЕИК "},
+               {"source": "employer.phone", "prefix": "тел. "}, {"source": "position.workplace"}]},
+    {"q": "33 Судимость: Нет", "page": 3, "x": 52.75, "y": 116.0, "size": 8, "tick": true},
+    {"q": "36 Предоплаченное размещение", "page": 4, "x": 52.75, "y": 539.5, "size": 8, "tick": true},
+    {"q": "36 Предоплаченный транспорт", "page": 4, "x": 52.75, "y": 525.5, "size": 8, "tick": true},
+    {"q": "36 указанного в поле 30 юридического лица", "page": 4, "x": 262.35, "y": 553.6, "size": 8, "tick": true},
+    {"q": "36 Обеспеченное размещение", "page": 4, "x": 262.35, "y": 454.2, "size": 8, "tick": true},
+    {"q": "36 Предоплаченный транспорт (спонсор)", "page": 4, "x": 262.35, "y": 426.0, "size": 8, "tick": true}
+  ]
+}

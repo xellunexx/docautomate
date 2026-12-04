@@ -49,6 +49,10 @@
     {% endif %}
     <a href="{{ url_for('reports_page') }}" data-help="nav-reports" class="{{ 'on' if ep == 'reports_page' }}"
        title="{{ layout_help['nav-reports'] }}">Рапорти</a>
+    {% if insurance_enabled %}
+    <a href="{{ url_for('insurance') }}" data-help="nav-insurance" class="{{ 'on' if ep.startswith('insurance') }}"
+       title="{{ layout_help['nav-insurance'] }}">Застраховки</a>
+    {% endif %}
     <a href="{{ url_for('cases') }}" data-help="nav-cases" class="{{ 'on' if ep.startswith('case') and ep != 'case_types' }}"
        title="{{ layout_help['nav-cases'] }}">Случаи</a>
     <a href="{{ url_for('templates') }}" data-help="nav-templates" class="{{ 'on' if ep.startswith('template') or ep == 'placeholders' }}"

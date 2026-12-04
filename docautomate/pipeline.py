@@ -31,8 +31,8 @@ FILING_STATUSES = sched.FILING_STATUSES
 FAMILY_SC = "sc"
 FAMILY_SM = "sm"
 FAMILY_LABELS = {FAMILY_SC: "Стаф Консултинг", FAMILY_SM: "Стаф Мениджмънт"}
-APOSTILLE_STATUS = "Подаден за апостил"
-LEGALISATION_STATUS = "Изпратен легализация"
+APOSTILLE_STATUS = sched.APOSTILLE_STATUS
+LEGALISATION_STATUS = sched.LEGALISATION_STATUS
 
 
 def _with_apostille(path: tuple) -> tuple:

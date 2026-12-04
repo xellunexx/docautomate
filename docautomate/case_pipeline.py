@@ -73,6 +73,11 @@ def set_status(conn: sqlite3.Connection, case_id: int, new_status: str, *, by: s
                  " updated_at=datetime('now','localtime') WHERE case_id=?", (new_status, case_id))
     conn.execute("INSERT INTO a1_case_status_history (case_id, old_status, new_status, changed_by)"
                  " VALUES (?,?,?,?)", (case_id, progress["status"], new_status, by))
+    if new_status == pipeline.APOSTILLE_STATUS:
+        # the single store of the date is the worker (candidate.apostille_date); an existing date stays
+        from .apostille import fill_date
+        case = conn.execute('SELECT candidate_id FROM "case" WHERE id=?', (case_id,)).fetchone()
+        fill_date(conn, case["candidate_id"] if case else None, by)
     return True
 
 

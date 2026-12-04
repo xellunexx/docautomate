@@ -21,9 +21,11 @@ from . import ai_text, airtable_files, airtable_sync, auth, case_pipeline, dashb
 from . import lease_admin, lease_db, lease_portal  # a3: leasing (Staff Management instance only)
 from . import schedule as sched
 from . import help as help_
+from . import insurance
 from .grammar import parse_date
 from .context import LIST_FIELDS, PLACEHOLDERS, build_context, flatten, missing_fields, text_missing
 from .db import get_db
+from . import pdf_overlay
 
 ROOT = Path(__file__).resolve().parent.parent
 # Starting values of a new case (contract terms). Per visa type only the contract length differs.
@@ -75,6 +77,7 @@ def create_app(data_dir: Path | None = None, testing: bool = False) -> Flask:
     if app.config["LEASING"]:
         lease_portal.register(app)  # a3: employer portal /naem (own cookie, no staff login)
         lease_admin.register(app)   # a3: leasing for staff /leasing
+    insurance.register(app)  # Застраховки (Стаф Консултинг only; the operator presses „Изпрати“)
     _register(app)
     if not testing and not os.environ.get("DOCAUTOMATE_NO_MAILER"):
         mailer.start_scheduler(app, lambda: dbm.connect(Path(app.config["DATABASE"])))
@@ -111,6 +114,12 @@ def install_masters(conn, templates_dir: Path) -> None:
     sm_mode = portal.instance_key() == "stafconsult"
     for i, item in enumerate(items):
         fname = item["file"]
+        if pdf_overlay.is_overlay_master(fname) and (templates_dir / fname).exists() and (MASTERS_DIR / fname).exists():
+            # the field map ships with the code: refresh it on every start, so a corrected map reaches an
+            # installed PDF master (staff cannot edit a map; the PDF itself is not touched)
+            used = pdf_overlay.install_map(MASTERS_DIR / fname, templates_dir)
+            conn.execute("UPDATE doc_template SET placeholders=? WHERE master_key=? AND filename=?",
+                         (",".join(sorted(used)), fname, fname))
         if conn.execute("SELECT 1 FROM doc_template WHERE master_key=?", (fname,)).fetchone():
             continue
         if legacy_unmatched:
@@ -120,11 +129,13 @@ def install_masters(conn, templates_dir: Path) -> None:
         if not src.exists():
             continue
         shutil.copy2(src, templates_dir / fname)
-        check = render.check_template(src)
+        # a PDF overlay master brings its field map; its placeholders are the keys the map reads
+        used = (pdf_overlay.install_map(src, templates_dir) if pdf_overlay.is_overlay_master(src)
+                else render.check_template(src).used)
         tid = conn.execute(
             "INSERT INTO doc_template (name, filename, is_master, master_key, sort_order, placeholders,"
             " countries, exclude_countries, for_interview) VALUES (?,?,?,?,?,?,?,?,?)",
-            (item["name"], fname, 1, fname, (i + 1) * 10, ",".join(sorted(check.used)),
+            (item["name"], fname, 1, fname, (i + 1) * 10, ",".join(sorted(used)),
              item.get("countries", ""), item.get("exclude_countries", ""), 1 if item.get("for_interview") else 0),
         ).lastrowid
         _link_case_types(conn, tid, item)
@@ -435,8 +446,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                                ocr=mrz.ocr_available(), attach_groups=dbm.WORKER_ATTACHMENTS,
                                files=_attachments("worker", cid) if cid else {}, **_worker_choices(),
                                info=sched.addition_info(row) if row else None,
-                               statuses=sched.ALL_STATUSES, sched_text=sched.TEXT_FIELDS,
-                               sched_dates=sched.DATE_FIELDS,
+                               statuses=sched.worker_statuses(), sched_text=sched.TEXT_FIELDS,
+                               sched_dates=sched.DATE_FIELDS, sm_dates=dict(sched.date_fields()[len(sched.DATE_FIELDS):]),
                                history=d.execute("SELECT * FROM status_history WHERE candidate_id=?"
                                                  " ORDER BY id DESC", (cid or 0,)).fetchall(),
                                plan=worker_doc_plan(cid) if row else None,
@@ -445,7 +456,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                                step=worker_step(cid) if row else None, run=_pop_run(cid))
 
     # ------------------------------------------------------------ Справки (График)
-    sort_fields = {k for k, _ in sched.DATE_FIELDS} | {"created_at"}
+    sort_fields = {k for k, _ in sched.DATE_FIELDS + sched.SM_DATE_FIELDS} | {"created_at"}
 
     def _schedule_rows(d):
         """Filtered, sorted, grouped rows for the grid and its exports."""
@@ -494,7 +505,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         groups = []
         if group in group_keys:
             col = group_keys[group]
-            order = {s: i for i, s in enumerate(sched.ALL_STATUSES)} if group == "status" else None
+            order = {s: i for i, s in enumerate(sched.worker_statuses())} if group == "status" else None
             def gkey(x):
                 v = x["r"][col] or ""
                 return (order.get(v, 99), v) if order else (v == "", v)
@@ -523,11 +534,11 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             f_emps=f_emps, f_visa=f_visa, f_status=f_status, f_delay=f_delay, f_assigned=f_assigned,
             users=auth.active_users({x["r"]["assigned_user_id"] for x in rows}),
             employers=d.execute("SELECT id, name FROM employer ORDER BY name").fetchall(),
-            statuses=sched.ALL_STATUSES, main_statuses=sched.STATUSES, date_fields=sched.DATE_FIELDS,
-            chip_colors={"status": {v: sched.chip_color(v, "status") for v in sched.ALL_STATUSES},
+            statuses=sched.worker_statuses(), main_statuses=sched.main_statuses(), date_fields=sched.date_fields(),
+            chip_colors={"status": {v: sched.chip_color(v, "status") for v in sched.worker_statuses()},
                          "visa": {v: sched.chip_color(v, "visa") for v in dbm.VISA_TYPES}},
             attach_groups=dbm.WORKER_ATTACHMENTS, files=_worker_files(d),
-            visa_types=dbm.VISA_TYPES, grid_cols=sched.GRID_COLUMNS, app_only=sched.APP_ONLY,
+            visa_types=dbm.VISA_TYPES, grid_cols=sched.grid_columns(), app_only=sched.APP_ONLY,
             sync_on=airtable_sync.enabled(), sync_conflicts=airtable_sync.pending_conflicts(d),
             last_sync=airtable_sync.last_sync(d))
 
@@ -580,7 +591,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         """The export columns: the grid's columns in the grid's order (schedule.GRID_COLUMNS), without the
         ones hidden on the page (?hide=…, sent by the export links)."""
         hidden = set(request.args.getlist("hide")) - {"name_cyr"}
-        return [("ref_no", "№", "plain")] + [(k, label, kind) for k, label, kind, _ in sched.GRID_COLUMNS
+        return [("ref_no", "№", "plain")] + [(k, label, kind) for k, label, kind, _ in sched.grid_columns()
                                               if k not in hidden]
 
     def _grid_value(x, key, kind, files):
@@ -710,20 +721,31 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         return send_file(buf, mimetype="application/pdf", as_attachment=True,
                          download_name="spravki-grafik.pdf")
 
+    def status_changes(row, new_status) -> bool:
+        """False if the status stays; True if it moves to an allowed status; ValueError otherwise."""
+        # unchanged first: the worker-page form always posts the current status, which may be an old value
+        # that is not in the list – the rest of the form must still save
+        if new_status == row["status"]:
+            return False
+        if new_status not in sched.worker_statuses():
+            raise ValueError("невалиден статус")
+        return True
+
     def set_status(cid, new_status, by=None):
         """Manual status change: the only way a status moves. Writes the history row."""
         d = get_db()
         by = auth.username() if by is None else by
         row = _one("SELECT * FROM candidate WHERE id=?", cid)
-        if new_status not in sched.ALL_STATUSES:
-            raise ValueError("невалиден статус")
-        if new_status == row["status"]:
+        if not status_changes(row, new_status):
             return False
         d.execute("UPDATE candidate SET status=?, status_changed_at=datetime('now','localtime'),"
                   " updated_at=datetime('now','localtime') WHERE id=?", (new_status, cid))
         d.execute("INSERT INTO status_history (candidate_id, old_status, new_status, changed_by) VALUES (?,?,?,?)",
                   (cid, row["status"], new_status, by))
         auth.log("update", "candidate", cid, auth.record_label("candidate", row), "status", row["status"], new_status)
+        if new_status == sched.APOSTILLE_STATUS:
+            from .apostille import fill_date
+            fill_date(d, cid, by)
         d.commit()
         return True
 
@@ -751,6 +773,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         _one("SELECT id FROM candidate WHERE id=?", cid)
         data = request.get_json(silent=True) or request.form.to_dict()
         values, errors = {}, {}
+        date_labels = dict(sched.date_fields())     # SM also accepts „Дата апостил“
         if "assigned_user_id" in data:
             current_assigned = get_db().execute("SELECT assigned_user_id FROM candidate WHERE id=?",
                                                 (cid,)).fetchone()[0]
@@ -770,30 +793,35 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                     values["visa_type"] = str(v).strip()
                 else:
                     errors["visa_type"] = "Тип виза: невалиден избор"
-            elif k in EDITABLE_DATES:
+            elif k in date_labels:
                 try:
                     values[k] = parse_date(str(v).strip())
                 except ValueError as exc:
-                    errors[k] = f"{sched.EDITABLE[k]}: {exc}"
-        if "status" in data and not errors:
+                    errors[k] = f"{date_labels[k]}: {exc}"
+        new_status = str(data["status"]).strip() if "status" in data else None
+        if new_status is not None and not errors:
             try:
-                set_status(cid, str(data["status"]).strip())
+                status_changes(_one("SELECT * FROM candidate WHERE id=?", cid), new_status)
             except ValueError as exc:
                 errors["status"] = f"Статус: {exc}"
+        # the fields first, the status last: what the status change fills in (e.g. today's „Дата апостил“)
+        # is not wiped by an empty input of the same form, and a date typed in the form is kept
         if values and not errors:
             _update("candidate", cid, values)
+        if new_status is not None and not errors:
+            set_status(cid, new_status)
         if not errors:
             airtable_sync.enqueue(cid)
         row = get_db().execute("SELECT * FROM candidate WHERE id=?", (cid,)).fetchone()
         info = sched.addition_info(row)
         if request.is_json:
-            reported = ((set(values) | (set(data) & (EDITABLE_TEXT | EDITABLE_DATES | {"status", "visa_type"})))
+            reported = ((set(values) | (set(data) & (EDITABLE_TEXT | set(date_labels) | {"status", "visa_type"})))
                         - {"assigned_user_id"})
             return jsonify(ok=not errors, errors=errors, status=row["status"], delay=info["delay"],
                            assigned_user_id=row["assigned_user_id"],
                            days_in_status=info["days_in_status"], residence_days=info["residence_days"],
                            residence_band=info["residence_band"],
-                           values={k: (_iso_to_bg(row[k]) if k in EDITABLE_DATES else row[k]) for k in reported}), \
+                           values={k: (_iso_to_bg(row[k]) if k in date_labels else row[k]) for k in reported}), \
                 (200 if not errors else 422)
         for e in errors.values():
             flash(e, "error")
@@ -1478,12 +1506,15 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 from PIL import Image
                 if ext == ".pdf":
                     import pypdfium2 as pdfium
-                    doc = pdfium.PdfDocument(str(src))
-                    try:
-                        page = doc[0]
-                        img = page.render(scale=480 / max(page.get_size())).to_pil()
-                    finally:
-                        doc.close()
+
+                    from .pdf_overlay import PDFIUM_LOCK
+                    with PDFIUM_LOCK:     # pdfium is not thread-safe (one lock for every caller)
+                        doc = pdfium.PdfDocument(str(src))
+                        try:
+                            page = doc[0]
+                            img = page.render(scale=480 / max(page.get_size())).to_pil()
+                        finally:
+                            doc.close()
                 elif ext in THUMB_EXT:
                     img = Image.open(src)
                 else:
@@ -1913,6 +1944,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         gen_id = d.execute("INSERT INTO generation (case_id, folder, snapshot) VALUES (?,?,?)",
                            (case_id, rel.as_posix(), json.dumps(snapshot, ensure_ascii=False))).lastrowid
         errors, made, used_names, skipped = [], [], set(), []
+        made_pdf = False
         for t in tpls:
             used = set(filter(None, (t["placeholders"] or "").split(",")))
             if text_missing(used, missing_fields(ctx, used)):
@@ -1924,6 +1956,21 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             if base.lower() in used_names:  # two templates with the same (sanitised) name
                 base = f"{base} ({t['id']})"
             used_names.add(base.lower())
+            if pdf_overlay.is_overlay_master(t["filename"]):
+                # a PDF overlay master: the form itself is filled; no Word file, no conversion
+                try:
+                    pdf, overflow = pdf_overlay.fill_template(_template_path(t), ctx, folder / f"{base}.pdf")
+                    warn = "; ".join(overflow)          # made, but text that does not fit is flagged
+                    d.execute("INSERT INTO generated_file (generation_id, template_name, pdf_name, docx_name, error)"
+                              " VALUES (?,?,?,?,?)", (gen_id, t["name"], pdf.name, "", warn))
+                    if warn:
+                        errors.append(f"{t['name']}: {warn}")
+                    made_pdf = True
+                except Exception as exc:  # noqa: BLE001 - one bad template must not lose the others
+                    errors.append(f"{t['name']}: {exc}")
+                    d.execute("INSERT INTO generated_file (generation_id, template_name, error) VALUES (?,?,?)",
+                              (gen_id, t["name"], str(exc)))
+                continue
             out = folder / "docx" / f"{base}.docx"
             try:
                 render.fill_docx(_template_path(t), ctx, out)
@@ -1932,7 +1979,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 errors.append(f"{t['name']}: {exc}")
                 d.execute("INSERT INTO generated_file (generation_id, template_name, error) VALUES (?,?,?)",
                           (gen_id, t["name"], str(exc)))
-        if not made and not errors:
+        if not made and not made_pdf and not errors:
             # every template was skipped: no file came out, so this is not a success
             errors.append("няма генериран документ (всички бланки чакат текст при длъжността)")
         pdfs = {}
@@ -1999,6 +2046,11 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         if not upload or not upload.filename:
             flash("Изберете Word файл (.docx).", "error")
             return redirect(url_for("templates"))
+        if replace_id and pdf_overlay.is_overlay_master(_one("SELECT filename FROM doc_template WHERE id=?",
+                                                            replace_id)["filename"]):
+            flash("Тази бланка е официален PDF формуляр, попълван по карта на полетата. Не може да се замени с "
+                  "Word файл – качете Word файла като нова бланка.", "error")
+            return redirect(url_for("templates"))
         if Path(upload.filename).suffix.lower() != ".docx":
             flash("Бланката трябва да е .docx. Стар .doc файл отворете в Word и запишете като .docx.", "error")
             return redirect(url_for("templates"))
@@ -2050,7 +2102,9 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
     @app.get("/templates/<int:tid>/download")
     def template_download(tid):
         t = _one("SELECT * FROM doc_template WHERE id=?", tid)
-        return send_file(_template_path(t), as_attachment=True, download_name=f"{_safe_name(t['name'])}.docx")
+        ext = Path(t["filename"]).suffix.lower() or ".docx"     # a PDF overlay master downloads as the PDF
+        return send_file(_template_path(t), as_attachment=True, download_name=f"{_safe_name(t['name'])}{ext}",
+                         mimetype="application/pdf" if ext == ".pdf" else None)
 
     @app.get("/placeholders")
     def placeholders():

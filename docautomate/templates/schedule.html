@@ -10,38 +10,34 @@
 {%- endmacro %}
 {% macro cell(key, label, kind, r, i) -%}
 {%- if kind == 'name' -%}
-    <td data-col="name_cyr" class="fz fz2"><button type="button" class="expand" data-card="{{ r.id }}" data-help="card" title="Отваря картата: основните данни и прикачените файлове (със снимките от паспорта)" aria-label="Карта на {{ r.name_cyr }}">⤢</button><a href="{{ url_for('candidate', cid=r.id) }}" data-help="row" title="Отваря профила на работника">{{ r.name_cyr }}</a></td>
+    <td data-col="name_cyr" class="fz fz2" role="rowheader"><button type="button" class="expand" data-card="{{ r.id }}" data-help="card" title="Отваря картата: основните данни и прикачените файлове (със снимките от паспорта)" aria-label="Карта на {{ r.name_cyr }}">⤢</button><a href="{{ url_for('candidate', cid=r.id) }}" data-help="row" title="Отваря профила на работника">{{ r.name_cyr }}</a></td>
 {%- elif kind == 'chip' -%}
     <td data-col="{{ key }}">{% if r[key] %}<span class="pill" {{ r[key]|chip }}>{{ r[key] }}</span>{% endif %}</td>
 {%- elif kind == 'status' -%}
-    <td data-col="status"><select class="cell status-sel pill-sel delay-{{ i.delay or 'none' }}" data-field="status" data-kind="status" {{ r.status|chip('status') }} aria-label="Статус на {{ r.name_cyr }}"
-         data-help="g-status" title="{{ ('Забавяне: ' ~ i.days_in_status ~ ' дни в този статус. ') if i.delay }}Изборът се записва веднага, без проверките на „Следваща стъпка“">
-      {% for s in statuses %}<option {{ 'selected' if r.status == s }}>{{ s }}</option>{% endfor %}
-      {% if r.status not in statuses %}<option selected>{{ r.status }}</option>{% endif %}
-    </select></td>
+    {#- the editable cells are plain text (Safari re-processed thousands of form controls on every typed key):
+        data-field / data-kind / data-value tell the ONE shared editor (below the table) what it edits -#}
+    <td data-col="status" data-field="status" data-kind="status" data-value="{{ r.status or '' }}" tabindex="0"
+        data-help="g-status" title="{{ ('Забавяне: ' ~ i.days_in_status ~ ' дни в този статус. ') if i.delay }}Изборът се записва веднага, без проверките на „Следваща стъпка“">{% if r.status %}<span class="pill delay-{{ i.delay or 'none' }}" {{ r.status|chip('status') }}>{{ r.status }}</span>{% endif %}</td>
 {%- elif kind == 'visa' -%}
-    <td data-col="visa_type"><select class="cell visa-sel pill-sel" data-field="visa_type" data-kind="visa" {{ r.visa_type|chip('visa') }} aria-label="Тип виза" data-help="g-visa" title="Тип виза – записва се веднага. Избира бланките и етапите на работника">
-      <option value="">—</option>
-      {% for v in visa_types %}<option {{ 'selected' if r.visa_type == v }}>{{ v }}</option>{% endfor %}
-      {% if r.visa_type not in visa_types and r.visa_type %}<option selected>{{ r.visa_type }}</option>{% endif %}
-    </select></td>
+    <td data-col="visa_type" data-field="visa_type" data-kind="visa" data-value="{{ r.visa_type or '' }}" tabindex="0" data-help="g-visa" title="Тип виза – записва се веднага. Избира бланките и етапите на работника">{% if r.visa_type %}<span class="pill" {{ r.visa_type|chip('visa') }}>{{ r.visa_type }}</span>{% endif %}</td>
 {%- elif kind == 'text' -%}
-    <td data-col="{{ key }}"><input class="cell" data-field="{{ key }}" value="{{ r[key] or '' }}" aria-label="{{ label }}" data-help="s:{{ key }}" title="{{ label }} – записва се веднага след промяна"></td>
-{%- elif kind == 'date' -%}
-    <td data-col="{{ key }}" class="{{ 'appcol' if key in app_only }}"><input class="cell date" data-field="{{ key }}" value="{{ r[key]|bgdate }}" placeholder="дд.мм.гггг" aria-label="{{ label }}" data-help="s:{{ key }}" title="{{ label }} (дд.мм.гггг) – записва се веднага"></td>
+    <td data-col="{{ key }}" data-field="{{ key }}" data-kind="text" data-value="{{ r[key] or '' }}" tabindex="0" data-help="s:{{ key }}" title="{{ label }} – записва се веднага след промяна">{{ r[key] or '' }}</td>
+{%- elif kind == 'date' and key == 'apostille_date' -%}{%- set v = r[key]|bgdate -%}
+    <td data-col="{{ key }}" data-field="{{ key }}" data-kind="date" data-value="{{ v }}" tabindex="0" data-help="apostille-date" title="{{ label }} (дд.мм.гггг) – записва се веднага. Попълва се сама с днешната дата, когато статусът стане „Подаден за апостил“; вече попълнена дата не се сменя">{{ v }}</td>
+{%- elif kind == 'date' -%}{%- set v = r[key]|bgdate -%}
+    <td data-col="{{ key }}"{% if key in app_only %} class="appcol"{% endif %} data-field="{{ key }}" data-kind="date" data-value="{{ v }}" tabindex="0" data-help="s:{{ key }}" title="{{ label }} (дд.мм.гггг) – записва се веднага">{{ v }}</td>
 {%- elif kind == 'days' -%}
     <td data-col="days" class="appcol num" data-out="days">{{ i.days_in_status if i.days_in_status is not none }}</td>
 {%- elif kind == 'delay' -%}
     <td data-col="delay" class="appcol" data-out="delay">{% if i.delay %}<span class="tag delay-{{ i.delay }}">{{ 'червено' if i.delay == 'red' else 'оранжево' }}</span>{% endif %}</td>
 {%- elif kind == 'res' -%}
     <td data-col="res" class="appcol num" data-out="res">{% if i.residence_days is not none %}<span class="res-{{ i.residence_band }}">{{ i.residence_days }}</span>{% endif %}</td>
-{%- elif kind == 'assigned' -%}
-    <td data-col="assigned"><select class="cell" data-field="assigned_user_id" aria-label="Отговорник" data-help="g-assigned" title="Отговорник – записва се веднага">
-      <option value="">Без отговорник</option>
-      {% for u in users %}{% if u.is_active or r.assigned_user_id == u.id %}<option value="{{ u.id }}" {{ 'selected' if r.assigned_user_id == u.id }}>{{ u.full_name or u.username }}{{ ' (неактивен)' if not u.is_active }}</option>{% endif %}{% endfor %}
-    </select></td>
-{%- elif kind == 'att' -%}{% set cat = key[4:] %}
-    <td data-col="{{ key }}">{{ chips(files.get(r.id, {}).get(cat, [])) }}{% if cat == 'visa_interview' %}<form method="post" action="{{ url_for('worker_interview_docs', cid=r.id) }}" class="inline gen-cell"><input type="hidden" name="next" value="{{ request.full_path }}"><button class="btn tiny" data-help="g-interview-docs" title="Генерира документите за интервю за виза на този работник и ги прикачва тук (група „Интервю виза“)">Генерирай</button></form>{% endif %}</td>
+{%- elif kind == 'assigned' -%}{%- set u = (users|selectattr('id', 'equalto', r.assigned_user_id)|first) if r.assigned_user_id -%}
+    <td data-col="assigned" data-field="assigned_user_id" data-kind="assigned" data-value="{{ r.assigned_user_id or '' }}" tabindex="0" data-help="g-assigned" title="Отговорник – записва се веднага">
+      {%- if not r.assigned_user_id %}<span class="ph">Без отговорник</span>{% elif u %}{{ u.full_name or u.username }}{{ ' (неактивен)' if not u.is_active }}{% else %}{{ r.assigned }}{% endif -%}
+    </td>
+{%- elif kind == 'att' -%}{%- set cat = key[4:] -%}
+    <td data-col="{{ key }}">{{ chips(files.get(r.id, {}).get(cat, [])) }}{% if cat == 'visa_interview' %}<button type="button" class="btn tiny gen-cell" data-cid="{{ r.id }}" data-help="g-interview-docs" title="Генерира документите за интервю за виза на този работник и ги прикачва тук (група „Интервю виза“)">Генерирай</button>{% endif %}</td>
 {%- elif kind == 'plain' -%}
     <td data-col="{{ key }}">{{ r[key] or '' }}</td>
 {%- elif kind == 'plain_date' -%}
@@ -151,7 +147,7 @@
   <a class="btn" href="{{ url_for('schedule_xlsx', **request.args.to_dict(flat=False)) }}" data-export="{{ url_for('schedule_xlsx', **request.args.to_dict(flat=False)) }}" data-help="xlsx" title="Сваля работниците с тези филтри, подредба и последователност като Excel – колоните и редовете, които се виждат, в същия ред">⬇ Excel</a>
   <a class="btn" href="{{ url_for('schedule_pdf', **request.args.to_dict(flat=False)) }}" data-export="{{ url_for('schedule_pdf', **request.args.to_dict(flat=False)) }}" data-help="pdf" title="Сваля работниците с тези филтри, подредба и последователност като PDF – колоните и редовете, които се виждат, в същия ред">⬇ PDF</a>
 </div>
-<p class="muted small">Промяна в клетка се записва веднага. Кликнете заглавие на колона или плъзнете надолу по клетките ѝ, за да изберете и копирате само нея. Показани: <span id="shown-n">{{ rows|length }}</span>.</p>
+<p class="muted small">Промяна в клетка се записва веднага (Enter, Tab или клик извън нея; Esc отказва). Кликнете заглавие на колона или плъзнете надолу по клетките ѝ, за да изберете и копирате само нея. Показани: <span id="shown-n">{{ rows|length }}</span>.</p>
 <div id="col-copy-bar" class="col-copy-bar" hidden>
   <span id="col-copy-info"></span>
   <button type="button" class="btn small primary" id="col-copy-btn" data-help="col-copy" title="Копира стойностите на избраните клетки от колоната (по един ред за клетка) – готово за поставяне в Excel или таблица">Копирай колоната</button>
@@ -162,7 +158,12 @@
 <p class="mobile-scroll-hint muted small" aria-hidden="true">← Плъзнете таблицата настрани за статус, дати и останалите колони →</p>
 <div class="agrid-wrap" id="sched">
 {{ table(rows, groups, {'status': 'Статус', 'visa': 'Тип виза', 'employer': 'Работодател', 'contact': 'Контакт', 'assigned': 'Отговорник'}.get(group, '')) }}
+{#- the ONE shared editor of the grid: it opens over the cell being changed and takes its help and hover text -#}
+<input id="grid-ed" class="agrid-ed" hidden autocomplete="off" autocapitalize="off" spellcheck="false" data-help="g-edit" title="Новата стойност на клетката: Enter или Tab я записват, Esc отказва" aria-label="Стойност на клетката">
+<select id="grid-ed-sel" class="agrid-ed" hidden data-help="g-edit" title="Изберете новата стойност – записва се веднага" aria-label="Избор за клетката"></select>
 </div>
+{#- „Генерирай“ in „Интервю виза“: one form for every row (the button of the row puts its worker in the address) -#}
+<form method="post" id="interview-form" hidden data-url="{{ url_for('worker_interview_docs', cid=987654321) }}"><input type="hidden" name="next" value="{{ request.full_path }}"></form>
 {% else %}<p class="empty">Няма работници, които отговарят на филтрите.</p>{% endif %}
 <dialog id="card" class="card-dialog" aria-label="Карта на работника">
   <div class="card-head"><b id="card-title">Карта</b><button type="button" class="btn small" id="card-close" data-help="card-close" title="Затваря картата">Затвори</button></div>
@@ -177,6 +178,7 @@
   if (!wrap) return;
   const msg = document.getElementById('save-msg');
   function say(text, cls) { msg.textContent = text; msg.className = 'save-msg ' + (cls || ''); }
+  let editor = null;      // the ONE shared editor of the cells (static/agrid.js, attachEditor) - set up below
 
   // --- columns: hide / show, remembered in this browser; the export links leave the hidden ones out ---
   const KEY = 'agrid-cols';
@@ -188,6 +190,8 @@
   const boxes = {};
   function store() { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) { /* private window */ } }
   function setCol(col, on) {
+    // hiding columns is the user's own action: an editor open in one saves what was typed first, as a click away
+    if (!on && editor) editor.close();
     saved[col] = on;
     wrap.querySelectorAll('[data-col="' + col + '"]').forEach(c => c.style.display = on ? '' : 'none');
     if (boxes[col]) boxes[col].checked = on;
@@ -204,6 +208,7 @@
     });
     const app = Object.keys(boxes).filter(c => wrap.querySelector('th.appcol[data-col="' + c + '"]'));
     addinfo.checked = app.some(c => boxes[c].checked);
+    if (editor) editor.reposition();      // a hidden column or row takes the editor away; a moved one takes it along
   }
   wrap.querySelectorAll('th[data-col]').forEach(function (th) {
     const col = th.dataset.col;
@@ -320,11 +325,14 @@
   // Vertical cell drag / Shift+click strictly inside one column
   wrap.addEventListener('mousedown', function (e) {
     if (e.button !== 0) return;
-    const td = e.target.closest('td[data-col]');
+    const onEditor = editor ? editor.cellOf(e.target) : null;       // the shared editor stands for its cell
+    if (onEditor && e.target.tagName === 'SELECT') return;           // the list opens: no column drag from it
+    const td = onEditor || e.target.closest('td[data-col]');
     const tr = td ? td.closest('tr[data-id]') : null;
     if (!td || !tr) return;
     const col = td.dataset.col;
-    const interactive = !!e.target.closest('input,select,a,button');
+    // an editable cell opens the editor on click (like the fields before): a drag still selects its column
+    const interactive = !!onEditor || !!e.target.closest('a,button,td[data-field]');
     if (e.shiftKey && colAnchor && colAnchor.col === col) {
       e.preventDefault();
       window.agridSearch.selectColumnRange(wrap, col, colAnchor.tr, tr);
@@ -385,8 +393,9 @@
     clearSel();
   });
 
-  // --- colour of a status / visa chip after a change ---
+  // --- the settings of the grid: grouping, sorting, filters, chip colours and the lists of the shared select ---
   const COLORS = {{ chip_colors|tojson }};
+  {%- set grid_users = [] %}{% for u in users %}{% set _ = grid_users.append({'id': u.id, 'name': u.full_name or u.username, 'active': u.is_active == 1}) %}{% endfor %}
   const GRID_CFG = {
     group: {{ group|tojson }},
     groupLabel: {{ {'status': 'Статус', 'visa': 'Тип виза', 'employer': 'Работодател', 'contact': 'Контакт', 'assigned': 'Отговорник'}.get(group, '')|tojson }},
@@ -400,12 +409,11 @@
       assigned: {{ f_assigned|tojson }}
     },
     colors: COLORS,
+    // the options of Статус, Тип виза and Отговорник: once per page (an inactive user only where still chosen)
+    lists: { visa: {{ visa_types|tojson }}, users: {{ grid_users|tojson }} },
     query: ''
   };
-  function recolor(el) {
-    window.agridSearch.styleChip(el, el.value, el.dataset.kind, COLORS);
-  }
-  window.agridSearch.remember(wrap);
+  GRID_CFG.lists.status = GRID_CFG.statuses;
 
   // --- groups fold / unfold, like Airtable (delegated so dynamically created groups work too) ---
   wrap.addEventListener('click', function (e) {
@@ -414,6 +422,7 @@
     const body = b.closest('tbody'); const open = b.getAttribute('aria-expanded') === 'true';
     body.querySelectorAll('tr[data-id]').forEach(tr => tr.hidden = open);
     b.setAttribute('aria-expanded', String(!open)); b.textContent = open ? '▸' : '▾';
+    if (editor) editor.reposition();
   });
 
   // --- record card (expand), with the passport photos ---
@@ -431,36 +440,46 @@
     } catch (err) { document.getElementById('card-body').textContent = 'Няма връзка със сървъра.'; }
   });
 
-  // --- inline save (serialized per control so rapid edits never race or revert to stale values) ---
+  // --- „Генерирай“ in „Интервю виза“: the row's button sends the ONE shared form for its worker ---
+  const genForm = document.getElementById('interview-form');
+  wrap.addEventListener('click', function (e) {
+    const b = e.target.closest('button[data-cid]');
+    if (!b || !genForm) return;
+    genForm.setAttribute('action', genForm.dataset.url.replace('987654321', b.dataset.cid));
+    genForm.submit();
+  });
+
+  // --- save a cell (serialized per cell so rapid edits never race or revert to stale values) ---
+  // The editor hands over the cell and the new value; the save needs neither the editor nor the focus any more.
+  const A = window.agridSearch;
   const searchInput = document.getElementById('grid-search');
   const saveQueues = new WeakMap();
   const statusBaseTitle = 'Изборът се записва веднага, без проверките на „Следваща стъпка“';
-  wrap.addEventListener('change', (e) => {
-    const el = e.target.closest('.cell');
-    if (!el) return;
-    const tr = el.closest('tr');
-    const field = el.dataset.field;
-    const chosen = el.value;
-    const seq = (el._saveSeq || 0) + 1;
-    el._saveSeq = seq;
-    el.classList.remove('bad'); el.classList.add('saving');
+  function save(td, chosen) {
+    const tr = td.closest('tr');
+    const field = td.dataset.field;
+    if (td.dataset.prev === undefined) td.dataset.prev = td.dataset.value || '';   // the last value the server has
+    const seq = (td._saveSeq || 0) + 1;
+    td._saveSeq = seq;
+    A.setCellValue(td, chosen, GRID_CFG);           // the cell shows the new value while it is being saved
+    td.classList.remove('bad', 'saved'); td.classList.add('saving');
 
-    const prevChain = saveQueues.get(el) || Promise.resolve();
+    const prevChain = saveQueues.get(td) || Promise.resolve();
     const run = prevChain.then(async () => {
-      const prev = el.dataset.prev !== undefined ? el.dataset.prev : el.defaultValue;
+      const prev = td.dataset.prev;
       const body = {}; body[field] = chosen;
       function fail(text, d) {
-        if (el._saveSeq !== seq) return;
-        el.classList.remove('saving');
+        if (td._saveSeq !== seq) return;
+        td.classList.remove('saving');
         let restore = prev;
         if (d) {
           if (field === 'status' && d.status !== undefined) restore = d.status;
           else if (field === 'assigned_user_id' && d.assigned_user_id !== undefined) restore = d.assigned_user_id ?? '';
           else if (d.values && d.values[field] !== undefined) restore = d.values[field] ?? '';
         }
-        window.agridSearch.revertValue(el, restore);
-        if (el.dataset.kind) recolor(el);
-        el.classList.add('bad');
+        A.revertValue(td, restore, GRID_CFG);
+        td.classList.add('bad');
+        if (editor) editor.refresh(td);
         say(text, 'error');
       }
       try {
@@ -474,35 +493,45 @@
             : 'Промяната не беше приета от сървъра. Не е записано.';
           return fail(errText, d);
         }
-        if (el._saveSeq !== seq) {
-          // A newer edit on this control is already queued; record server state only as fallback baseline.
-          if (field === 'status' && d.status !== undefined) el.dataset.prev = String(d.status);
-          else if (field === 'assigned_user_id' && d.assigned_user_id !== undefined) el.dataset.prev = String(d.assigned_user_id ?? '');
-          else if (d.values && d.values[field] !== undefined) el.dataset.prev = String(d.values[field] || '');
+        if (td._saveSeq !== seq) {
+          // A newer edit on this cell is already queued; record server state only as fallback baseline.
+          if (field === 'status' && d.status !== undefined) td.dataset.prev = String(d.status);
+          else if (field === 'assigned_user_id' && d.assigned_user_id !== undefined) td.dataset.prev = String(d.assigned_user_id ?? '');
+          else if (d.values && d.values[field] !== undefined) td.dataset.prev = String(d.values[field] || '');
           return;
         }
-        el.classList.remove('saving');
-        if (field === 'status' && d.status !== undefined) window.agridSearch.commitValue(el, d.status);
-        else if (field === 'assigned_user_id' && d.assigned_user_id !== undefined) window.agridSearch.commitValue(el, d.assigned_user_id ?? '');
-        else if (d.values && d.values[field] !== undefined) window.agridSearch.commitValue(el, d.values[field] || '');
-        else window.agridSearch.commitValue(el, chosen);
-        const sel = tr.querySelector('.status-sel');
-        if (sel) {
-          sel.classList.remove('delay-none', 'delay-orange', 'delay-red');
-          sel.classList.add('pill-sel', 'delay-' + (d.delay || 'none'));
-          sel.title = (d.delay ? ('Забавяне: ' + d.days_in_status + ' дни в този статус. ') : '') + statusBaseTitle;
+        td.classList.remove('saving');
+        // the server's value wins (e.g. a date typed as 5.11.26 comes back as 05.11.2026)
+        if (field === 'status' && d.status !== undefined) A.commitValue(td, d.status, GRID_CFG);
+        else if (field === 'assigned_user_id' && d.assigned_user_id !== undefined) A.commitValue(td, d.assigned_user_id ?? '', GRID_CFG);
+        else if (d.values && d.values[field] !== undefined) A.commitValue(td, d.values[field] || '', GRID_CFG);
+        else A.commitValue(td, chosen, GRID_CFG);
+        const st = tr.querySelector('td[data-field="status"]');
+        if (st) {
+          const pill = st.querySelector('.pill');
+          if (pill) {
+            pill.classList.remove('delay-none', 'delay-orange', 'delay-red');
+            pill.classList.add('delay-' + (d.delay || 'none'));
+          }
+          st.title = (d.delay ? ('Забавяне: ' + d.days_in_status + ' дни в този статус. ') : '') + statusBaseTitle;
         }
         tr.querySelector('[data-out=days]').textContent = d.days_in_status ?? '';
         tr.querySelector('[data-out=delay]').innerHTML = d.delay ? '<span class="tag delay-' + d.delay + '">' + (d.delay === 'red' ? 'червено' : 'оранжево') + '</span>' : '';
         tr.querySelector('[data-out=res]').innerHTML = d.residence_days === null ? '' : '<span class="res-' + d.residence_band + '">' + d.residence_days + '</span>';
-        el.classList.add('saved'); setTimeout(() => el.classList.remove('saved'), 1200);
-        if (el.dataset.kind) recolor(el);
+        td.classList.add('saved'); setTimeout(() => td.classList.remove('saved'), 1200);
         const oldBody = tr.closest('tbody');
+        const focused = tr.contains(document.activeElement) ? document.activeElement : null;
         GRID_CFG.query = searchInput ? searchInput.value : '';
-        const n = window.agridSearch.regroup(wrap, GRID_CFG, tr);
+        const n = A.regroup(wrap, GRID_CFG, tr);
+        // a row that moved to another group keeps the keyboard on its cell
+        if (focused && document.activeElement !== focused && !tr.hidden
+            && !tr.classList.contains('filter-miss') && !tr.classList.contains('search-miss')) {
+          try { focused.focus({ preventScroll: true }); } catch (_) { focused.focus(); }
+        }
         if (shownEl) shownEl.textContent = n;
         refresh();
         updateColBar();
+        if (editor) editor.refresh(td);
         if (tr.classList.contains('filter-miss')) {
           say('Записано. Редът е скрит от активния филтър.', 'ok');
         } else if (tr.classList.contains('search-miss')) {
@@ -520,8 +549,16 @@
         fail('Няма връзка със сървъра. Не е записано.', null);
       }
     });
-    saveQueues.set(el, run.catch(() => {}));
-  });
+    saveQueues.set(td, run.catch(() => {}));
+  }
+  // the answer to an earlier save hid the row that was being typed in: what was typed there is not sent
+  function dropped(td, text) {
+    const tr = td.closest('tr');
+    const why = tr && tr.classList.contains('filter-miss') ? 'Редът е скрит от активния филтър'
+      : 'Редът не отговаря на търсенето';
+    say('Записано. ' + why + ' – написаното там „' + text + '“ не е записано.', 'error');
+  }
+  editor = A.attachEditor(wrap, GRID_CFG, save, dropped);
 })();
 </script>
 {% endblock %}

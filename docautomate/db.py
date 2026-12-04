@@ -439,6 +439,8 @@ _ADDED_COLUMNS = {
         ("lk_pickup_date", "TEXT"),
         ("residence_until", "TEXT"),
         ("status_changed_at", "TEXT"),
+        # Стаф Мениджмънт only: „Дата апостил“ (schedule.SM_DATE_FIELDS)
+        ("apostille_date", "TEXT"),
         # Airtable read-only mirror (aiText/attachment fields kept for display, not editable)
         ("airtable_extra", "TEXT NOT NULL DEFAULT '{}'"),
         # monthly salary when it is not the minimum wage (empty = the minimum wage from the Консултант page)

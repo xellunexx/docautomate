@@ -22,5 +22,7 @@
   {"file": "deklaracia-zhilishte-chl28.docx", "name": "Декларация за жилище по чл. 28 ЗТМТМ (сезонни)",
    "case_types": ["Виза 3 месеца"]},
   {"file": "invitation-letter.docx", "name": "Invitation Letter",
-   "case_types": ["Единно разрешение – 3 години (чл. 24и)"], "countries": "IND,NPL", "for_interview": true}
+   "case_types": ["Единно разрешение – 3 години (чл. 24и)"], "countries": "IND,NPL", "for_interview": true},
+  {"file": "viza-d-zayavlenie-ru.pdf", "name": "Заявление за виза D (RU)",
+   "case_types": ["Единно разрешение – 3 години (чл. 24и)"], "countries": "UZB", "for_interview": true}
 ]

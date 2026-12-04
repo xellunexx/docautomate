@@ -262,7 +262,7 @@ def column_labels() -> dict:
     for lst in (CANDIDATE, EMPLOYER, POSITION, CASE, COUNTRY):
         for f in lst:
             out.setdefault(f.name, f.label)
-    out.update(dict(sched.TEXT_FIELDS + sched.DATE_FIELDS))
+    out.update(dict(sched.TEXT_FIELDS + sched.DATE_FIELDS + sched.SM_DATE_FIELDS))
     out.update({"status": "Статус", "assigned_user_id": "Отговорник (№ на потребител)",
                 "employer_id": "Работодател (№ в базата)", "position_id": "Длъжност (№ в базата)",
                 "candidate_id": "Работник (№ в базата)", "case_type_id": "Вид случай (№ в базата)",

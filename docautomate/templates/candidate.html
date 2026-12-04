@@ -168,6 +168,7 @@
     </div>
     {% for k, label in sched_text %}<div class="field"><label for="s-{{ k }}">{{ label }}</label><input id="s-{{ k }}" name="{{ k }}" value="{{ row[k] }}" data-help="s:{{ k }}" title="{{ label }}. {{ sched_help.get(k, '') }}"></div>{% endfor %}
     {% for k, label in sched_dates %}<div class="field"><label for="s-{{ k }}">{{ label }}</label><input id="s-{{ k }}" name="{{ k }}" value="{{ row[k]|bgdate }}" placeholder="дд.мм.гггг" inputmode="numeric" autocomplete="off" data-help="s:{{ k }}" title="{{ label }} (дд.мм.гггг). {{ sched_help.get(k, '') }}"></div>{% endfor %}
+    {% if 'apostille_date' in sm_dates %}<div class="field"><label for="s-apostille_date">{{ sm_dates.apostille_date }}</label><input id="s-apostille_date" name="apostille_date" value="{{ row.apostille_date|bgdate }}" placeholder="дд.мм.гггг" inputmode="numeric" autocomplete="off" data-help="apostille-date" title="{{ sm_dates.apostille_date }} (дд.мм.гггг). Попълва се сама с днешната дата, когато статусът стане „Подаден за апостил“; вече попълнена дата не се сменя"></div>{% endif %}
     <div class="form-actions"><button class="btn primary" data-help="s-save" title="Записва статуса, отговорника, контакта, входящия номер и датите. Статусът се сменя веднага, без проверките на „Следваща стъпка“ и без документи">Запиши графика</button></div>
   </form>
   <details class="addinfo-box">
@@ -227,7 +228,7 @@
         {% else %}<span class="tag ok" title="Всички полета на тази бланка имат стойност">всичко е попълнено</span>{% endif %}</li>
     {% endfor %}
     </ul>
-    {% else %}<p class="help">За този работник няма бланки за интервю за виза. Кои бланки са за интервюто, се отбелязва в меню Бланки, колона „За интервю“. Invitation Letter е само за Индия и Непал.</p>{% endif %}
+    {% else %}<p class="help">За този работник няма бланки за интервю за виза. Кои бланки са за интервюто, се отбелязва в меню Бланки, колона „За интервю“. Invitation Letter е само за Индия и Непал, а заявлението за виза D (на руски) – само за Узбекистан.</p>{% endif %}
   </div>
   {% endif %}
   {% endif %}

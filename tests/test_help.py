@@ -91,7 +91,7 @@ def pages(client, app):
             ("employment_history_edit", f"/workers/{cid}/history/1/edit"),
             ("assignment_edit", f"/workers/{cid}/assignments/new"), ("assignment_edit", "/assignments/1/edit"),
             ("assignment_board", "/assignments"),
-            ("schedule", f"/schedule/{cid}/card"), ("board", "/board"), ("reports", "/reports"),
+            ("schedule", f"/schedule/{cid}/card"), ("board", "/board"), ("reports", "/reports"), ("insurance", "/insurance"),
             ("cases", "/cases"), ("case_edit", f"/cases/{case_id}/edit"), ("case_edit", "/cases/new"),
             ("case_view", f"/cases/{case_id}"), ("templates", "/templates"), ("placeholders", "/placeholders"),
             ("agency", "/agency"), ("case_types", "/case-types"), ("countries", "/countries"),
@@ -169,6 +169,8 @@ ALLOWED_LATIN = {"airtable", "synchro", "docautomate", "excel", "pdf", "word", "
 ALLOWED_LATIN |= {"candidates", "grid", "view", "download", "ii", "iii", "iv", "vi", "uzb", "kgz", "contact", "phone",
                   "country", "kitchen", "worker", "manager", "ood", "gr", "sofia", "tashkent", "region", "treyd",
                   "zhelyazkov"}
+# keys as printed on the keyboard (the grid's shared editor: Enter, Tab, Shift+Tab, Esc)
+ALLOWED_LATIN |= {"enter", "tab", "shift", "esc"}
 
 
 def _latin_words(text):

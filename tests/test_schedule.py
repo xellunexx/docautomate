@@ -342,11 +342,12 @@ def test_interview_documents_have_their_own_button_and_land_in_the_interview_col
     client.post(f"/schedule/{cid}", json={"visa_type": "3 години"})
     c = _db(app)
     page = client.get(f"/candidates/{cid}").get_data(as_text=True)
-    assert "Генерирай документи интервю за виза (1)" in page
+    assert "Генерирай документи интервю за виза (2)" in page   # Декларация за жилище + the UZB visa form D (04.12.2026)
     # back to the same view of the График
     r = client.post(f"/candidates/{cid}/interview-docs", data={"next": "/schedule?group=none"})
     assert r.status_code == 302 and r.headers["Location"].endswith("/schedule?group=none")
-    assert [n.split(" - ")[0] for n in _names(c, cid, "visa_interview")] == ["Декларация за жилище"]
+    first = sorted(n.split(" - ")[0] for n in _names(c, cid, "visa_interview"))
+    assert first == ["Декларация за жилище", "Заявление за виза D (RU)"]
     grid = client.get("/schedule?group=none").get_data(as_text=True)
     assert "Декларация за жилище - Тестова Анна.pdf" in grid    # shown in the „Интервю виза“ column
     # an Indian worker also gets the Invitation Letter
@@ -355,13 +356,14 @@ def test_interview_documents_have_their_own_button_and_land_in_the_interview_col
     c.commit()
     r = client.post(f"/candidates/{cid}/interview-docs", data={"next": "https://example.com/x"})
     assert r.headers["Location"].endswith(f"/candidates/{cid}#attachments")    # never sent to another site
-    assert sorted(n.split(" - ")[0] for n in _names(c, cid, "visa_interview")[1:]) == [
-        "Invitation Letter", "Декларация за жилище"]
+    assert sorted(n.split(" - ")[0] for n in _names(c, cid, "visa_interview")[len(first):]) == [
+        "Invitation Letter", "Декларация за жилище"]                     # the Uzbek visa form is not for India
     # the main set no longer makes them
     client.post(f"/candidates/{cid}/generate")
     gen = c.execute("SELECT max(id) FROM generation").fetchone()[0]
     made = {r[0] for r in c.execute("SELECT template_name FROM generated_file WHERE generation_id=?", (gen,))}
     assert made and "Декларация за жилище" not in made and "Invitation Letter" not in made
+    assert "Заявление за виза D (RU)" not in made
 
 
 def test_extension_has_no_interview_and_keeps_the_housing_declaration_in_its_set(client, app, monkeypatch):
@@ -490,3 +492,75 @@ def test_excel_and_pdf_exports_preserve_grouped_and_explicit_person_order(client
     # Flat group=none preserves ref_no ascending order
     names_flat = xlsx_names(client.get("/schedule.xlsx?group=none").data)
     assert names_flat == ["Първи Работещ", "Втори Нов", "Трети Подаден"]
+
+
+# ---------------------------------------------------------------- light grid (04.12.2026): Safari typed 0.6–1.4 s late
+GRID_STATUSES = ("Нов", "Подаден Миграция", "Готови документи", "Получено разрешение")
+
+
+def _seed_grid(app, n):
+    """n workers for the grid tests: statuses, visa types, dates, contacts, an active and an inactive Отговорник
+    (the inactive one still assigned to „Работник 03“), „Работник 05“ with an old status that is not in the
+    list and „Работник 04“ with a contact on two lines (Airtable keeps line breaks). Returns the ids the tests
+    need."""
+    from werkzeug.security import generate_password_hash
+    c = _db(app)
+    pw = generate_password_hash("parola-123")
+    maria = c.execute("INSERT INTO app_user (username, full_name, password_hash, is_active)"
+                      " VALUES ('maria', 'Мария Активна', ?, 1)", (pw,)).lastrowid
+    petar = c.execute("INSERT INTO app_user (username, full_name, password_hash, is_active)"
+                      " VALUES ('petar', 'Петър Неактивен', ?, 0)", (pw,)).lastrowid
+    emp = c.execute("INSERT INTO employer (name) VALUES ('Сийд ООД')").lastrowid
+    for i in range(1, n + 1):
+        c.execute("INSERT INTO candidate (ref_no, name_cyr, name_lat, status, visa_type, contact, filed_date,"
+                  " employer_id, assigned_user_id) VALUES (?,?,?,?,?,?,?,?,?)",
+                  (i, f"Работник {i:02d}", f"Worker {i:02d}", "Стар статус" if i == 5 else GRID_STATUSES[i % 4],
+                   ("3 години", "3 месеца", "")[i % 3],
+                   "Посредник Иван\n+359 888 000 111" if i == 4 else (f"Контакт {i:02d}" if i % 2 else ""),
+                   f"2026-10-{i % 28 + 1:02d}" if i % 3 == 0 else None, emp,
+                   petar if i == 3 else (maria if i % 2 == 0 else None)))
+    c.commit()
+    return {"maria": maria, "petar": petar, "odd": "Работник 05"}
+
+
+class _GridTags:
+    """Counts the tags inside <table class="agrid">."""
+
+    def __init__(self, html):
+        from html.parser import HTMLParser
+        self.inside, self.counts = 0, {}
+        outer = self
+
+        class P(HTMLParser):
+            def handle_starttag(self, tag, attrs):
+                if tag == "table":
+                    if outer.inside or "agrid" in (dict(attrs).get("class") or ""):
+                        outer.inside += 1
+                elif outer.inside:
+                    outer.counts[tag] = outer.counts.get(tag, 0) + 1
+
+            def handle_endtag(self, tag):
+                if tag == "table" and outer.inside:
+                    outer.inside -= 1
+        P().feed(html)
+
+
+def test_grid_table_holds_no_form_controls(client, app):
+    """The live Справки (358 workers) had 4,701 <input>, 1,079 <select> (8,273 <option>) and a <form> per row in
+    one table, and Safari showed each typed character 0.6–1.4 s late. The cells are plain text now and one shared
+    editor opens over the clicked cell: the table holds no form controls, whatever the number of workers."""
+    _seed_grid(app, 60)
+    for url in ("/schedule", "/schedule?group=none"):
+        html = client.get(url).get_data(as_text=True)
+        tags = _GridTags(html).counts
+        assert tags.get("tr", 0) >= 60 and html.count('<tr data-id="') == 60, url
+        assert {t: tags.get(t, 0) for t in ("input", "select", "textarea", "form", "option")} == \
+            {"input": 0, "select": 0, "textarea": 0, "form": 0, "option": 0}, url
+        # the option lists are on the page once, not once per row: only the filters and the shared editor
+        assert html.count("<option") < 60, url
+        # the cells still carry what the readers need: field, kind, raw value, help and hover text
+        assert 'data-field="status" data-kind="status" data-value="Получено разрешение"' in html
+        assert 'data-field="filed_date" data-kind="date" data-value="04.10.2026"' in html
+        assert 'data-help="g-status"' in html and 'data-help="s:filed_date"' in html
+        # the „Генерирай“ of „Интервю виза“ is a button per row driving ONE form outside the table
+        assert html.count('id="interview-form"') == 1 and html.count("data-cid=") == 60
