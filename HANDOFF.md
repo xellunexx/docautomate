@@ -32,6 +32,7 @@ Nothing blocked so far.
   (C1–C8, design only, waiting for his answers). Lease files 113 passed; full suite 494 passed, 0 failed, 3 skipped in 31:15 (before turn 4: 489 passed, 3 skipped; +5 = test_lease_turn4.py; ran beside the demo seed, hence slower).
 - Next, only after the operator answers Part C: build the approved items (C1, C2, C4, C7, C8 and the leasing half
   of C3/C6 are in this lane's files; the main-program half of C3 and C6 (б) is not).
+- 2026-12-05: the worker card in the portal is interactive (video, CV in the card, large photo, history newest first); `tests/test_lease_card.py`; full suite 502 passed, 0 failed, 3 skipped in 21:20 (before: 494 passed; +8 = tests/test_lease_card.py).
 - Final: the branch is ready for the operator's review. The merge into `claude/project-thread-b8f5sx` and anything in
   the live tree are the operator's step; this lane does neither. The lane STOPS here.
 

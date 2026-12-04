@@ -11,10 +11,12 @@ from __future__ import annotations
 import hashlib
 import io
 import hmac
+import re
 import secrets
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from urllib.parse import parse_qs, urlsplit
 
 from flask import (Blueprint, abort, current_app, g, make_response, redirect, render_template, request,
                    send_from_directory, url_for)
@@ -33,6 +35,54 @@ OPEN_ENDPOINTS = {"lease_portal.enter", "lease_portal.asset"}
 UNVERIFIED_OK = {"lease_portal.code", "lease_portal.code_send", "lease_portal.logout"}
 CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; "
        "font-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'")
+
+# The worker card's video (operator 2026-12-05: the card plays it). A YouTube address plays in YouTube's privacy
+# player, a link to a video file in the browser's own player; anything else stays a button to the address. The
+# card's page then allows exactly that one player or server (video_embed's "origin"), nothing more.
+YOUTUBE_PLAYER = "https://www.youtube-nocookie.com"
+YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "youtube-nocookie.com",
+                 "www.youtube-nocookie.com"}
+VIDEO_FILES = {".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".ogv": "video/ogg", ".ogg": "video/ogg"}
+_YOUTUBE_ID = re.compile(r"[A-Za-z0-9_-]{11}")
+_HOST = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
+
+
+def video_link(url: str | None) -> str:
+    """The address as the card may link it: https, a plain host name, no user name or password; otherwise ''.
+    The office form already asks for https (lease_admin); this also covers a row written any other way."""
+    url = (url or "").strip()
+    try:
+        u = urlsplit(url)
+        u.port
+    except ValueError:
+        return ""
+    if u.scheme != "https" or u.username or u.password or not _HOST.fullmatch(u.hostname or ""):
+        return ""
+    return url
+
+
+def video_embed(url: str | None) -> dict | None:
+    """{"kind": "youtube"|"file", "src", "origin"[, "type"]} when the card can play the video itself, else None."""
+    url = video_link(url)
+    if not url:
+        return None
+    u = urlsplit(url)
+    host = u.hostname
+    if host in YOUTUBE_HOSTS:
+        parts = [p for p in u.path.split("/") if p]
+        if host == "youtu.be":
+            vid = parts[0] if parts else ""
+        elif parts[:1] == ["watch"]:
+            vid = parse_qs(u.query).get("v", [""])[0]
+        else:
+            vid = parts[1] if len(parts) >= 2 and parts[0] in ("shorts", "embed", "live") else ""
+        if not _YOUTUBE_ID.fullmatch(vid):
+            return None
+        return {"kind": "youtube", "src": f"{YOUTUBE_PLAYER}/embed/{vid}", "origin": YOUTUBE_PLAYER}
+    kind = VIDEO_FILES.get(PurePosixPath(u.path).suffix.lower())
+    if kind is None:
+        return None
+    return {"kind": "file", "src": url, "type": kind, "origin": f"https://{host}" + (f":{u.port}" if u.port else "")}
 
 SESSION_SQL = """
 SELECT s.*, l.employer_id, l.contract_id, l.active AS link_active, l.valid_until, l.contact_email, l.visibility,
@@ -119,9 +169,15 @@ def _gate():
 def _headers(resp):
     resp.headers["Cache-Control"] = "no-store"
     resp.headers["Referrer-Policy"] = "no-referrer"
-    resp.headers["X-Frame-Options"] = "DENY"
     resp.headers["X-Content-Type-Options"] = "nosniff"
-    resp.headers["Content-Security-Policy"] = CSP
+    if g.get("lp_frameable"):
+        # the CV shown inside the worker's card: only the portal's own pages may frame it; a PDF runs no script
+        resp.headers["X-Frame-Options"] = "SAMEORIGIN"
+        resp.headers["Content-Security-Policy"] = "frame-ancestors 'self'"
+    else:
+        resp.headers["X-Frame-Options"] = "DENY"
+        extra = g.get("lp_csp") or {}
+        resp.headers["Content-Security-Policy"] = CSP + "".join(f"; {k} {' '.join(v)}" for k, v in extra.items())
     return resp
 
 
@@ -349,10 +405,14 @@ def worker(cid):
         abort(404)
     card = lease_workers.portal_cards(db, vis, today, with_cv=True)[0]
     start = max(card["free_from"] or today, today + timedelta(days=1))
+    video = video_embed(card["video_url"])
+    if video:   # this page, and only it, may load the one player or video server the card needs
+        g.lp_csp = {("frame-src" if video["kind"] == "youtube" else "media-src"): ["'self'", video["origin"]]}
     return render_template(
         "lease_portal_worker.html", w=card, price=_price(db, card["profession"]), start=start,
         durations=lease_reserve.DURATIONS, duration_label=lease_reserve.duration_label,
-        hold_days=lease_db.int_setting(db, "hold_working_days"), active="workers")
+        hold_days=lease_db.int_setting(db, "hold_working_days"), active="workers",
+        video=video, video_link=video_link(card["video_url"]))
 
 
 def _send_file(cid: int, column: str, download: bool):
@@ -374,6 +434,13 @@ def photo(cid):
 @bp.get("/rabotnik/<int:cid>/cv")
 def cv(cid):
     return _send_file(cid, "cv_file", True)
+
+
+@bp.get("/rabotnik/<int:cid>/cv/view")
+def cv_view(cid):
+    """The same CV, shown inside the worker's card (an iframe of the card's own page)."""
+    g.lp_frameable = True
+    return _send_file(cid, "cv_file", False)
 
 
 @bp.post("/rezervacia")

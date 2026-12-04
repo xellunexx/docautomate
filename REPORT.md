@@ -689,3 +689,24 @@ and holiday overtime (not modelled); the amendments of КСО and the Labour Cod
 by article; the 2027 minimum wage in the State Gazette; the portal invoice page and the two PDFs against the
 forbidden fields (no test); two real processes writing at once; the trigger and indexes on a copy of the live base;
 the PDFs' look.
+
+### After turn 4 — the worker's card made interactive (2026-12-05)
+
+The operator asked in the chat for the card to be „real interactive module, video, data, cv, history“, confirmed
+the design („Yes, build it“) and placed it on the portal, not the office („on the webpage not in the administrative
+tool“): the planned office preview was dropped. Design in `docs/leasing.md` („The worker's card in the portal“).
+
+| What | Where |
+|---|---|
+| the video plays inside the card: YouTube privacy player, or the browser's player for a video file; other links stay a button | `lease_portal.video_link`, `video_embed`, `lease_portal_worker.html` |
+| the page's security policy opens for that one source only (`frame-src` or `media-src`); every other portal response unchanged | `lease_portal._headers` |
+| the CV opens inside the card (`/naem/rabotnik/<id>/cv/view`, framable only by the portal itself); download unchanged | `lease_portal.cv_view` |
+| the photo opens large; work before Bulgaria newest first | template, `lease.css`, `lease_source.cv` |
+| a stored address that is not https, carries a user or password, or has a bad host name is not shown at all | `video_link` (before: a `javascript:` row became a link) |
+
+Consequences said plainly: a YouTube video on a card tells YouTube the portal's address (origin only, never the
+token or the page path) — YouTube asks embedding pages to send it (from its embed rules; not measured here); a video file on another server is fetched by the
+employer's browser from that server. Measured: `tests/test_lease_card.py` red 6 failed / 2 passed → 8 passed;
+mutation check 7 of 7 caught; lease files 121 passed; `test_help.py` 5 passed; full suite 502 passed, 0 failed, 3 skipped in 21:20 (before: 494 passed; +8 = tests/test_lease_card.py). Not
+measured: playback and the PDF on a real screen (the server's answers were checked, not the browser's display);
+phones (an iPhone shows only the first page of a PDF inside a page — the download stays).

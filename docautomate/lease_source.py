@@ -74,11 +74,12 @@ def worker(conn, cid: int) -> Worker | None:
 
 
 def cv(conn, cid: int) -> list[dict]:
-    """Work before Bulgaria (A2's Nepal history): employer, position, place, period. The free-text description
-    and the source are left out: they may hold notes from the interview that are not for an employer."""
+    """Work before Bulgaria (A2's Nepal history): employer, position, place, period, newest first (as a CV reads).
+    The free-text description and the source are left out: they may hold notes from the interview that are not
+    for an employer."""
     return [dict(r) for r in conn.execute(
         "SELECT employer_name, position_title, location, start_date, end_date FROM a2_employment_history"
-        " WHERE candidate_id=? ORDER BY coalesce(start_date, ''), id", (cid,))]
+        " WHERE candidate_id=? ORDER BY coalesce(start_date, '') DESC, id DESC", (cid,))]
 
 
 def stages(conn) -> list[str]:

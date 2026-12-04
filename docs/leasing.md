@@ -65,6 +65,23 @@ Stage 2 decisions (this lane; reversible):
   outside the month, a bad number, over 24 h a day, a locked day without a reason). `openpyxl` was added to
   read it (the only new dependency; `xlsxwriter` only writes).
 
+The worker's card in the portal (operator, 2026-12-05: „the card has to be real interactive module, video, data,
+cv, history“ — on the portal, not the office):
+
+- **The video plays inside the card.** A YouTube address plays in YouTube's privacy player
+  (`www.youtube-nocookie.com/embed/<id>`; the frame sends only the portal's origin as referrer, which YouTube asks
+  embedding pages for — not measured here); a link to a video file (`.mp4 .m4v .webm .ogv .ogg`) plays in the browser's player; anything else stays a
+  button to a new tab. Only an https address with a plain host name and no user name or password is used at all
+  (`lease_portal.video_link`, `video_embed`).
+- **The portal's security policy opens per page, for one source.** The card's page adds `frame-src 'self'
+  https://www.youtube-nocookie.com` or `media-src 'self' <the file's server>`; every other portal response keeps
+  `lease_portal.CSP` unchanged.
+- **The CV opens inside the card**: `/naem/rabotnik/<id>/cv/view` sends the same file inline, framable only by
+  the portal's own pages (`X-Frame-Options: SAMEORIGIN`, `frame-ancestors 'self'`); the download `/cv` is unchanged.
+  Both answer only for a worker the employer's link shows.
+- **The photo opens large** (CSS `:target`, no script) and **work before Bulgaria is newest first**
+  (`lease_source.cv`). Test: `tests/test_lease_card.py`.
+
 Stage 3 decisions (this lane; reversible):
 
 - **All money arithmetic is in `lease_calc`** (the L2 contract, built by this lane per the operator note): Decimal
