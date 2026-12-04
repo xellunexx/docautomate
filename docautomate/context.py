@@ -49,6 +49,9 @@ PLACEHOLDERS: dict[str, tuple[str, str]] = {
     "candidate.name_cyr": ("Имена на кирилица", "Иванов Петър Сергеевич"),
     "candidate.name_lat": ("Имена на латиница (по паспорт)", "Ivanov Petr Sergeevich"),
     "candidate.names": ("Кирилица / латиница", "Иванов Петър Сергеевич/ Ivanov Petr Sergeevich"),
+    "candidate.surname_lat": ("Фамилия на латиница (първата дума от имената по паспорт)", "Ivanov"),
+    "candidate.given_name_lat": ("Собствено име на латиница (втората дума)", "Petr"),
+    "candidate.patronymic_lat": ("Презиме на латиница (третата и следващите думи, напр. … UGLI)", "Sergeevich"),
     "candidate.gender": ("Пол (M/F)", "M"),
     "candidate.female": ("Истина, ако е жена (за {% if %})", "False"),
     "candidate.title": ("г-н / г-жа", "г-н"),
@@ -71,6 +74,7 @@ PLACEHOLDERS: dict[str, tuple[str, str]] = {
     "candidate.birth_country": ("Държава на раждане (официално име)", "Република Узбекистан"),
     "candidate.citizenship": ("Гражданство (официално име)", "Република Узбекистан"),
     "candidate.citizenship_short": ("Гражданство (кратко)", "Узбекистан"),
+    "candidate.birth_country_short": ("Държава на раждане (кратко; ако няма – гражданството)", "Узбекистан"),
     "candidate.citizenship_ru_gen": ("RU: гражданство, род. падеж", "Республики Узбекистан"),
     "candidate.citizenship_ru_instr": ("RU: гражданство, твор. падеж", "Республикой Узбекистан"),
     "candidate.citizenship_en": ("EN: гражданство (официално име)", "Republic of Uzbekistan"),
@@ -274,11 +278,17 @@ def assemble(cand: dict, emp: dict, pos: dict, case: dict, ctype: dict,
         rforms["v_kachestvoto"] = "в качеството си"  # correct for both genders
     cit = dict(citizenship) if citizenship else {}
     bc = dict(birth_country) if birth_country else {}
+    # the passport order is Фамилия Име Презиме: token 1 surname, token 2 given name, the rest the
+    # patronymic (keeps "… UGLI" / "… KIZI" together)
+    lat = (cand.get("name_lat") or "").split()
 
     candidate = {
         "name_cyr": cand.get("name_cyr"),
         "name_lat": cand.get("name_lat"),
         "names": "/ ".join(x for x in (cand.get("name_cyr"), cand.get("name_lat")) if x),
+        "surname_lat": lat[0] if lat else None,
+        "given_name_lat": lat[1] if len(lat) > 1 else None,
+        "patronymic_lat": " ".join(lat[2:]) or None,
         "gender": g,
         "female": g == "F",
         **cforms,
@@ -287,6 +297,7 @@ def assemble(cand: dict, emp: dict, pos: dict, case: dict, ctype: dict,
         "birth_country": bc.get("name_official") or bc.get("name") or cit.get("name_official") or cit.get("name"),
         "citizenship": cit.get("name_official") or cit.get("name"),
         "citizenship_short": cit.get("name"),
+        "birth_country_short": bc.get("name") or cit.get("name"),
         "citizenship_ru_gen": cit.get("name_ru_gen"),
         "citizenship_ru_instr": cit.get("name_ru_instr"),
         "citizenship_en": cit.get("name_en"),

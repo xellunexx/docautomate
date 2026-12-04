@@ -57,11 +57,14 @@ def _interview_names(client, app, cid):
     return sec.split("<h3>Генерирани документи</h3>")[0]
 
 
+VISA_FORM = "Заявление за виза D (RU)"   # PDF overlay master: Uzbek workers, interview set of the 3-year permit
+
+
 # the housing declaration and the Invitation Letter are visa-interview documents (client, 29.11.2026): on a path
 # with the interview they are made by their own button; Удължаване has no interview and keeps them in its set
 @pytest.mark.parametrize("iso3,visa,present,absent,interview", [
     ("UZB", "3 години", ["Трудов договор (BG/RU)", "Заявление", "Контролен лист", "Обосновка"],
-     ["BG/EN", "Invitation Letter", "Декларация за жилище"], ["Декларация за жилище"]),
+     ["BG/EN", "Invitation Letter", "Декларация за жилище"], ["Декларация за жилище", VISA_FORM]),
     ("KGZ", "Удължаване", ["Трудов договор (BG/RU)", "Декларация за жилище", "Заявление", "Обосновка"],
      ["BG/EN", "Invitation Letter", "90 дни"], None),
     ("IND", "3 години", ["Трудов договор (BG/EN)"], ["BG/RU", "по чл. 28", "Invitation Letter", "Декларация за жилище"],
@@ -89,7 +92,7 @@ def test_set_follows_visa_type_and_country(client, app, iso3, visa, present, abs
     else:
         for name in interview:
             assert f"<b>{name}</b>" in block, (iso3, visa, name)
-        for name in {"Invitation Letter", "Декларация за жилище"} - set(interview):
+        for name in {"Invitation Letter", "Декларация за жилище", VISA_FORM} - set(interview):
             assert f"<b>{name}</b>" not in block, (iso3, visa, name)
 
 
