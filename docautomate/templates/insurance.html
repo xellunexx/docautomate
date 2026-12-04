@@ -1,0 +1,60 @@
+{% extends 'base.html' %}
+{% block title %}Застраховки{% endblock %}
+{% block body %}
+<h1>Застраховки</h1>
+<p class="intro">Медицинска застраховка за работниците с дата в колона „Интервю за виза“ днес или по-късно (без „Отказ“, „Уволнен“, „Избягал“): по един Excel файл и едно писмо за всеки работодател. Застраховката започва 1 месец след датата на интервюто и е за 6 месеца до същата дата. Програмата само подготвя – писмото тръгва, когато натиснете „Изпрати на застрахователя“.</p>
+
+<form method="post" action="{{ url_for('insurance_settings') }}" class="grid-form">
+  <div class="field">
+    <label for="ins-to">Имейл на застрахователя</label>
+    <input id="ins-to" name="insurer_to" value="{{ s.get('insurer_to', '') }}" {{ 'disabled' if not current_user.is_super }} data-help="ins-to" title="Имейли на застрахователя, разделени със запетая. Копие получава адресът на подателя от „Имейл рапорти“">
+    <p class="help">Разделени със запетая. Копие и отговорите отиват до адреса на подателя: {{ s.get('mail_from') or 'не е настроен' }}.{% if not current_user.is_super %} Променя се от супер юзър.{% endif %}</p>
+  </div>
+  {% if current_user.is_super %}
+  <div class="form-actions"><button class="btn" data-help="ins-save" title="Записва имейла на застрахователя">Запиши</button></div>
+  {% endif %}
+</form>
+
+{% if changed %}
+<h2>Сменена дата на интервю</h2>
+<p class="muted small">Тези работници са заявени с друга дата на интервю. „Заяви отново“ ги връща в списъка за нова заявка.</p>
+<table class="list"><thead><tr><th>Работник</th><th>Работодател</th><th>Заявена дата</th><th>Сега</th><th></th></tr></thead><tbody>
+{% for c in changed %}<tr><td>{{ c.name_lat }}</td><td>{{ c.employer_name or '' }}</td><td>{{ fmt(c.old) }}</td><td>{{ fmt(c.new) or 'няма' }}</td>
+<td><form method="post" action="{{ url_for('insurance_again', rid=c.id) }}"><button class="btn" data-help="ins-again" title="Отменя старата заявка: работникът отново чака заявка с новите дати">Заяви отново</button></form></td></tr>{% endfor %}
+</tbody></table>
+{% endif %}
+
+{% for g in groups %}
+<section class="card">
+  <h2>{{ g.employer.name if g.employer else 'Без работодател' }}</h2>
+  <table class="list"><thead><tr><th>Работник</th><th>Гражданство</th><th>Дата на раждане</th><th>Паспорт</th><th>Интервю</th><th>Начало</th><th>Край</th></tr></thead><tbody>
+  {% for r in g.rows %}<tr><td>{{ r.name_lat }}</td><td>{{ r.citizenship }}</td><td>{{ fmt(r.birth_date) }}</td><td>{{ r.passport_no }}</td><td>{{ fmt(r.interview) }}</td><td>{{ fmt(r.start) }}</td><td>{{ fmt(r.end) }}</td></tr>{% endfor %}
+  {% for r in g.missing %}<tr><td>{{ r.name_lat }}</td><td>{{ r.citizenship }}</td><td>{{ fmt(r.birth_date) }}</td><td>{{ r.passport_no }}</td><td colspan="3"><span class="tag warn">няма дата на интервю – не влиза във файла и писмото</span></td></tr>{% endfor %}
+  </tbody></table>
+  {% if g.employer and g.rows %}
+  <details>
+    <summary data-help="ins-preview" title="Показва темата и текста на писмото до застрахователя">Писмо до застрахователя</summary>
+    <p><b>{{ g.mail[0] }}</b></p>
+    <pre class="mail-preview">{{ g.mail[1] }}</pre>
+  </details>
+  <div class="form-actions">
+    <a class="btn" href="{{ url_for('insurance_xlsx', eid=g.employer.id) }}" data-help="ins-xlsx" title="Сваля Excel файла за застрахователя за този работодател">Свали Excel</a>
+    <form method="post" action="{{ url_for('insurance_send', eid=g.employer.id) }}" style="display:inline" onsubmit="this.querySelector('button').disabled=true">
+      <button class="btn primary" data-help="ins-send" title="{{ 'Не може да се изпрати: ' ~ g.blockers|join('; ') if g.blockers else 'Изпраща писмото с Excel файла до застрахователя' }}" {{ 'disabled' if g.blockers }}>Изпрати на застрахователя</button>
+    </form>
+    <form method="post" action="{{ url_for('insurance_mark', eid=g.employer.id) }}" style="display:inline" onsubmit="this.querySelector('button').disabled=true">
+      <button class="btn" data-help="ins-mark" title="Отбелязва работниците като заявени ръчно, без да праща писмо">Отбележи като изпратено</button>
+    </form>
+  </div>
+  {% if g.blockers %}<p class="muted small">Изпращането не е възможно: {{ g.blockers|join('; ') }}.</p>{% endif %}
+  {% endif %}
+</section>
+{% else %}
+<p class="empty">Няма работници с предстояща дата на интервю за виза, които чакат заявка за застраховка.</p>
+{% endfor %}
+
+<h2>Последни изпращания</h2>
+{% if log %}<table class="list"><thead><tr><th>Кога</th><th>Работодател</th><th>До</th><th>Резултат</th></tr></thead><tbody>
+{% for l in log %}<tr><td>{{ l.sent_at[:16] }}</td><td>{{ l.period }}</td><td>{{ l.recipients }}</td><td>{% if l.ok %}<span class="tag ok">изпратено</span>{% else %}<span class="tag warn">{{ l.error }}</span>{% endif %}</td></tr>{% endfor %}
+</tbody></table>{% else %}<p class="empty">Още няма изпратени заявки.</p>{% endif %}
+{% endblock %}
