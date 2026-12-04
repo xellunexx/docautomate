@@ -79,6 +79,7 @@
   {% endwith %}
   {% block body %}{% endblock %}
 </main>
+<script src="{{ url_for('static', filename='selectfilter.js') }}"></script>
 {% block scripts %}{% endblock %}
 <script id="help-data" type="application/json">{{ help_data|tojson }}</script>
 <script src="{{ url_for('static', filename='help.js') }}"></script>

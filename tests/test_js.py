@@ -114,3 +114,46 @@ def test_mobile_nav_drawer_and_table_card_labels(client, app, tmp_path):
         assert "all passed" in run_js("mobile_nav.mjs")
     finally:
         os.environ.pop("MOBILE_HTML", None)
+
+
+@needs_node
+def test_dependent_lists_hold_only_what_applies(client, app, tmp_path):
+    """Safari ignores <option hidden>: the job/address lists of „Нов работник“ and the job/worker lists of
+    „Нов случай“ must HOLD only the chosen employer's (or the search's) entries, not hide the rest (04.12.2026)."""
+    import json
+    from pathlib import Path as P
+    from docautomate.db import connect
+    from test_app import _employer, _id_from
+    from test_new_case import WORKER
+    new_emp = lambda name, eik, addrs: _id_from(client.post("/employers/new", data={  # noqa: E731
+        **_employer(name, eik=eik), "addresses": addrs}))
+    new_pos = lambda eid, title, nkpd="": _id_from(client.post(  # noqa: E731
+        f"/employers/{eid}/positions/new", data={"title": title, "nkpd": nkpd}))
+    a = new_emp("АПОЛО ТЕСТ ЕООД", "200000601", ["Обект А1", "Обект А2"])
+    b = new_emp("БЕТА ТЕСТ ЕООД", "200000602", ["Обект Б1"])
+    cc = new_emp("ГАМА ТЕСТ ЕООД", "200000603", [])
+    a_general, a_moto = new_pos(a, "Общ работник", "96220001"), new_pos(a, "Мотокарист")
+    b_pos = [new_pos(b, "Общ работник", "96220002"), new_pos(b, "Готвач")]
+    c_pos = new_pos(cc, "Общ работник")
+    kgz = connect(P(app.config["DATABASE"])).execute("SELECT id FROM country WHERE iso3='KGZ'").fetchone()[0]
+    saved = _id_from(client.post("/candidates/new", data={
+        **WORKER, "name_cyr": "Алимбекова Тест", "name_lat": "Alymbekova Test", "passport_no": "AC0000601",
+        "citizenship_id": str(kgz), "employer_id": str(a), "position_id": str(a_moto), "workplace_address": "Обект А2"}))
+    _id_from(client.post("/candidates/new", data={
+        **WORKER, "name_cyr": "Петрова Втора", "name_lat": "Petrova Vtora", "passport_no": "AC0000602",
+        "citizenship_id": str(kgz), "employer_id": str(b)}))
+    pages = {"CAND_NEW_HTML": "/candidates/new", "CAND_EDIT_HTML": f"/candidates/{saved}", "CASE_NEW_HTML": "/cases/new"}
+    for env, url in pages.items():
+        f = tmp_path / (env.lower() + ".html")
+        f.write_text(client.get(url).get_data(as_text=True), encoding="utf-8")
+        os.environ[env] = str(f)
+    os.environ["STATIC_DIR"] = str(HERE.parent / "docautomate" / "static")
+    os.environ["FILTER_IDS"] = json.dumps({
+        "a": a, "b": b, "c": cc, "a_pos": [a_general, a_moto], "a_general": a_general, "a_moto": a_moto,
+        "b_pos": b_pos, "c_pos": c_pos, "a_addr": ["Обект А1", "Обект А2"], "b_addr": ["Обект Б1"],
+        "cand_alim": saved})
+    try:
+        assert "all passed" in run_js("select_filter.mjs")
+    finally:
+        for env in (*pages, "STATIC_DIR", "FILTER_IDS"):
+            os.environ.pop(env, None)

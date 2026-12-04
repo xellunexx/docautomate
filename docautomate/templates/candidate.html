@@ -321,7 +321,7 @@
   document.getElementById('mrz-toggle').addEventListener('click', () => {
     const b = document.getElementById('mrz-text-box'); b.hidden = !b.hidden;
   });
-  // Address and position lists show only the chosen employer's entries.
+  // Address and position lists hold only the chosen employer's entries (filterOptions, static/selectfilter.js).
   const emp = document.getElementById('f-employer_id');
   const posSel = document.getElementById('f-position_id');
   const posNkpd = document.getElementById('f-position_nkpd');
@@ -336,13 +336,7 @@
   function filterByEmployer(init) {
     ['f-workplace_address', 'f-position_id'].forEach(function (id) {
       const sel = document.getElementById(id);
-      const shown = [];
-      sel.querySelectorAll('option[data-emp]').forEach(function (o) {
-        const show = o.dataset.emp === emp.value;
-        o.hidden = !show; o.disabled = !show;
-        if (!show && o.selected) sel.value = '';
-        if (show) shown.push(o);
-      });
+      const shown = filterOptions(sel, function (o) { return o.dataset.emp === emp.value; });
       // one choice only: take it (the server does the same when the field is left empty)
       if (id === 'f-position_id' && shown.length === 1 && !sel.value) sel.value = shown[0].value;
     });
