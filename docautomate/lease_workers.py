@@ -136,20 +136,28 @@ def previous(conn, ids, today: date, by_name: bool) -> dict[int, list[dict]]:
             "assignment_id": r["id"], "who": who, "position": r["position_title"] or "",
             "period": _period(start, end, today), "start": start, "end": end,
             "stars": rt["stars"] if rt else None, "comment": rt["comment"] if rt and not rt["hidden"] else "",
-            "rater": (r["client_name"] if by_name else who) if rt else "", "hours": rt["hours"] if rt else None,
+            "rater": (r["client_name"] if by_name else who) if rt else "",
+            "hours": format(rt["hours"].normalize(), "f").replace(".", ",") if rt and rt["hours"] else None,
         })
     return out
 
 
 def _ratings(conn, assignment_ids) -> dict[int, dict]:
-    """Stage 2 fills a3_rating; before that table exists there are no ratings."""
-    if not assignment_ids or not conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='a3_rating'").fetchone():
+    """The employer's rating of each assignment (a3_rating) with the hours worked on it (a3_hours)."""
+    if not assignment_ids:
         return {}
+    from decimal import Decimal
     marks = ",".join("?" * len(assignment_ids))
-    return {r["assignment_id"]: dict(r) for r in conn.execute(
-        f"SELECT assignment_id, stars, comment, hidden, NULL AS hours FROM a3_rating WHERE assignment_id IN ({marks})",
+    out = {r["assignment_id"]: dict(r) for r in conn.execute(
+        f"SELECT assignment_id, stars, comment, hidden FROM a3_rating WHERE assignment_id IN ({marks})",
         list(assignment_ids))}
+    for aid, h in conn.execute(f"SELECT assignment_id, hours FROM a3_hours WHERE assignment_id IN ({marks})",
+                               list(assignment_ids)):
+        if aid in out:
+            out[aid]["hours"] = out[aid].get("hours", Decimal(0)) + Decimal(h)
+    for r in out.values():
+        r.setdefault("hours", None)
+    return out
 
 
 def _period(start: date | None, end: date | None, today: date) -> str:

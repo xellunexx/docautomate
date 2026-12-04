@@ -63,6 +63,10 @@ def staff_notices(conn, today: date) -> dict:
         " JOIN employer e ON e.id=l.employer_id WHERE c.delivery='staff' AND c.used_at IS NULL"
         " AND c.expires_at>=datetime('now','localtime') AND c.attempts<? ORDER BY c.id DESC",
         (lease_db.int_setting(conn, "code_attempts"),)).fetchall()
-    out = {"pending": pending, "codes": codes}
+    from . import lease_ops
+    ops = lease_ops.notices(conn, today)   # Stage 2: endings, document expiries, extension requests, disputes
+    out = {"pending": pending, "codes": codes, "ending": ops["ending"], "expiring": ops["expiring"],
+           "extensions": ops["extensions"], "disputes": ops["disputes"]}
     out["count"] = sum(len(v) for v in out.values() if isinstance(v, list))
+    out["days"] = ops["days"]
     return out

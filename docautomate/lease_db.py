@@ -167,8 +167,68 @@ CREATE TABLE IF NOT EXISTS a3_assignment (
     bill_rate TEXT NOT NULL DEFAULT '',         -- EUR/h to the employer, regular hours
     terminated_on TEXT,
     terminated_reason TEXT NOT NULL DEFAULT '',
+    rate_invited_at TEXT,                       -- the employer was mailed the invitation to rate (Stage 2)
     created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+
+-- Stage 2: worked hours per assignment, day and hour type (spec 5.2)
+CREATE TABLE IF NOT EXISTS a3_hours (
+    id INTEGER PRIMARY KEY,
+    assignment_id INTEGER NOT NULL REFERENCES a2_assignment(id) ON DELETE CASCADE,
+    day TEXT NOT NULL,
+    hour_type TEXT NOT NULL,                    -- key from the setting hour_types (regular, overtime, …)
+    hours TEXT NOT NULL,                        -- Decimal as text, quarter hours at most
+    source TEXT NOT NULL CHECK (source IN ('admin','import','employer')),
+    entered_by TEXT NOT NULL DEFAULT '',
+    entered_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    UNIQUE (assignment_id, day, hour_type)
+);
+CREATE INDEX IF NOT EXISTS ix_a3_hours_day ON a3_hours(day);
+
+-- the employer's weekly and monthly confirmation; a confirmed period locks its days
+CREATE TABLE IF NOT EXISTS a3_hours_period (
+    id INTEGER PRIMARY KEY,
+    employer_id INTEGER NOT NULL REFERENCES employer(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('week','month')),
+    start TEXT NOT NULL,                        -- Monday of the week / first day of the month
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','confirmed','disputed')),
+    confirmed_at TEXT, confirmed_by TEXT NOT NULL DEFAULT '',
+    dispute_note TEXT NOT NULL DEFAULT '', disputed_at TEXT,
+    UNIQUE (employer_id, kind, start)
+);
+
+-- one rating per finished assignment (spec 4.5)
+CREATE TABLE IF NOT EXISTS a3_rating (
+    assignment_id INTEGER PRIMARY KEY REFERENCES a2_assignment(id) ON DELETE CASCADE,
+    stars INTEGER NOT NULL CHECK (stars BETWEEN 1 AND 5),
+    comment TEXT NOT NULL DEFAULT '',
+    hidden INTEGER NOT NULL DEFAULT 0,          -- the comment is hidden by staff; the stars still count
+    rated_by TEXT NOT NULL DEFAULT '',
+    rated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    hidden_by TEXT NOT NULL DEFAULT '', hidden_at TEXT, hidden_reason TEXT NOT NULL DEFAULT ''
+);
+
+-- the employer's „Удължи“ request; staff approve (new end date) or refuse
+CREATE TABLE IF NOT EXISTS a3_extension (
+    id INTEGER PRIMARY KEY,
+    assignment_id INTEGER NOT NULL REFERENCES a2_assignment(id) ON DELETE CASCADE,
+    employer_id INTEGER NOT NULL REFERENCES employer(id) ON DELETE CASCADE,
+    new_end TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','refused')),
+    requested_by TEXT NOT NULL DEFAULT '',
+    requested_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    decided_at TEXT, decided_by TEXT NOT NULL DEFAULT '', decision_note TEXT NOT NULL DEFAULT ''
+);
+
+-- what the daily job already mailed (so a notice goes out once)
+CREATE TABLE IF NOT EXISTS a3_notice_sent (
+    kind TEXT NOT NULL,
+    ref INTEGER NOT NULL,
+    due TEXT NOT NULL,
+    sent_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    PRIMARY KEY (kind, ref, due)
 );
 """
 
@@ -204,6 +264,12 @@ SETTINGS = [
     ("employer_of_record_id", "Работодател по трудов договор", "employer", "",
      "Фирмата, с която работникът има трудов договор при всяко назначение. Празно = работодателят на работника в "
      "„База Работници“. Може да се смени при потвърждаване"),
+    ("hours_confirm_days", "Срок за потвърждение на часовете (дни след месеца)", "int", "5",
+     "До кой ден след края на месеца работодателят потвърждава часовете в портала (5 = до 5-о число). Порталът "
+     "показва датата"),
+    ("unconfirmed_hours_accepted", "Непотвърдени часове се приемат след срока", "choice:off/on", "off",
+     "„да“: ако работодателят не потвърди и не посочи несъответствие до срока, часовете се смятат за приети и "
+     "порталът го казва. „не“: фактура се прави само от потвърдени часове (заданието)"),
     ("default_pay_rate", "Ставка на работника по подразбиране (евро/ч)", "money", "",
      "Попълва се сама при потвърждаване на резервация; може да се смени за всяко назначение"),
     ("code_minutes", "Код за потвърждение – валиден (минути)", "int", "10",
@@ -225,6 +291,8 @@ ENTITY_LABELS = {
     "a3_client": "Клиент (преотдаване)", "a3_contract": "Договор за преотдаване", "a3_link": "Линк за работодател",
     "a3_reservation": "Резервация", "a3_assignment": "Назначение", "a3_worker": "Профил в портала",
     "a3_setting": "Настройка на преотдаването", "a3_portal": "Вход в портала",
+    "a3_hours": "Отработени часове", "a3_hours_period": "Потвърждение на часове", "a3_rating": "Оценка",
+    "a3_extension": "Удължаване",
 }
 
 CONTRACT_STATUSES = (("draft", "Чернова"), ("signed", "Подписан"), ("terminated", "Прекратен"))

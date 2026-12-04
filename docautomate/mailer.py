@@ -184,6 +184,11 @@ def due(conn, now: datetime) -> list[tuple[str, str]]:
             if not conn.execute("SELECT 1 FROM mail_log WHERE kind=? AND period=? AND ok=1", (k, p)).fetchone()]
 
 
+# Other modules' once-a-minute jobs, run in the same loop: job(conn, now). a3: lease_ops.scheduled (leasing's
+# rating invitations and notices; it checks for itself whether leasing is on and a mailbox is set up).
+JOBS: list = []
+
+
 def start_scheduler(app, connect, interval=60) -> threading.Thread:
     """Background check once a minute while the program runs. A failed send is retried next hour."""
     def loop():
@@ -193,6 +198,11 @@ def start_scheduler(app, connect, interval=60) -> threading.Thread:
                 with app.app_context(), app.test_request_context():
                     conn = connect()
                     try:
+                        for job in JOBS:
+                            try:
+                                job(conn, datetime.now())
+                            except Exception:  # one module's job never stops the reports
+                                pass
                         if configured(conn):
                             now = datetime.now()
                             for kind, period in due(conn, now):

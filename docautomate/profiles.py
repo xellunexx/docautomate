@@ -91,6 +91,18 @@ def overlap_ids(rows) -> set[int]:
     return out
 
 
+def _leasing_overlap(conn, cid: int, start: str, end: str | None, exclude_id: int | None) -> str:
+    """a3: where leasing is on (Staff Management), two assignments of one worker may not overlap (spec 5.1):
+    the save is refused with the reason. Elsewhere A2's rule stays: allowed and flagged."""
+    from flask import current_app
+    if not current_app.config.get("LEASING"):
+        return ""
+    from . import lease_reserve
+    clash = lease_reserve.overlapping(conn, cid, date.fromisoformat(start), date.fromisoformat(end) if end else None,
+                                      exclude_id=exclude_id)
+    return lease_reserve.overlap_text(clash) if clash else ""
+
+
 def is_current(row, on_date=None) -> bool:
     day = on_date or date.today().isoformat()
     return row["start_date"] <= day and (not row["end_date"] or row["end_date"] >= day)
@@ -269,6 +281,10 @@ def register(app) -> None:
                     errs["position_id"] = "Длъжност от базата: няма такъв запис"
                 if data.get("start_date") and data.get("end_date") and data["end_date"] < data["start_date"]:
                     errs["end_date"] = "До дата: не може да е преди началната дата"
+                if not errs and data.get("start_date"):
+                    clash = _leasing_overlap(d, cid, data["start_date"], data.get("end_date"), row["id"] if row else None)
+                    if clash:
+                        errs["start_date"] = clash
                 if errs:
                     raise forms.FormError(errs)
                 data.update({"candidate_id": cid, "employer_id": employer_id,
