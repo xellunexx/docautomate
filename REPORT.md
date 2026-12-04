@@ -596,3 +596,65 @@ back to him in `docs/leasing-turn4-design.md`.
 | Q14 | `дата` | default confirmed |
 | Q15 | `5` | default confirmed |
 | Q16 | `????? на паспорта пише ПОЛ` | B3 |
+
+### Personal data in the portal (Q1, GDPR)
+
+Read from the code at `92e98d5`; no code changed for this section. The portal shows only the workers its link
+names (by profession or one by one, `lease_portal._visible`), and every reservation, assignment, hours and invoice
+route filters by the signed-in employer: another employer's id answers 404.
+
+**What the employer sees or takes away, per page**
+
+| Page or export | Worker data in it |
+|---|---|
+| `/naem/` „Работници“ (the list) | name in Latin letters (`—` if empty), initials, birth (default setting `birth_display` = date: „роден/родена 12.03.1994“; or the age), profession, citizenship (country name), status and free-from date, photo, average rating, previous leasing employers (a generalised label by default; the real name if `previous_employer_display` = name) |
+| `/naem/rabotnik/<id>` (one worker) | all of the above, plus arrival date, „documents valid to“ (month and year of the residence permit), in Bulgaria since (month and year), experience, languages, video link, work before Bulgaria (employer, position, place, years — the free-text description and its source are left out), per previous leasing assignment: position, period, hours worked, stars and the employer's comment (unless staff hid it) |
+| `/naem/rabotnik/<id>/snimka`, `/cv` | the photo and the CV file uploaded in leasing (`a3_worker`, files in `DATA_DIR/lease/`) |
+| `/naem/rezervacii` | name (Latin), initials, profession, free-from, arrival, the reservation's dates, length and status |
+| `/naem/pri-nas` | name, position, site, start and end, hours this month, total hours, the rating and comment this employer gave |
+| `/naem/chasove`, `/naem/chasove/<id>` | name, position, site, start and end, hours per day and hour type |
+| `/naem/fakturi` | no worker data (rates per position, invoice sums and due dates) |
+| `faktura-<month>.pdf` | per line: worker name, position, hour type, hours, rate, amount |
+| `chasove-<month>.pdf` | worker name, hours per day and hour type |
+| mails to the employer (`lease_mail_notice`, `lease_mail_rate`) | worker name and position (assignment ending; please rate) |
+
+Never shown: passport number, phone, address, ЛНЧ, the Cyrillic name, the pay rate. Guards: the `Worker` record
+has no field for passport, phone, address, ЛНЧ, residence address or notes (`tests/test_lease_source.py`); the
+values in `SECRETS` are checked absent on the list, the worker pages and the reservations
+(`tests/test_lease_portal.py::test_portal_pages_never_show_a_forbidden_field`) and on `/pri-nas`, `/chasove`,
+`/chasove/<id>` (`tests/test_lease_ops.py`). `/naem/fakturi` and the two PDFs are tested only for answering their
+own employer alone (`tests/test_lease_pay.py`); their worker fields above are read from `lease_pay.invoice_doc` and
+`annex_doc`, not checked by a test.
+
+One gap found: the list, the worker page and the reservations use the Latin name only; `/pri-nas`, `/chasove`, the
+two PDFs and the two mails use the Latin name, else the Cyrillic one (`lease_ops.assignments`: `name_lat or
+name_cyr`). A worker with no Latin name would show the Cyrillic name there. On the PC copy
+(`demo-data/stafconsult-copy.db`, 48 workers) every worker has a Latin name, so it does not happen there (measured
+2026-12-04); the live base: not measured. Not changed (B4 is record-only): question C7 in the design.
+
+**Does leasing copy or write the worker's personal data?**
+
+- The worker register — `candidate`, `country`, `attachment`, `a1_case_progress`, `a2_employment_history`,
+  `status_history`, `sync_state` — is never written by any `lease_*.py`, and only `lease_source.py` reads it. Guard:
+  `tests/test_lease_source.py::test_only_lease_source_reads_the_worker_tables_and_no_leasing_module_writes_them`
+  (scans the SQL of every `lease_*.py`).
+- It is not true that leasing copies nothing. On purpose:
+  1. `a3_invoice_line.worker` and `a3_invoice_hours.worker` keep the worker's name (Latin, else Cyrillic) and the
+     position as they were when the pro forma was made / the invoice approved — an issued invoice must not change
+     when the register changes.
+  2. `audit_log` (the main program's „История на промените“) gets labels like „№ 12 Ramesh Kumar — client, dates“
+     for reservation, assignment and hours changes (`lease_reserve._label`, `lease_ops.label`), as the main
+     program's own changes do.
+  3. `a2_assignment` (the main program's table of who works where, from–to, position): leasing inserts a row when a
+     reservation is confirmed (`lease_reserve.confirm`) and moves its end date when an extension is approved
+     (`lease_ops.extend`). Assignment data, not identity data.
+- Leasing also creates its own data about each worker, which is personal data because it is about a named person:
+  `a3_worker` (profession, experience, languages, video link, photo, CV, hidden/inactive and the reason), the photo
+  and CV files, `a3_reservation`, `a3_assignment` (termination), `a3_hours`, `a3_hours_period` (a dispute note may
+  name a worker), `a3_rating` (stars, the employer's comment), `a3_extension`, `a3_deduction` and `a3_cost` (with
+  notes). Payslips are worked out when the page opens and are not stored.
+
+**„An entirely separate database“ against what is built.** The leasing tables (`a3_*`) are in the Staff Management
+instance's own database file (`data-stafconsult`), beside that instance's worker tables, and read them live: no
+synchronisation and no copy of the register. That file is separate from the other instance's (`app\data`). They
+are not a database separate from the worker tables. Nothing restructured; said in the final message of turn 4.

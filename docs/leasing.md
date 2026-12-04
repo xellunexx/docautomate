@@ -10,7 +10,7 @@ updated at the end of every stage.
 
 | # | Decision | Where it shows in the code |
 |---|---|---|
-| D1 | Built inside Docautomate, runs in the Staff Management instance (`DOCAUTOMATE_PORTAL_KEY=stafconsult`, data folder `data-stafconsult`). That instance **is** the "current system" of spec section 3: one database, no sync job, a new worker appears at once. Every read of worker personal data goes through `lease_source.py`; no other leasing module queries `candidate`, `country`, `attachment`, `a1_case_progress`, `a2_employment_history`, and the leasing code never writes them. | `lease_source.py`; test `test_lease_source_is_the_only_reader` greps the other `lease_*.py` files. |
+| D1 | Built inside Docautomate, runs in the Staff Management instance (`DOCAUTOMATE_PORTAL_KEY=stafconsult`, data folder `data-stafconsult`). That instance **is** the "current system" of spec section 3: one database, no sync job, a new worker appears at once. Every read of worker personal data goes through `lease_source.py`; no other leasing module queries `candidate`, `country`, `attachment`, `a1_case_progress`, `a2_employment_history`, and the leasing code never writes them. | `lease_source.py`; test `test_only_lease_source_reads_the_worker_tables_and_no_leasing_module_writes_them` (`tests/test_lease_source.py`) scans the SQL of every `lease_*.py`. |
 | D2 | Reuse before adding: `candidate` = worker, `employer` = employer, `a2_assignment` = assignment (employer of record + client firm = the leasing employer), `audit_log` (История на промените) = journal, `mailer.py` sends mail, gendered words like `grammar.py`. New tables are `a3_*`. | §3 |
 | D3 | Roles: spec „Администратор“ = super user (everything, incl. margin and settings); spec „User“ = ordinary staff user (everything operational, no margin report, no settings); „Работодател“ = portal visitor with a link, never a staff login. Workers have no access. | `auth.super_required` on settings and margin; portal blueprint has its own session. |
 | D4 | Worker statuses of spec 4.3 are **derived on read** (documents stage, reservations, assignments, one manual "inactive" flag). Nothing is stored, so nothing goes stale; an expired reservation frees the worker without a timer. | `lease_status.py` (pure). |
@@ -341,7 +341,7 @@ REPORT.md, „Turn 4“. Designs that need his decision first: `docs/leasing-tur
 
 | Q | Topic | Status |
 |---|---|---|
-| Q1 | one database, read live | answered: confirmed — the Staff Management instance's own database, no sync, no copy (GDPR) |
+| Q1 | one database, read live | answered: confirmed — the Staff Management instance's own database, no sync, no copy of the worker register; issued invoices and the change log keep the worker's name (REPORT.md, „Personal data in the portal“) |
 | Q2 | reservation hold | answered; two readings (the hold's length or the assignment's probation term) — back to him, design C2 |
 | Q3 | previous employers in the portal | answered: default confirmed (a setting, generalised) |
 | Q4 | stages that mean „ready“ | answered: default kept (his words say what „ready“ means; the stages are asked again in the design) |
