@@ -306,7 +306,8 @@ Artifacts in that gitignored demo folder: `profile-17.html`, `profile-29.html`, 
 Lane L1, branch `sm/leasing`, worktree `C:\lab\docautomate\wt-leasing`, base `15780d1`. Built in three stages,
 portal first; each stage committed apart. Not pushed, not deployed. Design and the acceptance checklist with a
 status per line: `docs/leasing.md`. The arithmetic contract: `docs/lease-calc.md`. One line per slice with how it
-was measured: `PROGRESS.md`. Current state for whoever continues: `HANDOFF.md`.
+was measured: `PROGRESS.md`. Current state for whoever continues: `HANDOFF.md`. The fixes asked for by the
+independent review are in the last subsection, „Review fixes“.
 
 ### Blockers
 
@@ -329,7 +330,9 @@ built the three L2 files itself at the start of Stage 3 (`lease_calc.py`, `tests
 | 3 | `87163a3` | lease_calc: payroll, invoice and margin arithmetic in Decimal (lane L2 job, done by L1) |
 | 3 | `b465156` | Leasing Stage 3 logic: payroll, deductions and costs, invoices, payments, PDFs, reports |
 | 3 | `f3ba03f` | Leasing Stage 3 pages: payroll, deductions, invoices, reports for staff; „Фактури“ in the portal |
-| 3 | (last commit) | Leasing Stage 3 record and the L1 report: CHANGELOG, design status, progress log, handoff, REPORT.md |
+| 3 | `ff90db4` | Leasing Stage 3 record and the L1 report: CHANGELOG, design status, progress log, handoff, REPORT.md |
+| review | `1bdb8c7` … `d422ccf` | seven fix groups and a help follow-up (see „Review fixes“) |
+| review | (last commit) | Leasing review record: CHANGELOG, design status, progress log, handoff, REPORT.md |
 
 ### Tests before and after
 
@@ -339,6 +342,7 @@ built the three L2 files itself at the start of Stage 3 (`lease_calc.py`, `tests
 | After Stage 1 | 359 passed, 3 skipped (18:43) |
 | After Stage 2 | 378 passed, 3 skipped (15:41) |
 | After Stage 3 | 410 passed, 3 skipped (16:01) |
+| After the review fixes | 427 passed, 3 skipped (21:50) |
 
 New test files: `tests/test_lease_status.py`, `test_lease_source.py`, `test_lease_portal.py`, `test_lease_help.py`
 (Stage 1), `test_lease_ops.py` (Stage 2, 19), `test_lease_calc.py` (23) and `test_lease_pay.py` (9) (Stage 3),
@@ -375,7 +379,13 @@ after each run. The console of every full run, the baseline included, shows a fe
 | `REPORT.md` | 3 | this section |
 
 Not touched: `db.py`, `static/style.css`, any other shared file. Stage 3 touched no shared file besides
-`CHANGELOG.md` and `REPORT.md`.
+`CHANGELOG.md` and `REPORT.md`. The review fixes added lines to three more shared files (inserted only; `git diff --numstat ff90db4..HEAD`: 7/0, 13/0, 13/0):
+
+| File | Review fix | What and why |
+|---|---|---|
+| `docautomate/profiles.py` | 1 | where leasing is on, the A2 assignment delete refuses an assignment with leasing hours or invoice lines, with the reason |
+| `docautomate/app.py` | 1 | the same for the worker delete, checked before any of the worker's files are removed |
+| `docautomate/help.py` | 6 | `LAYOUT_ENDPOINTS`: a menu entry that belongs to one feature is explained only where that feature's page is served (Стаф Консултинг no longer mentions „Преотдаване“) |
 
 ### Existing tests changed
 
@@ -416,8 +426,9 @@ Rendered on a copy of the PC's `data-stafconsult` database: `demo-data/stage1/`,
   Windows both PDFs render (200, `%PDF`), visual layout not reviewed by a person.
 - An Excel hours file filled by a real employer: only this program's own template was round-tripped.
 - Statutory amounts: none entered; every payroll figure in the tests and the demo comes from invented rates.
-- Two staff users approving or numbering the same invoice at the same moment: not measured (the unique index on
-  the number refuses a duplicate; no concurrency test).
+- Two staff users approving or numbering the same invoice at the same moment: since review fix 5 each step takes
+  the write lock first and changes a status only from the one it read; a test checks the lock is taken and a
+  stale status is refused. Two real processes at once: not measured.
 - The daily notice job inside the real scheduler thread: the job function is tested; its timing in the loop is
   not.
 - Speed with many workers, assignments and months: not measured.
@@ -456,3 +467,59 @@ Rendered on a copy of the PC's `data-stafconsult` database: `demo-data/stage1/`,
 15. **Q15 — hours confirmation deadline.** Default: 5 days after the month (mockup 6: 05.12 for November).
 16. **Q16 — the PC copy versus the live data.** The PC copy has no gender, citizenship or position filled; the
     live VM data was not looked at (see „Not measured“).
+
+### Review fixes (independent review, 2026-12-04)
+
+The review `leasing-L1-review.md` (outside the repo; verdict „merge after fixes“; 17 defects: 1 high, 4 medium,
+12 low) came with a follow-up list of seven fix groups. All seven are built, one commit each, with the same rules
+as the stages: additive changes to shared files, no existing test changed, Decimal only, Bulgarian text with help
+entries, nothing pushed or deployed. The tests in the new `tests/test_lease_review.py` (17) were written first:
+15 were run red for the reason the review gives, then the fix; the other two guard the side that must keep working
+(a month with only a pro forma stays open to a change; the leasing instance still explains its menu item) and
+passed before and after.
+
+| Fix | Review | Commit | What changed | Before → after (measured) |
+|---|---|---|---|---|
+| 1 | #1 | `1bdb8c7` | the A2 assignment delete and the worker delete refuse a leasing assignment with hours or invoice lines (Bulgarian reason); trigger `a3_keep_worked_assignment` refuses every other path, cascades included; annex and margin report handle a line without its assignment | delete wiped the hours, annex and reports gave 500 → delete refused, hours kept; a line with no assignment gives the annex and the report (200, „(без назначение)“) |
+| 2 | #2 | `f51ee57` | `lease_ops.check_hours` (the one gate for the staff grid, the Excel import and the employer) refuses days of a month whose invoice is approved or issued; the hours are frozen in `a3_invoice_hours` at approval and the annex is built from them | an issued month changed from 84 to 74 hours → change refused, 84 kept, the annex sums to the invoice's 84 |
+| 3 | #3 | `897c465` | a non-regular hour type with neither an agreed rate nor a billing coefficient is a problem that stops the pro forma | overtime billed at the regular rate without a word → the pro forma stops and names the worker and the type; with a contract rate the line uses it |
+| 4 | #4 | `b16d522` | the issued invoice's PDF is titled „Данни за фактура № …“ with the line „Данъчната фактура се издава от счетоводната програма.“ | „Фактура № …“ → the data title and line |
+| 5 | #5 | `b2b384a` | `make_proforma`, `approve`, `record_tax_invoice` run under one decorator: `lease_reserve.begin` (BEGIN IMMEDIATE), rollback on a refusal or an error; status changes are conditional (`WHERE status=…`, rowcount checked) | read-then-write without a lock → the lock is taken first; a stale status is refused and nothing is written |
+| 6 | #6, #7 | `06ca588` | the „Преотдаване“ menu help only where leasing runs (`help.LAYOUT_ENDPOINTS`); the portal's help holds only the portal's entries | Стаф Консултинг `/help` mentioned „Преотдаване“, the portal carried the staff menu („Synchro“) → neither |
+| 7 | #8, #9, #10, #12, #15 (indexes) | `8245a01` | `fmt_eur` half-up and the portal price through it; bounds on the four portal security settings (page refuses, reads clamp); a new contact e-mail ends the link's sessions; one position key (trim, collapsed spaces, casefold) for every contract-rate lookup and the contract form's duplicate check; four indexes | 2,665 shown 2,66 → 2,67; attempts 0 or 1000 saved → refused; old sessions stayed → 403 after the change; contract rates typed „ готвач “ and „ГОТВАЧ“ missed for a „Готвач“ (no invoice lines) → used |
+| help | — | `d422ccf` | the help says what fixes 2, 3, 4 and 7 changed; „Празно = 1“ at the billing coefficient had become false with fix 3 | false help text → corrected, with a test |
+
+Tests after each fix (lease test files = `tests/test_lease_*.py`):
+
+| After | Run | Result |
+|---|---|---|
+| fix 1 | lease files + `test_profiles.py` | 99 passed |
+| fix 2 | lease files | 92 passed |
+| fix 3, fix 4 | at the time `test_lease_review.py` + `test_lease_pay.py`; later the lease files on a clean export of each commit | 16 passed; 93 passed / 94 passed |
+| fix 5 | lease files | 95 passed |
+| fix 6 | at the time `test_lease_help.py` + `test_help.py`; later the lease files on a clean export of the commit | 7 passed; 98 passed |
+| fix 7 | lease files | 104 passed |
+| help follow-up | lease files + `test_help.py` | 110 passed |
+| end | full suite | 427 passed, 3 skipped (21:50) |
+
+Schema added (all `IF NOT EXISTS`, created at start where leasing is on): the trigger `a3_keep_worked_assignment`,
+the table `a3_invoice_hours`, the indexes `ix_a3_invoice_hours_invoice`, `ix_a3_invoice_line_invoice`,
+`ix_a3_invoice_line_assignment`, `ix_a3_payment_invoice`, `ix_a3_deduction_candidate`. An invoice approved before
+the table existed has no frozen hours; its annex reads the live hours, which the month lock now keeps unchanged.
+
+Existing tests changed: none.
+
+Not done — outside the follow-up list, left for the operator:
+
+- #8, second half: limit rates to at most 4 decimals on input.
+- #11: a forwarded link can use up the link's codes for an hour; the limit stays per link.
+- #13: the overlap rule covers every A2 assignment in Staff Management, not only leasing ones; existing overlapping
+  rows on the live base would need their dates fixed before they can be saved. Not measured on live data.
+- #14: the portal cookie is set `Secure` when the main instance forwards a request from the local network over
+  plain http. Not measured in a browser.
+- #15, first half: the staff menu badge computes the notices on every Staff Management page. Speed not measured.
+- #16: the daily job runs just after midnight and marks the day before sending.
+- Not new: the staff side of the whole program has no CSRF tokens (the portal has them).
+
+Not measured for the fixes: two real processes writing at once; the trigger and the indexes on the live Staff
+Management base (the branch is not deployed); the speed gain of the indexes.

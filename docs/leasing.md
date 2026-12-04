@@ -241,7 +241,7 @@ document; this list replaces them. Stage = where it is built. Status is filled i
 | A9 | 2 | Администратор: sees everything; employers, contracts, links; approves reservations; hours; pay and invoices; reports and margin | 1–3 | done — staff pages for every object; reports and settings for the super user |
 | A10 | 2 | Работодател: sees only the profiles allowed for its link and its own assignments, hours, invoices; filters, reserves, confirms hours, rates | 1–3 | done — portal pages scoped by employer (404 for another employer's reservation, assignment, hours, invoice, PDF) |
 | A11 | 2 | User: as the administrator without reports/margin | 1–3 | done — an ordinary user gets 403 on settings and reports (`test_reports_are_for_the_super_user_only_and_show_margin_freeing_and_unpaid`) |
-| A12 | 2 | Every action (reservation, status change, hours change, invoice) is journaled: who, when, what | 1–3 | done — reservations, assignments, extensions, hours (with reasons), ratings, deductions, costs, invoices (made, approved, issued), payments, settings |
+| A12 | 2 | Every action (reservation, status change, hours change, invoice) is journaled: who, when, what | 1–3 | done — reservations, assignments, extensions, hours (with reasons), ratings, deductions, costs, invoices (made, approved, issued), payments, settings; a leasing assignment with hours or invoice lines is never deleted (the A2 delete and the worker delete refuse it, the trigger `a3_keep_worked_assignment` refuses every other path), so its hours and their journal stay (review #1) |
 | A13 | 3 | Current system = truth for personal data and documents; new = truth for assignments, hours, pay, invoices | 1 | done — personal data read from the base, never written (`test_lease_source.py`) |
 | A14 | 3 | Pulled: three names (Latin and Cyrillic), birth date, citizenship | 1 | done in code — the PC copy of the base has no citizenship and no gender filled (report) |
 | A15 | 3 | Pulled: documents status (visa D, work permit, ЕРПР) and validity dates | 1 | partly — documents stage and „валидни до“ (residence); visa D and permit dates not shown separately |
@@ -251,7 +251,7 @@ document; this list replaces them. Stage = where it is built. Status is filled i
 | A19 | 3 | Sync by API, else Excel/CSV, else database link | 1 | not needed (D1) — open question Q1 |
 | A20 | 3 | A new worker appears automatically as „Подготовка документи“ | 1 | done — a new worker is „Подготовка документи“ at once (`test_lease_source.py`) |
 | A21 | 4.1 | Contract marked „Подписан“ → link with one button, sent by e-mail to the contact | 1 | done — one button on a signed contract; mail with the link (`test_with_mail_set_up_the_link_the_code_and_the_notice_go_by_mail`) |
-| A22 | 4.1 | Link unique per employer; suspend or renew any time | 1 | done — one link per contract; suspend / resume / renew end sessions at once |
+| A22 | 4.1 | Link unique per employer; suspend or renew any time | 1 | done — a link per contract with one button; every click makes a new link, so a contract can have several active links, each with its own contact e-mail and visibility; suspend / resume / renew end that link's sessions at once, and so does a new contact e-mail (review #10, #17) |
 | A23 | 4.1 | First open: one-time e-mail code against forwarded links | 1 | done — 6-digit code by mail (staff see it when no mail is set up), rate limited |
 | A24 | 4.1 | Admin chooses which workers each link sees: all free / professions / hand-picked | 1 | done — all / by profession / hand-picked (`test_link_visibility_all_by_profession_and_hand_picked`) |
 | A25 | 4.2 | A card per worker; filters by profession, status, free-from date | 1 | done — cards (A) and table (B) on one page; filters profession, status, free from, rating |
@@ -274,19 +274,19 @@ document; this list replaces them. Stage = where it is built. Status is filled i
 | A42 | 5.1 | Extension with a new end date, without re-entry | 2 | done — staff „Удължи“ and the employer's request → approval |
 | A43 | 5.2 | Hours per day: regular, overtime | 2 | done — per day, four configurable hour types (regular, overtime, night, holiday) |
 | A44 | 5.2 | Entry by the admin, Excel import (template per employer), the employer in the portal | 2 | done — staff grid, Excel template + import (all or nothing), employer grid in the portal |
-| A45 | 5.2 | Employer confirms weekly and monthly; confirmed is locked; only the admin changes it, with a reason in the journal | 2 | done — week and month confirmation, lock, staff change with reason in the journal; dispute note |
+| A45 | 5.2 | Employer confirms weekly and monthly; confirmed is locked; only the admin changes it, with a reason in the journal | 2 | done — week and month confirmation, lock, staff change with reason in the journal; dispute note; a month whose invoice is approved or issued is locked for staff, the Excel import and the employer alike — corrections go through the accounting program (review #2) |
 | A46 | 5.3 | Pay from hours and hourly rate | 3 | done — `lease_calc.payslip` from `lease_pay.payroll` (`test_payroll_waits_for_the_rates_then_computes_each_worker_and_exports`) |
 | A47 | 5.3 | Contributions and tax from gross at the current rates, as settings | 3 | done — rates are settings (percent / euro); empty → not computed; no statutory value built in |
 | A48 | 5.3 | Deductions per worker: accommodation, transport, advances, other; monthly or once | 3 | done — /leasing/deductions; net never negative, the rest shown as „Неудържано“ |
 | A49 | 5.3 | Monthly payroll per worker (hours by type, gross, contributions, tax, deductions, net) + Excel/CSV export | 3 | done — /leasing/payroll with Excel and CSV export |
-| A50 | 5.4 | Invoice = confirmed hours × billing rate, per hour type where rates differ | 3 | done — lines per worker × hour type; agreed rate per type, else regular × coefficient (marked *) |
+| A50 | 5.4 | Invoice = confirmed hours × billing rate, per hour type where rates differ | 3 | done — lines per worker × hour type; agreed rate per type, else regular × billing coefficient (marked *); a type with neither an agreed rate nor a billing coefficient stops the pro forma, naming the worker and the type (review #3); positions are matched trimmed and in any case (review #12) |
 | A51 | 5.4 | Rates per employer and position | 1 | done — contract rates per position (and hour type, used in Stage 3) |
 | A52 | 5.4 | Monthly period; pro forma → admin approval → invoice with VAT | 3 | done — pro forma → approval only on accepted, unchanged hours → tax invoice data with VAT → payments |
-| A53 | 5.4 | Annex with hours per worker | 3 | done — „Приложение“ PDF (staff and portal), hours per worker and day by type |
+| A53 | 5.4 | Annex with hours per worker | 3 | done — „Приложение“ PDF (staff and portal), hours per worker and day by type; from approval on it is built from the hours frozen with the invoice (`a3_invoice_hours`), so it matches the invoice; a line that lost its assignment is listed with its total (review #1, #2) |
 | A54 | 5.4 | Tax invoice may stay in the accounting program; the system gives its data | 3 | done — number and dates typed from the accounting program; own numbering as a setting |
 | A55 | 5.5 | Example: 168 h × 3.20 / 10.00, 240 contributions, 200 accommodation → margin 702.40 | 3 | done — `test_the_spec_example_gives_the_margin_702_40_end_to_end` (reports page shows 702,40) and `tests/test_lease_calc.py` |
 | A56 | 5.5 | Margin deducts employer contributions, deductions and accommodation/transport carried by SM | 3 | done — `lease_calc.margin`: employer contributions, costs carried less what deductions recovered |
-| A57 | 5.6 | Margin by employer, worker, month | 3 | done — /leasing/reports by month, worker, employer |
+| A57 | 5.6 | Margin by employer, worker, month | 3 | done — /leasing/reports by month, worker, employer; the revenue of a line whose assignment is gone shows as „(без назначение)“ instead of a crash (review #1) |
 | A58 | 5.6 | Workers freeing in the next 30/60 days | 3 | done — /leasing/reports „Освобождават се до 30 / 60 дни“ |
 | A59 | 5.6 | Unpaid and overdue invoices | 3 | done — /leasing/reports and the invoice list (unpaid, partly paid, overdue) |
 | A60 | 6 | Eight objects, extended but not merged; plus payroll, invoice, deductions, settings, journal | 1–3 | done — the eight objects plus extension, payroll, deductions, costs, invoice, payments, settings, journal |
@@ -318,3 +318,11 @@ approval on accepted and unchanged hours, the tax invoice's number and dates or 
 the data and the hours annex), the portal „Фактури“ page (mockup 7), the client page's invoices, reports for the
 super user (margin by month, worker, employer; freeing in 30/60 days; unpaid and overdue). Twelve Stage 3 gates
 broken on purpose one at a time; each caught by its test. Demo: `demo-data/stage3/`.
+
+**Review fixes (2026-12-04).** An independent review (`leasing-L1-review.md`, outside the repo; verdict „merge
+after fixes“, 17 defects) asked for seven fix groups. All seven are built, one commit each, plus one commit that
+brings the help texts in line: `1bdb8c7`, `f51ee57`, `897c465`, `b16d522`, `b2b384a`, `06ca588`, `8245a01`,
+`d422ccf`. 15 of the 17 tests in `tests/test_lease_review.py` were run red, for the reason the review gives,
+before their fix; the other two guard what must keep working and passed before and after.
+Lines A12, A22, A45, A50, A53 and A57 above are reworded to what the code now does. Review items outside the fix
+list stay open; they are listed in REPORT.md, „Review fixes“.

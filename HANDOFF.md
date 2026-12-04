@@ -19,7 +19,8 @@ Nothing blocked so far.
 - Stage 1 (portal): built, full suite 359 passed / 3 skipped, committed (5 commits, see `git log`).
 - Stage 2 (assignments and hours): built, full suite 378 passed / 3 skipped, committed (3 commits, see `git log`).
 - Stage 3 (pay and invoices, incl. the L2 files `lease_calc.py`, `tests/test_lease_calc.py`, `docs/lease-calc.md`): built, tested, committed (see `git log`); full suite in PROGRESS.md.
-- Final: REPORT.md „L1 report“ written; the lane STOPS here for independent review.
+- Review fixes (independent review `leasing-L1-review.md`, outside the repo): fix groups 1–7 and a help follow-up, 8 commits `1bdb8c7`..`d422ccf`; full suite 427 passed, 3 skipped (21:50). Review items outside the fix list are open (REPORT.md, „Review fixes“).
+- Final: REPORT.md „L1 report“ updated with the review fixes; the lane STOPS here for review again.
 
 ## Rules this lane keeps
 
