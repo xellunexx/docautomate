@@ -1,0 +1,356 @@
+"""Leasing (преотдаване): the a3_ tables, the settings the super user edits, the journal helper.
+
+Leasing runs in the Staff Management instance only (docs/leasing.md, D1). Every number the client may want to
+change is a row in a3_setting (D6); the code reads it through `setting()` and never prints a literal instead.
+"""
+from __future__ import annotations
+
+import json
+import os
+from datetime import date
+from decimal import Decimal, InvalidOperation
+
+SCHEMA = """
+-- a3: leasing settings, edited by the super user on /leasing/settings (key -> text value)
+CREATE TABLE IF NOT EXISTS a3_setting (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL DEFAULT ''
+);
+
+-- a3: what leasing needs of an employer beyond the base record (spec 6 „Работодател“: ДДС номер, contact)
+CREATE TABLE IF NOT EXISTS a3_client (
+    employer_id INTEGER PRIMARY KEY REFERENCES employer(id) ON DELETE CASCADE,
+    vat_no TEXT NOT NULL DEFAULT '',
+    contact_name TEXT NOT NULL DEFAULT '',
+    contact_email TEXT NOT NULL DEFAULT '',
+    contact_phone TEXT NOT NULL DEFAULT '',
+    public_label TEXT NOT NULL DEFAULT '',     -- generalised name other employers see, e.g. „Хотел, Слънчев бряг“
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+
+-- a3: the leasing contract with an employer (spec 6 „Договор“)
+CREATE TABLE IF NOT EXISTS a3_contract (
+    id INTEGER PRIMARY KEY,
+    employer_id INTEGER NOT NULL REFERENCES employer(id) ON DELETE RESTRICT,
+    number TEXT NOT NULL DEFAULT '',
+    signed_date TEXT,
+    status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'signed', 'terminated')),
+    payment_term_days INTEGER,
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS ix_a3_contract_employer ON a3_contract(employer_id);
+
+-- a3: billing rate (EUR/h without VAT) per position and hour type; empty hour type = the regular rate
+CREATE TABLE IF NOT EXISTS a3_contract_rate (
+    id INTEGER PRIMARY KEY,
+    contract_id INTEGER NOT NULL REFERENCES a3_contract(id) ON DELETE CASCADE,
+    position TEXT NOT NULL,
+    hour_type TEXT NOT NULL DEFAULT '',
+    rate TEXT NOT NULL,
+    UNIQUE (contract_id, position, hour_type)
+);
+
+-- a3: the employer's personal link (spec 6 „Линк за достъп“). Only the SHA-256 of the token is kept.
+CREATE TABLE IF NOT EXISTS a3_link (
+    id INTEGER PRIMARY KEY,
+    contract_id INTEGER NOT NULL REFERENCES a3_contract(id) ON DELETE RESTRICT,
+    employer_id INTEGER NOT NULL REFERENCES employer(id) ON DELETE RESTRICT,
+    token_hash TEXT NOT NULL UNIQUE,
+    token_tail TEXT NOT NULL DEFAULT '',        -- last characters, so staff can tell links apart
+    contact_email TEXT NOT NULL DEFAULT '',
+    visibility TEXT NOT NULL DEFAULT 'all' CHECK (visibility IN ('all', 'professions', 'picked')),
+    active INTEGER NOT NULL DEFAULT 1,
+    valid_until TEXT,
+    email_confirmed_at TEXT,
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS a3_link_profession (
+    link_id INTEGER NOT NULL REFERENCES a3_link(id) ON DELETE CASCADE,
+    profession TEXT NOT NULL,
+    PRIMARY KEY (link_id, profession)
+);
+CREATE TABLE IF NOT EXISTS a3_link_worker (
+    link_id INTEGER NOT NULL REFERENCES a3_link(id) ON DELETE CASCADE,
+    candidate_id INTEGER NOT NULL REFERENCES candidate(id) ON DELETE CASCADE,
+    PRIMARY KEY (link_id, candidate_id)
+);
+
+-- a3: a browser that opened a link. Only the SHA-256 of the cookie value is kept.
+CREATE TABLE IF NOT EXISTS a3_portal_session (
+    id INTEGER PRIMARY KEY,
+    link_id INTEGER NOT NULL REFERENCES a3_link(id) ON DELETE CASCADE,
+    sid_hash TEXT NOT NULL UNIQUE,
+    csrf TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    verified_at TEXT,
+    expires_at TEXT NOT NULL,
+    last_seen TEXT,
+    ip TEXT NOT NULL DEFAULT '',
+    notice TEXT NOT NULL DEFAULT ''             -- one message for the next page (the portal never uses flash)
+);
+CREATE INDEX IF NOT EXISTS ix_a3_portal_session_link ON a3_portal_session(link_id);
+
+-- a3: one-time e-mail codes. code_plain is kept only when no mail is set up (staff pass it on by hand).
+CREATE TABLE IF NOT EXISTS a3_portal_code (
+    id INTEGER PRIMARY KEY,
+    session_id INTEGER NOT NULL REFERENCES a3_portal_session(id) ON DELETE CASCADE,
+    link_id INTEGER NOT NULL REFERENCES a3_link(id) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL,
+    code_plain TEXT NOT NULL DEFAULT '',
+    delivery TEXT NOT NULL DEFAULT 'mail' CHECK (delivery IN ('mail', 'staff')),
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    expires_at TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    used_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_a3_portal_code_link ON a3_portal_code(link_id, created_at);
+
+-- a3: what the portal shows of a worker beyond the base record (spec 4.2) and the manual „Неактивен“ flag
+CREATE TABLE IF NOT EXISTS a3_worker (
+    candidate_id INTEGER PRIMARY KEY REFERENCES candidate(id) ON DELETE CASCADE,
+    profession TEXT NOT NULL DEFAULT '',
+    experience TEXT NOT NULL DEFAULT '',
+    languages TEXT NOT NULL DEFAULT '',
+    video_url TEXT NOT NULL DEFAULT '',
+    photo_file TEXT NOT NULL DEFAULT '',
+    cv_file TEXT NOT NULL DEFAULT '',
+    hidden INTEGER NOT NULL DEFAULT 0,
+    inactive INTEGER NOT NULL DEFAULT 0,
+    inactive_reason TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+
+-- a3: a reservation (spec 6 „Резервация“). „Изтекла“ is derived: pending and the hold day has passed.
+CREATE TABLE IF NOT EXISTS a3_reservation (
+    id INTEGER PRIMARY KEY,
+    candidate_id INTEGER NOT NULL REFERENCES candidate(id) ON DELETE CASCADE,
+    employer_id INTEGER NOT NULL REFERENCES employer(id) ON DELETE RESTRICT,
+    contract_id INTEGER REFERENCES a3_contract(id) ON DELETE SET NULL,
+    link_id INTEGER REFERENCES a3_link(id) ON DELETE SET NULL,
+    start_date TEXT NOT NULL,
+    duration_n INTEGER NOT NULL CHECK (duration_n > 0),
+    duration_unit TEXT NOT NULL CHECK (duration_unit IN ('weeks', 'months')),
+    work_from TEXT NOT NULL DEFAULT '',
+    work_to TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    preliminary INTEGER NOT NULL DEFAULT 0,
+    hold_until TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'confirmed', 'refused', 'cancelled', 'expired')),
+    batch TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    decided_at TEXT,
+    decided_by TEXT NOT NULL DEFAULT '',
+    decision_note TEXT NOT NULL DEFAULT '',
+    assignment_id INTEGER REFERENCES a2_assignment(id) ON DELETE SET NULL
+);
+-- one pending reservation per worker: of two employers pressing „Резервирай“ at once, exactly one wins
+CREATE UNIQUE INDEX IF NOT EXISTS ux_a3_reservation_pending ON a3_reservation(candidate_id) WHERE status='pending';
+CREATE INDEX IF NOT EXISTS ix_a3_reservation_employer ON a3_reservation(employer_id, status);
+
+-- a3: leasing terms of an assignment (spec 5.1). The assignment itself is the A2 row.
+CREATE TABLE IF NOT EXISTS a3_assignment (
+    assignment_id INTEGER PRIMARY KEY REFERENCES a2_assignment(id) ON DELETE CASCADE,
+    reservation_id INTEGER REFERENCES a3_reservation(id) ON DELETE SET NULL,
+    contract_id INTEGER REFERENCES a3_contract(id) ON DELETE SET NULL,
+    site TEXT NOT NULL DEFAULT '',
+    work_from TEXT NOT NULL DEFAULT '',
+    work_to TEXT NOT NULL DEFAULT '',
+    pay_rate TEXT NOT NULL DEFAULT '',          -- EUR/h to the worker (never shown to the employer)
+    bill_rate TEXT NOT NULL DEFAULT '',         -- EUR/h to the employer, regular hours
+    terminated_on TEXT,
+    terminated_reason TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+"""
+
+# Hour types: key, label. Coefficients are settings (empty until the accountant gives them; spec 5.2, mockup 6).
+DEFAULT_HOUR_TYPES = [
+    {"key": "regular", "label": "Редовни", "pay_coef": "1", "bill_coef": ""},
+    {"key": "overtime", "label": "Извънредни", "pay_coef": "", "bill_coef": ""},
+    {"key": "night", "label": "Нощни", "pay_coef": "", "bill_coef": ""},
+    {"key": "holiday", "label": "Празнични", "pay_coef": "", "bill_coef": ""},
+]
+
+# (key, label, kind, default, help). kind: int | percent | money | bool | choice:<a>/<b> | text | dates | stages | employer
+SETTINGS = [
+    ("hold_working_days", "Срок на резервацията (работни дни)", "int", "2",
+     "Колко работни дни работникът се пази за работодателя, докато резервацията бъде потвърдена. Заданието казва 2, "
+     "образците на портала – 5. Порталът показва числото оттук"),
+    ("holidays", "Празници (неработни дни)", "dates", "",
+     "Дати, които не се броят за работни дни при срока на резервацията, по една на ред (дд.мм.гггг). Събота и неделя "
+     "не се броят никога. Програмата не попълва празници сама"),
+    ("soon_days", "„Свободни до … дни“ в портала", "int", "30",
+     "Броячът и филтърът в портала за работници, които се освобождават до толкова дни"),
+    ("notice_days", "Известие преди край (дни)", "int", "30",
+     "Колко дни преди края на назначение и преди изтичане на виза или разрешение се показва известие"),
+    ("previous_employer_display", "Предишни работодатели в портала", "choice:generalised/name", "generalised",
+     "„обобщено“ показва описанието на клиента (напр. „Хотел, Слънчев бряг“), „с име“ – името на фирмата"),
+    ("birth_display", "Рождена дата в портала", "choice:date/age", "date",
+     "„дата“ показва рождената дата, „възраст“ – само годините"),
+    ("docs_ready_stages", "Етапи с готови документи", "stages", "Пристигане България\nРаботещ",
+     "Работник в някой от тези етапи (етапът на случая „Стаф Мениджмънт“, иначе статусът му) е с готови документи и "
+     "може да е „Свободен“. Другите са „Подготовка документи“"),
+    ("inactive_stages", "Етапи, при които работникът е неактивен", "stages", "Отказ\nУволнен\nИзбягал",
+     "Работник в някой от тези етапи не се вижда в портала и не може да се резервира"),
+    ("employer_of_record_id", "Работодател по трудов договор", "employer", "",
+     "Фирмата, с която работникът има трудов договор при всяко назначение. Празно = работодателят на работника в "
+     "„База Работници“. Може да се смени при потвърждаване"),
+    ("default_pay_rate", "Ставка на работника по подразбиране (евро/ч)", "money", "",
+     "Попълва се сама при потвърждаване на резервация; може да се смени за всяко назначение"),
+    ("code_minutes", "Код за потвърждение – валиден (минути)", "int", "10",
+     "Колко минути важи кодът, изпратен на работодателя при първо отваряне на линка"),
+    ("code_attempts", "Код за потвърждение – опити", "int", "5", "Колко грешни опита се допускат за един код"),
+    ("codes_per_hour", "Кодове на час за един линк", "int", "5",
+     "Колко кода може да се поискат за един линк за един час. Пази от налучкване"),
+    ("device_days", "Помни потвърденото устройство (дни)", "int", "30",
+     "След толкова дни работодателят пак потвърждава имейла си с код на това устройство"),
+    ("portal_name", "Име в портала", "text", "",
+     "Името на фирмата горе в портала и в писмата до работодателите. Празно = името на програмата"),
+]
+SETTING_KEYS = {s[0] for s in SETTINGS}
+DEFAULTS = {s[0]: s[3] for s in SETTINGS}
+DEFAULTS["hour_types"] = json.dumps(DEFAULT_HOUR_TYPES, ensure_ascii=False)
+
+# entity -> label for История на промените (merged into auth.ENTITY_LABELS)
+ENTITY_LABELS = {
+    "a3_client": "Клиент (преотдаване)", "a3_contract": "Договор за преотдаване", "a3_link": "Линк за работодател",
+    "a3_reservation": "Резервация", "a3_assignment": "Назначение", "a3_worker": "Профил в портала",
+    "a3_setting": "Настройка на преотдаването", "a3_portal": "Вход в портала",
+}
+
+CONTRACT_STATUSES = (("draft", "Чернова"), ("signed", "Подписан"), ("terminated", "Прекратен"))
+RESERVATION_STATUSES = {"pending": "Чака потвърждение", "confirmed": "Потвърдена", "refused": "Отказана",
+                        "cancelled": "Отменена", "expired": "Изтекла"}
+
+
+def enabled() -> bool:
+    """Leasing is on in the Staff Management instance (D1), or when DOCAUTOMATE_LEASING says so."""
+    v = os.environ.get("DOCAUTOMATE_LEASING", "").strip().lower()
+    if v in ("0", "no", "off", "false"):
+        return False
+    if v in ("1", "yes", "on", "true"):
+        return True
+    from . import portal
+    return portal.instance_key() == "stafconsult"
+
+
+def init(conn) -> None:
+    conn.executescript(SCHEMA)
+
+
+# ---------------------------------------------------------------- settings
+
+def setting(conn, key: str) -> str:
+    row = conn.execute("SELECT value FROM a3_setting WHERE key=?", (key,)).fetchone()
+    return row[0] if row is not None else DEFAULTS.get(key, "")
+
+
+def settings(conn) -> dict:
+    out = dict(DEFAULTS)
+    out.update({r[0]: r[1] for r in conn.execute("SELECT key, value FROM a3_setting")})
+    return out
+
+
+def int_setting(conn, key: str) -> int:
+    try:
+        return int(setting(conn, key))
+    except ValueError:
+        return int(DEFAULTS[key])
+
+
+def set_setting(conn, key: str, value: str, who: str = "") -> None:
+    old = setting(conn, key)
+    if old == value:
+        return
+    conn.execute("INSERT INTO a3_setting (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                 (key, value))
+    journal(conn, "update", "a3_setting", None, key, key, old, value, who=who or None)
+
+
+def hour_types(conn) -> list[dict]:
+    try:
+        rows = json.loads(setting(conn, "hour_types") or "[]")
+    except ValueError:
+        rows = []
+    return [r for r in rows if r.get("key")] or DEFAULT_HOUR_TYPES
+
+
+def lines(value: str) -> list[str]:
+    return [x.strip() for x in (value or "").splitlines() if x.strip()]
+
+
+def holidays(conn) -> set[date]:
+    out = set()
+    for x in lines(setting(conn, "holidays")):
+        try:
+            out.add(date.fromisoformat(x))
+        except ValueError:
+            continue
+    return out
+
+
+def portal_name(conn) -> str:
+    name = setting(conn, "portal_name").strip()
+    return name or os.environ.get("DOCAUTOMATE_APP_NAME", "").strip() or "Docautomate"
+
+
+# ---------------------------------------------------------------- money
+
+def money(value) -> Decimal | None:
+    """Text from a form or the database -> Decimal (comma or point), None when empty. Never float."""
+    if value is None:
+        return None
+    if isinstance(value, float):
+        raise TypeError("money: float is not allowed")
+    s = str(value).strip().replace(" ", "").replace(",", ".")
+    if not s:
+        return None
+    try:
+        d = Decimal(s)
+    except InvalidOperation as exc:
+        raise ValueError(f"невалидна сума: {value!r}") from exc
+    if not d.is_finite():
+        raise ValueError(f"невалидна сума: {value!r}")
+    return d
+
+
+def fmt_eur(value) -> str:
+    """Decimal -> „1 234,50“ (Bulgarian grouping and decimal comma)."""
+    if value in (None, ""):
+        return ""
+    d = value if isinstance(value, Decimal) else money(value)
+    if d is None:
+        return ""
+    q = d.quantize(Decimal("0.01"))
+    sign = "-" if q < 0 else ""
+    whole, frac = f"{abs(q):.2f}".split(".")
+    groups = []
+    while whole:
+        groups.insert(0, whole[-3:])
+        whole = whole[:-3]
+    return f"{sign}{' '.join(groups)},{frac}"
+
+
+# ---------------------------------------------------------------- journal (the existing История на промените)
+
+def journal(conn, action, entity, entity_id, label="", field="", old="", new="", who=None) -> None:
+    """One line in audit_log. `who` names a portal visitor („Работодател: …“); otherwise the signed-in user."""
+    from flask import has_request_context
+
+    from . import auth
+    user = auth.current_user() if has_request_context() and who is None else None
+    username = who if who is not None else (auth.username() if has_request_context() else "")
+    conn.execute(
+        "INSERT INTO audit_log (user_id, username, action, entity, entity_id, label, field, old_value, new_value)"
+        " VALUES (?,?,?,?,?,?,?,?,?)",
+        (user["id"] if user else None, username, action, entity, entity_id, label, field,
+         "" if old is None else str(old), "" if new is None else str(new)))

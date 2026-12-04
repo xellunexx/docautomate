@@ -1,0 +1,206 @@
+"""Workers as leasing sees them: base data (through lease_source), the leasing profile, the derived status,
+what a link may see, and the allow-listed card the portal shows (docs/leasing.md §5)."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+
+from . import lease_db, lease_source, lease_status
+
+PROFILE_DEFAULTS = {"profession": "", "experience": "", "languages": "", "video_url": "", "photo_file": "",
+                    "cv_file": "", "hidden": 0, "inactive": 0, "inactive_reason": ""}
+
+# The ONLY keys a portal page receives about a worker (spec 4.2; never passport, address, phone, personal
+# numbers, base attachments, pay rate, or who else reserved). tests/test_lease_portal.py renders every portal
+# page and fails if a forbidden value appears.
+PORTAL_FIELDS = ("id", "name", "initials", "born", "profession", "country", "status_key", "status_label",
+                 "reservable", "preliminary", "free_from", "arrival", "docs_valid_to", "photo", "cv",
+                 "experience", "languages", "video_url", "in_bg_since", "history", "rating", "rating_count",
+                 "employers_rated", "previous")
+
+
+@dataclass
+class WorkerState:
+    w: lease_source.Worker
+    profile: dict
+    status: lease_status.Status
+
+    @property
+    def profession(self) -> str:
+        return (self.profile.get("profession") or "").strip() or self.w.base_position
+
+
+def profiles(conn, ids=None) -> dict[int, dict]:
+    sql, args = "SELECT * FROM a3_worker", []
+    if ids is not None:
+        sql += f" WHERE candidate_id IN ({','.join('?' * len(ids))})"
+        args = list(ids)
+    return {r["candidate_id"]: {**PROFILE_DEFAULTS, **dict(r)} for r in conn.execute(sql, args)}
+
+
+def assignment_spans(conn, ids=None) -> dict[int, list]:
+    sql = ("SELECT a.id, a.candidate_id, a.start_date, a.end_date, t.terminated_on FROM a2_assignment a"
+           " LEFT JOIN a3_assignment t ON t.assignment_id = a.id")
+    args = []
+    if ids is not None:
+        sql += f" WHERE a.candidate_id IN ({','.join('?' * len(ids))})"
+        args = list(ids)
+    out: dict[int, list] = {}
+    for r in conn.execute(sql, args):
+        end = lease_status.effective_end(r["end_date"], r["terminated_on"])
+        start = lease_status.d(r["start_date"])
+        if start and (end is None or end >= start):
+            out.setdefault(r["candidate_id"], []).append((start, end))
+    return out
+
+
+def pending_holds(conn, today: date) -> dict[int, str]:
+    return {r[0]: r[1] for r in conn.execute(
+        "SELECT candidate_id, hold_until FROM a3_reservation WHERE status='pending' AND hold_until>=?",
+        (today.isoformat(),))}
+
+
+def states(conn, today: date, ids=None, with_holds: bool = True) -> dict[int, WorkerState]:
+    """Derived status per worker. with_holds=False leaves pending reservations out: what the worker is apart
+    from them (expected arrival, free from), which a page about those very reservations needs."""
+    s = lease_db.settings(conn)
+    ready, gone = set(lease_db.lines(s["docs_ready_stages"])), set(lease_db.lines(s["inactive_stages"]))
+    base = lease_source.workers(conn, ids)
+    wanted = [w.id for w in base]
+    profs, spans = profiles(conn, wanted), assignment_spans(conn, wanted)
+    holds = pending_holds(conn, today) if with_holds else {}
+    out = {}
+    for w in base:
+        p = profs.get(w.id, dict(PROFILE_DEFAULTS))
+        st = lease_status.derive(
+            today=today, gender=w.gender, stage=w.stage, arrival=w.arrival_date, residence_until=w.residence_until,
+            inactive=bool(p.get("inactive")), docs_ready_stages=ready, inactive_stages=gone,
+            assignments=spans.get(w.id, []), pending_hold_until=holds.get(w.id))
+        out[w.id] = WorkerState(w, p, st)
+    return out
+
+
+def state(conn, cid: int, today: date, with_holds: bool = True) -> WorkerState | None:
+    return states(conn, today, [cid], with_holds).get(cid)
+
+
+# ---------------------------------------------------------------- what a link may see
+
+def link_rules(conn, link) -> tuple[str, set, set]:
+    profs = {r[0] for r in conn.execute("SELECT profession FROM a3_link_profession WHERE link_id=?", (link["id"],))}
+    picked = {r[0] for r in conn.execute("SELECT candidate_id FROM a3_link_worker WHERE link_id=?", (link["id"],))}
+    return link["visibility"], profs, picked
+
+
+def visible(conn, link, all_states: dict[int, WorkerState]) -> dict[int, WorkerState]:
+    """Workers the link may see: never inactive or hidden ones; then all / by profession / hand-picked."""
+    mode, profs, picked = link_rules(conn, link)
+    out = {}
+    for cid, st in all_states.items():
+        if st.status.key == "inactive" or st.profile.get("hidden"):
+            continue
+        if mode == "professions" and st.profession not in profs:
+            continue
+        if mode == "picked" and cid not in picked:
+            continue
+        out[cid] = st
+    return out
+
+
+# ---------------------------------------------------------------- previous assignments through Staff Management
+
+def previous(conn, ids, today: date, by_name: bool) -> dict[int, list[dict]]:
+    """Leasing assignments that have started, per worker: who (generalised or by name), period, rating."""
+    if not ids:
+        return {}
+    marks = ",".join("?" * len(ids))
+    rows = conn.execute(
+        "SELECT a.id, a.candidate_id, a.start_date, a.end_date, a.position_title, t.terminated_on,"
+        " e.name AS client_name, coalesce(cl.public_label, '') AS public_label"
+        " FROM a2_assignment a JOIN a3_assignment t ON t.assignment_id = a.id"
+        " LEFT JOIN employer e ON e.id = a.client_employer_id"
+        " LEFT JOIN a3_client cl ON cl.employer_id = a.client_employer_id"
+        f" WHERE a.candidate_id IN ({marks}) AND a.start_date <= ? ORDER BY a.start_date DESC",
+        [*ids, today.isoformat()]).fetchall()
+    ratings = _ratings(conn, [r["id"] for r in rows])
+    out: dict[int, list[dict]] = {}
+    for r in rows:
+        end = lease_status.effective_end(r["end_date"], r["terminated_on"])
+        start = lease_status.d(r["start_date"])
+        if by_name:
+            who = r["client_name"] or "Работодател в България"
+        else:
+            who = r["public_label"] or "Работодател в България"
+        rt = ratings.get(r["id"])
+        out.setdefault(r["candidate_id"], []).append({
+            "assignment_id": r["id"], "who": who, "position": r["position_title"] or "",
+            "period": _period(start, end, today), "start": start, "end": end,
+            "stars": rt["stars"] if rt else None, "comment": rt["comment"] if rt and not rt["hidden"] else "",
+            "rater": (r["client_name"] if by_name else who) if rt else "", "hours": rt["hours"] if rt else None,
+        })
+    return out
+
+
+def _ratings(conn, assignment_ids) -> dict[int, dict]:
+    """Stage 2 fills a3_rating; before that table exists there are no ratings."""
+    if not assignment_ids or not conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='a3_rating'").fetchone():
+        return {}
+    marks = ",".join("?" * len(assignment_ids))
+    return {r["assignment_id"]: dict(r) for r in conn.execute(
+        f"SELECT assignment_id, stars, comment, hidden, NULL AS hours FROM a3_rating WHERE assignment_id IN ({marks})",
+        list(assignment_ids))}
+
+
+def _period(start: date | None, end: date | None, today: date) -> str:
+    if not start:
+        return ""
+    if end is None or end >= today:
+        return f"от {start:%m.%Y}"
+    if start.year == end.year:
+        return f"{start:%m}–{end:%m.%Y}"
+    return f"{start:%m.%Y}–{end:%m.%Y}"
+
+
+# ---------------------------------------------------------------- the portal card (allow-list)
+
+def initials(name: str) -> str:
+    parts = [p for p in (name or "").replace("-", " ").split() if p]
+    return "".join(p[0] for p in parts[:2]).upper() or "?"
+
+
+def portal_cards(conn, sts: dict[int, WorkerState], today: date, with_cv: bool = False) -> list[dict]:
+    s = lease_db.settings(conn)
+    by_name = s["previous_employer_display"] == "name"
+    prev = previous(conn, list(sts), today, by_name)
+    cards = []
+    for cid, st in sts.items():
+        w, p, status = st.w, st.profile, st.status
+        hist = prev.get(cid, [])
+        stars = [h["stars"] for h in hist if h["stars"]]
+        born = ""
+        if s["birth_display"] == "age":
+            a = lease_status.age(w.birth_date, today)
+            born = f"{a} г." if a is not None else ""
+        elif w.birth_date:
+            born = f"{lease_status.word('born', w.gender)} {lease_status.bg(lease_status.d(w.birth_date))}"
+        arrival = lease_status.d(w.arrival_date)
+        card = {
+            "id": cid, "name": w.name_lat or "—", "initials": initials(w.name_lat), "born": born,
+            "profession": st.profession, "country": w.country, "status_key": status.key,
+            "status_label": status.label, "reservable": status.reservable, "preliminary": status.preliminary,
+            "free_from": status.free_from, "arrival": status.arrival,
+            "docs_valid_to": lease_status.d(w.residence_until).strftime("%m.%Y") if w.residence_until and
+            lease_status.d(w.residence_until) else "",
+            "photo": bool(p.get("photo_file")), "cv": bool(p.get("cv_file")),
+            "experience": p.get("experience") or "", "languages": p.get("languages") or "",
+            "video_url": p.get("video_url") or "",
+            "in_bg_since": arrival.strftime("%m.%Y") if arrival and arrival <= today and status.key != "preparing" else "",
+            "history": lease_source.cv(conn, cid) if with_cv else [],
+            "rating": (sum(stars) / len(stars)) if stars else None, "rating_count": len(stars),
+            "employers_rated": len({h["rater"] for h in hist if h["stars"]}),
+            "previous": hist,
+        }
+        assert set(card) == set(PORTAL_FIELDS)
+        cards.append(card)
+    return cards
