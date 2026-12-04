@@ -83,8 +83,8 @@ def test_sm_grid_lists_the_status_and_the_date_column(sm_client, sm_app):
     # the column sits right after the passport number and carries help + hover text
     assert html.index('data-col="passport_no"') < html.index('data-col="apostille_date"')
     import re
-    inp = re.search(r'<input[^>]*data-field="apostille_date"[^>]*>', html).group(0)
-    assert 'data-help="apostille-date"' in inp and 'title="' in inp
+    cell = re.search(r'<td[^>]*data-field="apostille_date"[^>]*>', html).group(0)    # a text cell (light grid)
+    assert 'data-kind="date"' in cell and 'data-help="apostille-date"' in cell and 'title="' in cell
     keys = {c["key"] for c in H.for_user("schedule", True)["controls"]}
     assert "apostille-date" in keys
     assert "apostille-date" in {c["key"] for c in H.for_user("candidate", True)["controls"]}

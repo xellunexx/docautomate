@@ -19,6 +19,14 @@ w.fetch = async (url, opts) => nextFetch(url, opts);
 w.eval(readFileSync(new URL('../../docautomate/static/agrid.js', import.meta.url), 'utf8'));
 w.eval(gridScript);
 
+// cells are plain text now: Статус is changed through the ONE shared select that sits over the cell under the pointer
+const shared = d.getElementById('grid-ed-sel');
+function choose(td, value) {
+  td.dispatchEvent(new w.Event('pointerover', { bubbles: true }));
+  shared.value = value;
+  shared.dispatchEvent(new w.Event('change', { bubbles: true }));
+}
+
 let bad = 0;
 function check(name, ok, detail) {
   if (!ok) { bad++; console.log('FAIL ' + name + (detail ? ': ' + detail : '')); }
@@ -45,7 +53,11 @@ const rowAnna = allRows.find(r => r.textContent.includes('Анна Първа'))
 const rowBoris = allRows.find(r => r.textContent.includes('Борис Третия'));
 const rowViktor = allRows.find(r => r.textContent.includes('Виктор Втори'));
 
-rowViktor.querySelector('input[data-field="contact"]').value = 'Чернова контакт';
+// an edit in progress in another row: the shared editor is open over Виктор's Контакт with unsaved text
+const editor = d.getElementById('grid-ed');
+const viktorContact = rowViktor.querySelector('td[data-field="contact"]');
+viktorContact.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+editor.value = 'Чернова контакт';
 wrap.scrollTop = 140;
 wrap.scrollLeft = 85;
 
@@ -59,9 +71,9 @@ nextFetch = async () => ({
     values: { status: 'Готови документи' }
   })
 });
-const borisSel = rowBoris.querySelector('select[data-field="status"]');
-borisSel.value = 'Готови документи';
-borisSel.dispatchEvent(new w.Event('change', { bubbles: true }));
+const borisSel = rowBoris.querySelector('td[data-field="status"]');
+const chip = (td) => td.querySelector('.pill');
+choose(borisSel, 'Готови документи');
 await new Promise(r => setTimeout(r, 20));
 
 check('new status group created in ALL_STATUSES order and counts updated',
@@ -72,8 +84,9 @@ check('new status group created in ALL_STATUSES order and counts updated',
   ]),
   JSON.stringify(groups()));
 check('scroll position preserved after re-grouping', wrap.scrollTop === 140 && wrap.scrollLeft === 85);
-check('in-progress edit in another row preserved', rowViktor.querySelector('input[data-field="contact"]').value === 'Чернова контакт');
-check('pill-sel class kept on status select', borisSel.classList.contains('pill-sel'));
+check('in-progress edit in another row preserved', !editor.hidden && editor.value === 'Чернова контакт'
+  && viktorContact.classList.contains('ed-on') && viktorContact.dataset.value === '');
+check('delay class kept on the status chip', chip(borisSel).classList.contains('delay-none') && chip(borisSel).classList.contains('pill'));
 
 // New group toggle button works via delegation
 const newGrpBtn = [...wrap.querySelectorAll('tbody.grp')][1].querySelector('.grp-toggle');
@@ -93,9 +106,8 @@ nextFetch = async () => ({
     values: { status: 'Подаден Миграция' }
   })
 });
-const annaSel = rowAnna.querySelector('select[data-field="status"]');
-annaSel.value = 'Подаден Миграция';
-annaSel.dispatchEvent(new w.Event('change', { bubbles: true }));
+const annaSel = rowAnna.querySelector('td[data-field="status"]');
+choose(annaSel, 'Подаден Миграция');
 await new Promise(r => setTimeout(r, 20));
 
 check('empty source group removed and row sorted by ref_no inside target group',
@@ -106,7 +118,7 @@ check('empty source group removed and row sorted by ref_no inside target group',
   JSON.stringify(groups()));
 
 // 3. Server error (422) reverts dropdown value, selected option, and chip colour, and does NOT move the row
-const prevBg = borisSel.style.background;
+const prevBg = chip(borisSel).style.background;
 nextFetch = async () => ({
   ok: false,
   status: 422,
@@ -117,12 +129,12 @@ nextFetch = async () => ({
     values: { status: 'Готови документи' }
   })
 });
-borisSel.value = 'Отказ';
-borisSel.dispatchEvent(new w.Event('change', { bubbles: true }));
+choose(borisSel, 'Отказ');
 await new Promise(r => setTimeout(r, 20));
 
-check('server rejection reverts select value', borisSel.value === 'Готови документи', borisSel.value);
-check('server rejection reverts chip colour', borisSel.style.background === prevBg);
+check('server rejection reverts the cell value', borisSel.dataset.value === 'Готови документи'
+  && chip(borisSel).textContent === 'Готови документи', borisSel.dataset.value);
+check('server rejection reverts chip colour', chip(borisSel).style.background === prevBg);
 check('server rejection marks control bad and shows error',
   borisSel.classList.contains('bad') && d.getElementById('save-msg').textContent.includes('невалиден статус'));
 check('server rejection keeps row in its original group',
@@ -133,18 +145,18 @@ check('server rejection keeps row in its original group',
 
 // 4. Network failure (fetch throws) also reverts dropdown and keeps row in its group
 nextFetch = async () => { throw new Error('network down'); };
-borisSel.value = 'Работещ';
-borisSel.dispatchEvent(new w.Event('change', { bubbles: true }));
+choose(borisSel, 'Работещ');
 await new Promise(r => setTimeout(r, 20));
 
-check('network failure reverts select value', borisSel.value === 'Готови документи', borisSel.value);
+check('network failure reverts the cell value', borisSel.dataset.value === 'Готови документи', borisSel.dataset.value);
 check('network failure shows offline message',
   d.getElementById('save-msg').textContent.includes('Няма връзка със сървъра'));
 
 // 5. Delay tooltip & classes update accurately when delay changes on save
 check('status tooltip reflects updated delay after move',
-  annaSel.title.includes('Забавяне: 45 дни в този статус.') && annaSel.classList.contains('delay-orange') && annaSel.classList.contains('pill-sel'),
-  annaSel.title + ' / ' + annaSel.className);
+  annaSel.title.includes('Забавяне: 45 дни в този статус.') && chip(annaSel).classList.contains('delay-orange')
+  && !chip(annaSel).classList.contains('delay-none'),
+  annaSel.title + ' / ' + chip(annaSel).className);
 
 // 6. Rapid consecutive status edits on the same cell serialize and never let the earlier response clobber the latest choice
 const seenBodies = [];
@@ -162,21 +174,20 @@ nextFetch = async (_url, opts) => {
     })
   };
 };
-borisSel.value = 'Получено разрешение';
-borisSel.dispatchEvent(new w.Event('change', { bubbles: true }));
-borisSel.value = 'Работещ';
-borisSel.dispatchEvent(new w.Event('change', { bubbles: true }));
+choose(borisSel, 'Получено разрешение');
+shared.value = 'Работещ';                       // the same cell, a second choice before the first answer
+shared.dispatchEvent(new w.Event('change', { bubbles: true }));
 await new Promise(r => setTimeout(r, 90));
 
 check('rapid edits serialize in order',
   JSON.stringify(seenBodies) === JSON.stringify(['Получено разрешение', 'Работещ']),
   JSON.stringify(seenBodies));
 check('rapid edits settle on latest status and group',
-  borisSel.value === 'Работещ' && JSON.stringify(groups()) === JSON.stringify([
+  borisSel.dataset.value === 'Работещ' && JSON.stringify(groups()) === JSON.stringify([
     { name: 'Подаден Миграция', n: '2', rows: ['Анна Първа', 'Виктор Втори'] },
     { name: 'Работещ', n: '1', rows: ['Борис Третия'] }
   ]),
-  borisSel.value + ' / ' + JSON.stringify(groups()));
+  borisSel.dataset.value + ' / ' + JSON.stringify(groups()));
 
 // 7. Visual anchor scroll stabilization compensates when a group inserted above shifts layout down
 let fakeShift = 0;
@@ -196,8 +207,7 @@ nextFetch = async () => ({
     values: { status: 'Нов' }
   })
 });
-borisSel.value = 'Нов';
-borisSel.dispatchEvent(new w.Event('change', { bubbles: true }));
+choose(borisSel, 'Нов');
 await new Promise(r => setTimeout(r, 30));
 w.HTMLElement.prototype.insertBefore = origInsert;
 check('scrollTop compensates for group inserted above anchor row', wrap.scrollTop === 268, String(wrap.scrollTop));
@@ -221,9 +231,11 @@ if (process.env.GRID_FILTERED_HTML) {
   });
   fw.eval(readFileSync(new URL('../../docautomate/static/agrid.js', import.meta.url), 'utf8'));
   fw.eval(fScript);
-  const fSel = fd.querySelector('#sched tr[data-id] select[data-field="status"]');
-  fSel.value = 'Готови документи';
-  fSel.dispatchEvent(new fw.Event('change', { bubbles: true }));
+  const fSel = fd.querySelector('#sched tr[data-id] td[data-field="status"]');
+  const fShared = fd.getElementById('grid-ed-sel');
+  fSel.dispatchEvent(new fw.Event('pointerover', { bubbles: true }));
+  fShared.value = 'Готови документи';
+  fShared.dispatchEvent(new fw.Event('change', { bubbles: true }));
   await new Promise(r => setTimeout(r, 25));
   check('active status filter updates shown count and explains hidden row',
     fd.getElementById('shown-n').textContent === '1'

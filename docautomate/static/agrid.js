@@ -1,9 +1,11 @@
-/* Справки (График): searching, live re-grouping, sorting, filtering and error revert of the grid.
-   A row is matched on what the user SEES in it: the text of plain cells, the value typed in a field
-   (Контакт, Входящ номер, the dates) and the chosen option of a list (Статус, Тип виза, Отговорник) -
-   not the other options of the list, which every row carries. Group headings stay visible while one of
-   their rows matches. When a cell changes inline, the row moves to its group and sorted place at once;
-   if the server rejects the change, the control reverts to its previous value. */
+/* Справки (График): searching, live re-grouping, sorting, filtering, error revert and the ONE shared editor.
+   The cells are plain text (no form controls: Safari re-processed thousands of them on every typed key, 04.12.2026).
+   An editable cell is <td data-field data-kind="text|date|status|visa|assigned" data-value="raw value">: it shows
+   the value (a coloured chip for Статус / Тип виза, the user's name for Отговорник) and the shared editor - one
+   <input> for text and dates, one <select> for the lists - opens over the cell that is being changed.
+   A row is matched on what the user SEES in it: the text of the cells, the chosen value of a list - not the other
+   options of the list. Group headings stay visible while one of their rows matches. When a cell changes, the row
+   moves to its group and sorted place at once; if the server rejects the change, the cell reverts. */
 window.agridSearch = (function () {
   const ROTATION = ['#cfdfff', '#d0f0fd', '#c2f5e9', '#d1f7c4', '#ffeab6', '#fee2d5', '#ffdce5', '#ffdaf6', '#ede2fe', '#eeeeee'];
 
@@ -30,42 +32,75 @@ window.agridSearch = (function () {
     el.style.color = bg ? (bg === '#f82b60' ? '#ffffff' : '#1d1f25') : '';
   }
 
-  function syncSelectOptions(sel) {
-    if (!sel || sel.tagName !== 'SELECT') return;
-    Array.from(sel.options).forEach(function (opt) {
-      const on = opt.value === sel.value;
-      opt.selected = on;
-      if (on) opt.setAttribute('selected', '');
-      else opt.removeAttribute('selected');
-    });
+  // the lists of the shared select (cfg.lists), as the per-row selects offered them before
+  const PICK = { status: 1, visa: 1, assigned: 1 };
+  const INACTIVE = ' (неактивен)';
+
+  function fieldCell(tr, field) {
+    return tr ? tr.querySelector('td[data-field="' + field + '"]') : null;
   }
 
-  function remember(wrap) {
-    wrap.querySelectorAll('.cell').forEach(function (el) {
-      syncSelectOptions(el);
-      el.dataset.prev = el.value;
-    });
+  function cellValue(td) {
+    if (!td) return '';
+    return td.dataset.value !== undefined ? td.dataset.value : td.textContent.trim();
   }
 
-  function commitValue(el, val) {
-    if (val !== undefined && val !== null) el.value = String(val);
-    syncSelectOptions(el);
-    if (el.tagName === 'INPUT') el.defaultValue = el.value;
-    el.dataset.prev = el.value;
+  function userLabel(cfg, id) {
+    const users = (cfg && cfg.lists && cfg.lists.users) || [];
+    for (let i = 0; i < users.length; i++) {
+      if (String(users[i].id) === String(id)) return users[i].name + (users[i].active ? '' : INACTIVE);
+    }
+    return null;
   }
 
-  function revertValue(el, fallback) {
-    const prev = fallback !== undefined ? String(fallback ?? '') : (el.dataset.prev !== undefined ? el.dataset.prev : (el.defaultValue || ''));
-    el.value = prev;
-    syncSelectOptions(el);
-    el.dataset.prev = el.value;
+  // shows `value` in the cell the way the page renders it (chip, name, text) and keeps it in data-value
+  function setCellValue(td, value, cfg) {
+    const v = value === undefined || value === null ? '' : String(value);
+    const kind = td.dataset.kind;
+    const doc = td.ownerDocument;
+    const old = td.dataset.value || '';
+    td.dataset.value = v;
+    if (kind === 'status' || kind === 'visa') {
+      if (!v) { td.textContent = ''; return; }
+      let pill = td.querySelector('.pill');
+      if (!pill) {
+        pill = doc.createElement('span');
+        pill.className = kind === 'status' ? 'pill delay-none' : 'pill';
+        td.textContent = '';
+        td.appendChild(pill);
+      }
+      pill.textContent = v;
+      styleChip(pill, v, kind, cfg && cfg.colors);
+    } else if (kind === 'assigned') {
+      if (!v) {
+        const ph = doc.createElement('span');
+        ph.className = 'ph';
+        ph.textContent = 'Без отговорник';
+        td.textContent = '';
+        td.appendChild(ph);
+        return;
+      }
+      const name = userLabel(cfg, v);
+      td.textContent = name !== null ? name : (v === old ? td.textContent : v);
+    } else {
+      td.textContent = v;
+    }
+  }
+
+  // the server accepted `val`: show it and keep it as the value to go back to
+  function commitValue(td, val, cfg) {
+    setCellValue(td, val, cfg);
+    td.dataset.prev = td.dataset.value;
+  }
+
+  // the server refused: back to `fallback` (or the last accepted value)
+  function revertValue(td, fallback, cfg) {
+    const v = fallback !== undefined ? String(fallback ?? '') : (td.dataset.prev !== undefined ? td.dataset.prev : '');
+    setCellValue(td, v, cfg);
+    td.dataset.prev = td.dataset.value;
   }
 
   function cellText(td) {
-    const sel = td.querySelector('select');
-    if (sel) return sel.selectedOptions.length ? sel.selectedOptions[0].text : '';
-    const inp = td.querySelector('input');
-    if (inp) return inp.value;
     return td.textContent;
   }
 
@@ -93,13 +128,11 @@ window.agridSearch = (function () {
   }
 
   function rowStatus(tr) {
-    const sel = tr.querySelector('select[data-field="status"]');
-    return sel ? sel.value : '';
+    return cellValue(fieldCell(tr, 'status'));
   }
 
   function rowVisa(tr) {
-    const sel = tr.querySelector('select[data-field="visa_type"]');
-    return sel ? sel.value : '';
+    return cellValue(fieldCell(tr, 'visa_type'));
   }
 
   function rowDelay(tr) {
@@ -111,14 +144,13 @@ window.agridSearch = (function () {
   }
 
   function rowAssignedId(tr) {
-    const sel = tr.querySelector('select[data-field="assigned_user_id"]');
-    return sel ? sel.value : '';
+    return cellValue(fieldCell(tr, 'assigned_user_id'));
   }
 
   function rowAssignedName(tr) {
-    const sel = tr.querySelector('select[data-field="assigned_user_id"]');
-    if (!sel || !sel.selectedOptions.length) return 'Без отговорник';
-    return sel.selectedOptions[0].text.replace(/\s*\(неактивен\)$/, '').trim() || 'Без отговорник';
+    const td = fieldCell(tr, 'assigned_user_id');
+    if (!td || !cellValue(td)) return 'Без отговорник';
+    return td.textContent.replace(/\s*\(неактивен\)$/, '').trim() || 'Без отговорник';
   }
 
   function rowEmployer(tr) {
@@ -127,8 +159,7 @@ window.agridSearch = (function () {
   }
 
   function rowContact(tr) {
-    const inp = tr.querySelector('input[data-field="contact"]');
-    return inp ? inp.value.trim() : '';
+    return cellValue(fieldCell(tr, 'contact')).trim();
   }
 
   function rowRefNo(tr) {
@@ -143,8 +174,8 @@ window.agridSearch = (function () {
 
   function rowSortDate(tr, sortCol) {
     if (!sortCol) return '';
-    const inp = tr.querySelector('input[data-field="' + sortCol + '"]');
-    if (inp) return isoDate(inp.value);
+    const cell = fieldCell(tr, sortCol);
+    if (cell) return isoDate(cellValue(cell));
     const td = tr.querySelector('td[data-col="' + sortCol + '"]');
     return td ? isoDate(td.textContent) : '';
   }
@@ -241,6 +272,8 @@ window.agridSearch = (function () {
   function insertRowSorted(tbody, tr, cfg) {
     const rows = Array.from(tbody.querySelectorAll('tr[data-id]')).filter(function (r) { return r !== tr; });
     const next = rows.find(function (other) { return compareRows(tr, other, cfg) < 0; });
+    // already in its place: leave it (moving a row takes the keyboard focus out of its cell)
+    if (tr.parentNode === tbody && (tr.nextElementSibling || null) === (next || null)) return;
     if (next) tbody.insertBefore(tr, next);
     else tbody.appendChild(tr);
   }
@@ -361,13 +394,11 @@ window.agridSearch = (function () {
       if (!att) return '';
       return (att.getAttribute('title') || att.textContent || '').trim();
     }
-    const sel = td.querySelector('select');
-    if (sel) {
-      if (!sel.value) return '';
-      return sel.selectedOptions.length ? sel.selectedOptions[0].text.trim() : '';
+    if (td.dataset.kind) {
+      // a list cell copies what it shows (the status, the visa type, the user's name); empty stays empty
+      if (PICK[td.dataset.kind]) return cellValue(td) ? td.textContent.trim() : '';
+      return cellValue(td).trim();
     }
-    const inp = td.querySelector('input');
-    if (inp) return inp.value.trim();
     return td.textContent.trim();
   }
 
@@ -434,13 +465,327 @@ window.agridSearch = (function () {
     return { col: col, label: columnLabel(wrap, col), count: values.length, text: values.join('\n') };
   }
 
+  /* The ONE shared editor of the grid: an <input> for text and dates and a <select> for Статус, Тип виза and
+     Отговорник, both inside the grid wrapper (position: relative) and placed over the cell being changed.
+     - text / date: a click on the cell (or Enter / F2 / a typed character on a focused cell) opens the input over
+       it. Enter saves and leaves the focus on the cell; Tab / Shift+Tab save and open the next / previous editable
+       cell (along the row, then the next row); Escape cancels; clicking away saves.
+     - lists: the select is put over the list cell under the pointer (pointerover / pointerdown / touchstart),
+       invisible, so the real click or tap lands on it and the native list opens at once; the choice saves at
+       once ('change'). From the keyboard (Enter / F2 / a character / Tab) it opens visibly.
+     save(td, value) does the saving: it gets the cell, so it does not depend on the editor still being there.
+     Only the user's own actions save (Enter, Tab, a click away, a choice from the list). When the PROGRAM hides
+     the cell being typed in (the answer to an earlier save moves its row out of the filter or the search), the
+     editor closes without saving and dropped(td, text) is told what was typed and not sent. */
+  function attachEditor(wrap, cfg, save, dropped) {
+    const doc = wrap.ownerDocument;
+    const win = doc.defaultView;
+    const inp = wrap.querySelector('input.agrid-ed');
+    const sel = wrap.querySelector('select.agrid-ed');
+    if (!inp || !sel) return null;
+    const raf = win.requestAnimationFrame ? win.requestAnimationFrame.bind(win) : function (f) { return win.setTimeout(f, 16); };
+    let it = null;          // the cell the input is open over
+    let base = '';          // that cell's value as the input holds it: an <input> drops line breaks, so a value is
+                            // "unchanged" when the input still shows what it was given, not when it equals the cell
+    let st = null;          // { td, kb }: the cell the select is over; kb = opened from the keyboard (visible)
+    let filled = '';        // the options now in the select
+    let selTd = null;       // the cell the select's options and value belong to (kept for a late 'change')
+    let queued = false;
+
+    function isCell(el) { return !!(el && el.matches && el.matches('td[data-field]')); }
+    function shown(td) {
+      if (!td || !td.isConnected || td.style.display === 'none') return false;
+      const tr = td.parentNode;
+      return !!tr && !tr.hidden && !tr.classList.contains('search-miss') && !tr.classList.contains('filter-miss');
+    }
+    function place(el, td) {
+      const w = wrap.getBoundingClientRect();
+      const r = td.getBoundingClientRect();
+      el.style.left = (r.left - w.left + wrap.scrollLeft - (wrap.clientLeft || 0)) + 'px';
+      el.style.top = (r.top - w.top + wrap.scrollTop - (wrap.clientTop || 0)) + 'px';
+      el.style.width = r.width + 'px';
+      el.style.height = r.height + 'px';
+    }
+    function dress(el, td) {
+      // „Какво е това?“ and the hover text are the cell's own; the name says which column of which worker (the
+      // cells carry no aria-label: a screen reader names them by their value, their column and the row header)
+      if (td.dataset.help) el.dataset.help = td.dataset.help;
+      el.title = td.title || '';
+      const who = td.parentNode.querySelector('td[data-col="name_cyr"] a');
+      el.setAttribute('aria-label', columnLabel(wrap, td.dataset.col) + (who ? ' на ' + who.textContent.trim() : ''));
+    }
+    function focusCell(td) {
+      if (!shown(td)) return;
+      try { td.focus({ preventScroll: true }); } catch (_) { td.focus(); }
+    }
+    // the part of the grid's window that the sticky header and the frozen №/Име columns of the row do not cover
+    function openArea(tr) {
+      const w = wrap.getBoundingClientRect();
+      const left = w.left + (wrap.clientLeft || 0), top = w.top + (wrap.clientTop || 0);
+      const area = { left: left, top: top, right: left + wrap.clientWidth, bottom: top + wrap.clientHeight };
+      const th = wrap.querySelector('thead th');                   // the th cells are sticky, the thead is not
+      if (th) area.top = Math.max(area.top, th.getBoundingClientRect().bottom);
+      Array.prototype.forEach.call(tr.querySelectorAll('td.fz'), function (fz) {
+        area.left = Math.max(area.left, fz.getBoundingClientRect().right);
+      });
+      return area;
+    }
+    // an editor that opens where it can be seen: its cell first into view and clear of the sticky header and
+    // columns (they cover the editor as they cover the cell)
+    function reveal(td) {
+      if (typeof td.scrollIntoView === 'function') {
+        try { td.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (_) { /* older browsers */ }
+      }
+      if (!wrap.clientWidth || !wrap.clientHeight) return;         // no layout (a DOM without a browser engine)
+      const a = openArea(td.parentNode);
+      const r = td.getBoundingClientRect();
+      if (r.top < a.top) wrap.scrollTop -= a.top - r.top;
+      else if (r.bottom > a.bottom) wrap.scrollTop += Math.min(r.bottom - a.bottom, r.top - a.top);
+      if (r.left < a.left) wrap.scrollLeft -= a.left - r.left;
+      else if (r.right > a.right) wrap.scrollLeft += Math.min(r.right - a.right, r.left - a.left);
+    }
+
+    function fill(td) {
+      const kind = td.dataset.kind;
+      const v = td.dataset.value || '';
+      const lists = (cfg && cfg.lists) || {};
+      const opts = [];
+      if (kind === 'status') {
+        const all = lists.status || [];
+        all.forEach(function (x) { opts.push([x, x]); });
+        if (all.indexOf(v) < 0) opts.push([v, v]);                 // an old status that is not in the list
+      } else if (kind === 'visa') {
+        const all = lists.visa || [];
+        opts.push(['', '—']);
+        all.forEach(function (x) { opts.push([x, x]); });
+        if (v && all.indexOf(v) < 0) opts.push([v, v]);
+      } else {
+        let found = false;
+        opts.push(['', 'Без отговорник']);
+        (lists.users || []).forEach(function (u) {
+          const id = String(u.id);
+          if (id === v) found = true;
+          if (u.active || id === v) opts.push([id, u.name + (u.active ? '' : INACTIVE)]);   // inactive: only where chosen
+        });
+        if (v && !found) opts.push([v, td.textContent.trim() || v]);
+      }
+      const sig = JSON.stringify(opts);
+      if (sig !== filled) {
+        sel.textContent = '';
+        opts.forEach(function (o) {
+          const op = doc.createElement('option');
+          op.value = o[0];
+          op.textContent = o[1];
+          sel.appendChild(op);
+        });
+        filled = sig;
+      }
+      sel.value = v;
+      selTd = td;
+    }
+
+    // --- the input (text and dates)
+    function endInput(commit) {
+      if (!it) return;
+      const td = it;
+      it = null;
+      td.classList.remove('ed-on');
+      const v = inp.value;
+      inp.hidden = true;
+      if (commit && v !== base) save(td, v);
+    }
+    // the PROGRAM hid the cell being typed in (the answer to an earlier save moved its row out of the filter or
+    // the search): close without saving - only the user's own actions save - and say what was typed and not sent
+    function dropInput() {
+      const td = it, typed = inp.value, was = base;
+      endInput(false);
+      if (typed !== was && dropped) dropped(td, typed);
+    }
+    function openInput(td, text) {
+      if (it && it !== td) endInput(true);
+      if (st && (st.kb || doc.activeElement === sel)) endSelect();
+      reveal(td);
+      it = td;
+      inp.value = td.dataset.value || '';
+      base = inp.value;
+      if (text !== undefined) inp.value = text;
+      dress(inp, td);
+      place(inp, td);
+      inp.hidden = false;
+      td.classList.add('ed-on');
+      if (doc.activeElement !== inp) inp.focus();
+      try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (_) { /* not a text field */ }
+    }
+
+    // --- the select (Статус, Тип виза, Отговорник)
+    function endSelect() {
+      if (!st) return;
+      st.td.classList.remove('ed-on');
+      st = null;
+      sel.hidden = true;
+      sel.classList.remove('ghost');
+    }
+    function armSelect(td, kb) {
+      if (st && st.td !== td) endSelect();
+      if (!st) st = { td: td, kb: false };
+      if (kb) st.kb = true;
+      fill(td);
+      dress(sel, td);
+      if (kb) reveal(td);
+      place(sel, td);
+      sel.hidden = false;
+      sel.classList.toggle('ghost', !st.kb);
+    }
+    function openSelect(td) {
+      if (it) endInput(true);
+      armSelect(td, true);
+      sel.focus();
+      td.classList.add('ed-on');
+    }
+
+    function open(td, text) {
+      if (PICK[td.dataset.kind]) openSelect(td);
+      else openInput(td, text, true);
+    }
+    function editableIn(tr) {
+      return Array.prototype.filter.call(tr.querySelectorAll('td[data-field]'), shown);
+    }
+    // Tab / Shift+Tab: the next / previous editable cell that is shown, along the row and then the next row
+    function move(td, dir) {
+      const tr = td.parentNode;
+      let cells = editableIn(tr);
+      const i = cells.indexOf(td);
+      if (i >= 0 && cells[i + dir]) return open(cells[i + dir]);
+      const rows = Array.prototype.slice.call(wrap.querySelectorAll('tr[data-id]'));
+      const at = rows.indexOf(tr);
+      for (let r = at + dir; at >= 0 && r >= 0 && r < rows.length; r += dir) {
+        cells = editableIn(rows[r]);
+        if (cells.length) return open(dir > 0 ? cells[0] : cells[cells.length - 1]);
+      }
+      focusCell(td);
+    }
+
+    inp.addEventListener('keydown', function (e) {
+      if (!it || e.isComposing) return;
+      const td = it;
+      if (e.key === 'Enter') { e.preventDefault(); endInput(true); focusCell(td); }
+      else if (e.key === 'Escape') { e.preventDefault(); endInput(false); focusCell(td); }
+      else if (e.key === 'Tab') { e.preventDefault(); endInput(true); move(td, e.shiftKey ? -1 : 1); }
+    });
+    inp.addEventListener('blur', function () { endInput(true); });          // clicking away saves
+
+    // the choice saves at once; a list closed with Enter or Tab may report it after the editor has closed
+    function pick() {
+      const td = st ? st.td : selTd;
+      if (td && td.isConnected && sel.value !== (td.dataset.value || '')) save(td, sel.value);
+    }
+    sel.addEventListener('change', pick);
+    sel.addEventListener('focus', function () { if (st) st.td.classList.add('ed-on'); });
+    sel.addEventListener('blur', function () {
+      if (!st) return;
+      if (st.kb) { endSelect(); return; }
+      st.td.classList.remove('ed-on');
+      sel.classList.add('ghost');            // stays over its cell, invisible, for the next click
+    });
+    sel.addEventListener('keydown', function (e) {
+      if (!st) return;
+      const td = st.td;
+      // Escape: nothing more is saved; Enter (left to the open list, if any) and Tab: a choice not saved yet is
+      if (e.key === 'Escape') { e.preventDefault(); endSelect(); focusCell(td); }
+      else if (e.key === 'Enter') { pick(); endSelect(); focusCell(td); }
+      else if (e.key === 'Tab') { e.preventDefault(); pick(); endSelect(); move(td, e.shiftKey ? -1 : 1); }
+    });
+
+    // the pointer over a list cell: the select goes over it before the click, so the click opens the list
+    function onPointer(e) {
+      if (e.target === sel || e.target === inp) return;
+      const td = e.target.closest ? e.target.closest('td[data-field]') : null;
+      const dragging = e.type === 'pointerover' && e.buttons;       // a column is being selected by dragging
+      if (!td || !PICK[td.dataset.kind] || !shown(td) || dragging) {
+        if (st && doc.activeElement !== sel) endSelect();
+        return;
+      }
+      if (st && st.td === td) return;
+      if (st && doc.activeElement === sel) {
+        // the keyboard is in the list: passing over another cell does not take it away, pressing on it does
+        if (st.kb && e.type === 'pointerover') return;
+        sel.blur();
+      }
+      armSelect(td, false);
+    }
+    wrap.addEventListener('pointerover', onPointer);
+    wrap.addEventListener('pointerdown', onPointer);
+    wrap.addEventListener('touchstart', onPointer, { passive: true });
+    wrap.addEventListener('pointerleave', function () { if (st && doc.activeElement !== sel) endSelect(); });
+
+    wrap.addEventListener('click', function (e) {
+      if (e.target === sel || e.target === inp || e.shiftKey) return;     // Shift+click marks a part of a column
+      const td = e.target.closest ? e.target.closest('td[data-field]') : null;
+      if (!td || !shown(td)) return;
+      if (PICK[td.dataset.kind]) {
+        // the click landed on the cell, not on the list (it was not under the pointer yet): open it here
+        if (it) endInput(true);
+        armSelect(td, false);
+        sel.classList.remove('ghost');
+        sel.focus();
+        td.classList.add('ed-on');
+        if (typeof sel.showPicker === 'function') { try { sel.showPicker(); } catch (_) { /* not allowed here */ } }
+      } else {
+        openInput(td, undefined, false);
+      }
+    });
+
+    // a focused cell: Enter or F2 opens the editor, a typed character opens it with that character
+    wrap.addEventListener('keydown', function (e) {
+      const td = e.target;
+      if (!isCell(td) || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+      let text;
+      if (e.key === 'Enter' || e.key === 'F2') text = undefined;
+      else if (e.key && e.key.length === 1) text = e.key;
+      else return;
+      e.preventDefault();
+      open(td, text);
+    });
+
+    // the editor follows its cell (scroll, resize, rows that move); a cell that is no longer shown closes it
+    function reposition() {
+      queued = false;
+      if (it) { if (shown(it)) place(inp, it); else dropInput(); }
+      if (st) { if (shown(st.td)) place(sel, st.td); else endSelect(); }
+    }
+    function later() {
+      if (queued) return;
+      queued = true;
+      raf(reposition);
+    }
+    wrap.addEventListener('scroll', later, { passive: true });
+    win.addEventListener('resize', later);
+
+    return {
+      // the cell an editor element stands for (null for anything else)
+      cellOf: function (el) { return el === inp ? it : (el === sel && st ? st.td : null); },
+      // after a save of `td`: the select shows the value the cell has now; the editor follows the moved row
+      refresh: function (td) {
+        if (st && st.td === td) {
+          if (doc.activeElement !== sel) fill(td);
+          else if (sel.value !== (td.dataset.value || '')) sel.value = td.dataset.value || '';
+        }
+        later();
+      },
+      reposition: later,
+      close: function () { endInput(true); endSelect(); }
+    };
+  }
+
   return {
+    attachEditor: attachEditor,
+    setCellValue: setCellValue,
+    cellValue: cellValue,
     cellText: cellText,
     copyCellText: copyCellText,
     rowText: rowText,
     apply: apply,
     regroup: regroup,
-    remember: remember,
     commitValue: commitValue,
     revertValue: revertValue,
     styleChip: styleChip,

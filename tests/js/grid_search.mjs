@@ -3,12 +3,15 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 const require = createRequire(process.env.JSDOM_FROM || import.meta.url);
 const { JSDOM } = require('jsdom');
+// the cells as the page renders them: plain text with data-value (no form controls; one shared editor elsewhere)
 const html = `<div id="sched"><table><tbody class="grp">
  <tr class="grp-head"><td>Статус Нов</td></tr>
- <tr data-id="1"><td>Иванов</td><td><select><option>Нов</option><option selected>Отказ</option></select></td>
-   <td><input value="Петър Контакт"></td><td><input value="12.03.2026"></td></tr>
- <tr data-id="2"><td>Петров</td><td><select><option selected>Нов</option><option>Отказ</option></select></td>
-   <td><input value=""></td><td><input value="01.01.2027"></td></tr>
+ <tr data-id="1"><td>Иванов</td><td data-field="status" data-kind="status" data-value="Отказ"><span class="pill">Отказ</span></td>
+   <td data-field="contact" data-kind="text" data-value="Петър Контакт">Петър Контакт</td>
+   <td data-field="filed_date" data-kind="date" data-value="12.03.2026">12.03.2026</td></tr>
+ <tr data-id="2"><td>Петров</td><td data-field="status" data-kind="status" data-value="Нов"><span class="pill">Нов</span></td>
+   <td data-field="contact" data-kind="text" data-value=""></td>
+   <td data-field="filed_date" data-kind="date" data-value="01.01.2027">01.01.2027</td></tr>
 </tbody></table></div>`;
 const dom = new JSDOM(html, { runScripts: 'outside-only' });
 dom.window.eval(readFileSync(new URL('../../docautomate/static/agrid.js', import.meta.url), 'utf8'));

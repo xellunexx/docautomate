@@ -169,6 +169,8 @@ ALLOWED_LATIN = {"airtable", "synchro", "docautomate", "excel", "pdf", "word", "
 ALLOWED_LATIN |= {"candidates", "grid", "view", "download", "ii", "iii", "iv", "vi", "uzb", "kgz", "contact", "phone",
                   "country", "kitchen", "worker", "manager", "ood", "gr", "sofia", "tashkent", "region", "treyd",
                   "zhelyazkov"}
+# keys as printed on the keyboard (the grid's shared editor: Enter, Tab, Shift+Tab, Esc)
+ALLOWED_LATIN |= {"enter", "tab", "shift", "esc"}
 
 
 def _latin_words(text):
