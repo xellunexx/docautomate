@@ -1,0 +1,242 @@
+# Leasing (преотдаване на работници) — design of lane L1
+
+Staff Management leases workers to Bulgarian employers by the hour. This document is the design the code
+follows: the decisions, the data model, how the statuses are derived, the URL map, the settings, the
+security rules and the acceptance checklist (one line per sentence of the client's spec,
+`sm-expansion/leasing-sources/spec-technical-assignment.txt`). Written before the code (2026-12-04) and
+updated at the end of every stage.
+
+## 1. Decisions (taken by the orchestrator; not reopened)
+
+| # | Decision | Where it shows in the code |
+|---|---|---|
+| D1 | Built inside Docautomate, runs in the Staff Management instance (`DOCAUTOMATE_PORTAL_KEY=stafconsult`, data folder `data-stafconsult`). That instance **is** the "current system" of spec section 3: one database, no sync job, a new worker appears at once. Every read of worker personal data goes through `lease_source.py`; no other leasing module queries `candidate`, `country`, `attachment`, `a1_case_progress`, `a2_employment_history`, and the leasing code never writes them. | `lease_source.py`; test `test_lease_source_is_the_only_reader` greps the other `lease_*.py` files. |
+| D2 | Reuse before adding: `candidate` = worker, `employer` = employer, `a2_assignment` = assignment (employer of record + client firm = the leasing employer), `audit_log` (История на промените) = journal, `mailer.py` sends mail, gendered words like `grammar.py`. New tables are `a3_*`. | §3 |
+| D3 | Roles: spec „Администратор“ = super user (everything, incl. margin and settings); spec „User“ = ordinary staff user (everything operational, no margin report, no settings); „Работодател“ = portal visitor with a link, never a staff login. Workers have no access. | `auth.super_required` on settings and margin; portal blueprint has its own session. |
+| D4 | Worker statuses of spec 4.3 are **derived on read** (documents stage, reservations, assignments, one manual "inactive" flag). Nothing is stored, so nothing goes stale; an expired reservation frees the worker without a timer. | `lease_status.py` (pure). |
+| D5 | Money is EUR, `Decimal`, never float. No pay or invoice arithmetic outside `lease_calc.py` (lane L2 contract; written on this branch by L1 because L2 is not running — operator note 2026-12-04). | Stage 3. |
+| D6 | Every number the client may change is a setting edited by the super user (§6). Portal text prints the setting, never a literal number. | `lease_db.SETTINGS`, `/leasing/settings`. |
+| D7 | Interface in Bulgarian, tone of the existing program; every page and field has its help entry. | `lease_help.py` registers into `help.PAGES`; `tests/test_lease_help.py`. |
+
+Also decided by this lane (reversible, listed as open questions in the report):
+
+- **Leasing is switched on per instance**: on when the instance key is `stafconsult`, or when
+  `DOCAUTOMATE_LEASING=1`; off with `DOCAUTOMATE_LEASING=0`. The Staff Consulting instance shows nothing of it
+  and its database gets no `a3_` tables.
+- **Overlapping assignments** (spec 5.1 vs. the A2 operator decision): where leasing is on, a save that would
+  make two assignments of one worker overlap is **refused** (both on the A2 assignment form and on leasing
+  confirmation/extension). Existing overlapping rows still load and stay flagged. Where leasing is off
+  (Staff Consulting), A2's "allow and flag" stays. No existing test had to change for this.
+- **Expected arrival** („Очаквана дата на пристигане“): the existing field „Дата на пристигане“ is used —
+  on the worker's newest Staff Management case (`a1_case_progress.arrival_date`), else on the worker
+  (`candidate.arrival_date`). While the documents stage is before arrival, that date is the expected arrival.
+- **Employer of record** on a leasing assignment: the setting „Работодател по трудов договор“; when empty,
+  the worker's own employer in the base (`candidate.employer_id`). The admin can change it on the
+  confirmation form.
+
+## 2. Spec objects → tables
+
+| Spec object (section 6) | Table(s) | Notes |
+|---|---|---|
+| Работник | `candidate` (read only, via `lease_source`) + `a3_worker` | `a3_worker`: profession, experience, languages, video link, photo, CV file, manual „Неактивен“ flag + reason, „не се показва в портала“. Name, birth date, gender, citizenship, documents stage, arrival, residence-until come from the base. Nepal experience = `a2_employment_history` (read only). |
+| Работодател | `employer` + `a3_client` | `a3_client` (1:1, additive): ДДС номер, contact person, contact e-mail and phone for the portal, generalised public label („Хотел, Слънчев бряг“). Firm, ЕИК, address stay in `employer`. |
+| Договор | `a3_contract`, `a3_contract_rate` | number, signed date, status Чернова/Подписан/Прекратен, payment term (days); billing rates per position and hour type (empty hour type = regular). |
+| Линк за достъп | `a3_link`, `a3_link_worker`, `a3_link_profession` | token stored only as SHA-256; created, valid until, active; visibility: all / by profession / hand-picked. Belongs to a contract; works only while the contract is „Подписан“. |
+| — (portal security) | `a3_portal_session`, `a3_portal_code` | session cookie stored as SHA-256; one-time e-mail codes. |
+| Резервация | `a3_reservation` | worker, employer, link, contract, start date, duration (weeks/months), working hours from–to, note, hold until, preliminary yes/no, stored status pending/confirmed/refused/cancelled (+ „Изтекла“ derived). |
+| Назначение | `a2_assignment` + `a3_assignment` | `a2_assignment`: worker, employer of record, client firm, position, from, to. `a3_assignment` (1:1): site/address, working hours, pay rate, billing rate, reservation, contract, „Прекратено“ mark. Planned/Active/Finished are derived from the dates. |
+| Отработени часове | `a3_hours`, `a3_hours_period` | per assignment × day × hour type; source admin/import/employer. `a3_hours_period`: the employer's weekly and monthly confirmation, „Има несъответствие“ note, lock. |
+| Оценка | `a3_rating` | one per assignment, 1–5, comment, hidden yes/no. |
+| (extra) удължаване | `a3_extension` | the employer's „Удължи“ request; the admin approves. |
+| (extra) ведомост | computed from hours (Stage 3) | |
+| (extra) удръжки | `a3_deduction` | accommodation, transport, advance, other; monthly or once. |
+| (extra) фактура | `a3_invoice`, `a3_invoice_line`, `a3_payment` | pro forma → approved → recorded tax invoice (number/date/due from the accounting program) → payments. |
+| (extra) настройки | `a3_setting` | key/value, §6. |
+| (extra) журнал | `audit_log` | new entity types `a3_*` in `auth.ENTITY_LABELS`; employer actions are logged with user „Работодател: <firm>“. |
+
+## 3. Worker status (derived, spec 4.3)
+
+Evaluated in this order for a worker on a given day (`lease_status.derive`):
+
+| # | Condition | Status shown | Portal | Reservable |
+|---|---|---|---|---|
+| 1 | manual „Неактивен“ flag, or the base stage is in the setting „Етапи = неактивен“ (default Отказ, Уволнен, Избягал), or the residence/permit date („Срок на пребиваване“) is before the day | Неактивен | hidden | no |
+| 2 | an assignment (any, leasing or not, not terminated) covers the day | На работа до *край* | yes, with free-from = end + 1 | yes, from free-from (no end → not reservable) |
+| 3 | a future assignment exists (planned) | На работа от *начало* до *край* | yes | yes, from free-from |
+| 4 | a pending reservation whose hold has not passed | Резервиран/а до *hold until* | yes, never who reserved | no |
+| 5 | the documents stage is not in the setting „Етапи = готови документи“ (default Пристигане България, Работещ) | Подготовка документи · пристига ~*дата* | yes | yes, as a preliminary reservation |
+| 6 | otherwise | Свободен / Свободна | yes | yes |
+
+Reservation status: stored `pending`, `confirmed`, `refused`, `cancelled`; a `pending` row whose hold day
+has passed is shown as „Изтекла“ (derived). When a new reservation is written for the same worker, older
+expired rows are first marked `expired` in the same transaction; a partial unique index allows only one
+`pending` row per worker, so two employers pressing „Резервирай“ at the same moment cannot both win.
+
+Assignment status: `terminated` mark → Прекратено; else today < start → Планирано; start ≤ today ≤ end →
+Активно; today > end → Приключило.
+
+Working days = Monday to Friday minus the holidays the super user lists (shipped empty). The hold of a
+reservation made on day *d* lasts until the end of the *N*-th working day after *d* (N = setting).
+
+## 4. URL map
+
+Portal (employer; prefix `/naem`, the only prefix the main instance passes to the Staff Management instance
+without the chooser cookie):
+
+| URL | Page |
+|---|---|
+| `GET /naem/l/<token>` | link entry: checks the token, opens a portal session, sends to the code page |
+| `GET/POST /naem/kod` | e-mail confirmation with a one-time code |
+| `GET /naem/` | Работници (catalogue): variant A cards / variant B table, filters, counters |
+| `GET /naem/rabotnik/<id>` | worker profile + reservation form |
+| `POST /naem/rezervacia` | reserve one or several workers |
+| `GET /naem/rezervacii` | Моите резервации (Активни / Потвърдени / Изтекли и отказани) |
+| `POST /naem/rezervacii/<id>/otkaz` | employer cancels a pending reservation |
+| `GET /naem/pri-nas` | Работници при нас (Stage 2) |
+| `POST /naem/naznachenie/<id>/udalzhi`, `/otsenka` | extension request, rating (Stage 2) |
+| `GET/POST /naem/chasove` | Отработени часове: view, enter, confirm, dispute (Stage 2) |
+| `GET /naem/fakturi`, `/naem/fakturi/<id>.pdf`, `/naem/fakturi/<id>/chasove.pdf` | Фактури (Stage 3) |
+| `POST /naem/izhod` | leave the portal on this device |
+| `GET /naem/static/<file>` | the portal's styles and help script |
+
+Staff (prefix `/leasing`, behind the normal login of the Staff Management instance):
+
+| URL | Page |
+|---|---|
+| `/leasing` | Преотдаване: notices (pending reservations, extension requests, disputes, endings and expiries in the notice window, codes to pass on by hand) |
+| `/leasing/clients`, `/leasing/clients/<employer_id>` | clients: leasing data, contracts, links |
+| `/leasing/contracts/new`, `/leasing/contracts/<id>` | contract with rates |
+| `/leasing/links/<id>` (+ `/new`, `/suspend`, `/renew`, `/resume`) | link: visibility, suspend, renew |
+| `/leasing/workers`, `/leasing/workers/<cid>` | workers with derived status; leasing profile |
+| `/leasing/reservations`, `/leasing/reservations/<id>` | reservations; confirm (→ assignment) or refuse; reserve on behalf |
+| `/leasing/assignments` (+ `?view=calendar&by=worker|employer`), `/leasing/assignments/<id>` | Кой къде работи; terms, extension, termination (Stage 2) |
+| `/leasing/hours` | hours per employer and month: entry, Excel template and import, unlock with reason (Stage 2) |
+| `/leasing/ratings` | ratings, hide a comment (Stage 2) |
+| `/leasing/payroll`, `/leasing/deductions`, `/leasing/invoices`, `/leasing/reports` | Stage 3 |
+| `/leasing/settings` | settings (super user) |
+
+## 5. Security and privacy (each line has a test)
+
+- Link token: 32 random bytes (`secrets.token_urlsafe(32)`), only SHA-256 stored, shown once on creation;
+  suspend and renew end every session of the link at once.
+- First open on a device: the contact e-mail is confirmed with a 6-digit one-time code (life, attempts and
+  codes per hour are settings). Without SMTP the code is shown to staff on the link page to pass on by
+  hand; nothing depends on mail.
+- The employer session is its own cookie `naem_sid` (HttpOnly, SameSite=Lax, Secure when opened through the
+  tunnel); the portal never touches Flask's `session` (no `flash`), so the staff cookie is never set by it;
+  staff pages never read `naem_sid`.
+- Every portal query carries the link's employer and the link's visible workers; another employer's
+  reservation, assignment, hours or invoice by id gives 404.
+- What an employer sees of a worker is an allow-list (`lease_source.PORTAL_FIELDS`): Latin name, birth date
+  or age, profession, status and free-from date, country, photo, experience, languages, month the documents
+  are valid to, previous assignments through Staff Management with ratings, video link, CV. Never passport,
+  address, phone, personal numbers, base attachments, pay rate, who else reserved.
+- Portal forms carry a CSRF token bound to the portal session; state changes are POST only.
+- Portal responses: `Cache-Control: no-store`, `Referrer-Policy: no-referrer` (the token is in the first
+  URL), `X-Frame-Options: DENY`, a Content-Security-Policy without inline script.
+- Routing: `portal.py` (main instance) passes `/naem` and `/naem/...` to the Staff Management instance
+  whatever the chooser cookie says; only the `naem_sid` cookie goes there and only `naem_sid` may come back.
+
+## 6. Settings (`/leasing/settings`, super user)
+
+| Key | Default | Why this default |
+|---|---|---|
+| hold_working_days | 2 | spec 4.4 (mockups say 5 — open question) |
+| holidays | empty | never invent holidays |
+| hour types (key, label, pay coefficient, billing coefficient) | Редовни (1), Извънредни, Нощни, Празнични — coefficients empty | spec 5.2 + mockup 6; no statutory value from memory |
+| employee / employer contribution rate, income tax rate, min / max insurable income | empty | to confirm with the accountant |
+| vat_rate | empty | to confirm with the accountant |
+| default_payment_term_days | empty | the contract carries it |
+| notice_days | 30 | spec 5.1 |
+| hours_confirm_days (days after the month for the employer's confirmation) | 5 | mockup 6 (05.12 for November) |
+| unconfirmed_hours_accepted | off | spec 5.4 says invoices come from confirmed hours |
+| previous_employer_display | generalised | mockups; spec 4.5 says by name — open question |
+| birth_display | date | spec 4.2 example; „age“ possible |
+| docs_ready_stages | Пристигане България, Работещ | open question |
+| inactive_stages | Отказ, Уволнен, Избягал | the base system's leaving statuses |
+| employer_of_record_id | empty = worker's base employer | open question |
+| code_minutes / code_attempts / codes_per_hour / device_days | 10 / 5 / 5 / 30 | security parameters |
+| own_invoice_numbering | off | the accounting program issues tax invoices |
+| portal_name | the instance's program name | shown in the portal header |
+
+## 7. Acceptance checklist (one line per spec sentence)
+
+The spec's own "acceptance" and "open questions" sections (it points to a section 8) are missing from the
+document; this list replaces them. Stage = where it is built. Status is filled in as each stage ends.
+
+| # | Spec | Requirement (short) | Stage | Status |
+|---|---|---|---|---|
+| A1 | 1 | Whole cycle: free workers shown to the client → worker's pay and client's invoice | 1–3 | partly — Stage 1: free workers shown, reserved, confirmed into an assignment |
+| A2 | 1 | Worker and employer are both charged by the hour | 2–3 | |
+| A3 | 1 | Portal: after a signed contract the employer gets a link, browses profiles, reserves | 1 | done — `test_lease_portal.py` (link, code, catalogue, reserve) |
+| A4 | 1 | Client profile: who and when reserved, invoices, other relevant information | 1–3 | partly — client page: contracts, links, reservations; invoices in Stage 3 |
+| A5 | 1 | Operations: who works where and until when; pay, invoice, hours, documents, revenue and costs | 2–3 | |
+| A6 | 1 | Worker data is not entered again; it comes from the current system | 1 | done — `lease_source.py` reads the base live; `test_a_new_worker_in_the_base_appears_in_leasing_at_once` |
+| A7 | 1 | Portal and operations share the data: confirmed reservation → assignment; hours → pay and invoice | 1–3 | partly — confirmed reservation → assignment (A2 row + `a3_assignment`); hours in Stage 2–3 |
+| A8 | 2 | Workers have no access in the first version | 1 | done — no worker login exists |
+| A9 | 2 | Администратор: sees everything; employers, contracts, links; approves reservations; hours; pay and invoices; reports and margin | 1–3 | partly — employers, contracts, links, approvals done; hours, pay, invoices, reports later |
+| A10 | 2 | Работодател: sees only the profiles allowed for its link and its own assignments, hours, invoices; filters, reserves, confirms hours, rates | 1–3 | partly — only the link's workers, filters, reserve; 404 for another employer's reservation |
+| A11 | 2 | User: as the administrator without reports/margin | 1–3 | partly — settings are super-only (`test_settings_drive_the_portal_text_and_only_the_super_user_edits_them`); reports in Stage 3 |
+| A12 | 2 | Every action (reservation, status change, hours change, invoice) is journaled: who, when, what | 1–3 | partly — clients, contracts, rates, links, profiles, reservations, settings journaled |
+| A13 | 3 | Current system = truth for personal data and documents; new = truth for assignments, hours, pay, invoices | 1 | done — personal data read from the base, never written (`test_lease_source.py`) |
+| A14 | 3 | Pulled: three names (Latin and Cyrillic), birth date, citizenship | 1 | done in code — the PC copy of the base has no citizenship and no gender filled (report) |
+| A15 | 3 | Pulled: documents status (visa D, work permit, ЕРПР) and validity dates | 1 | partly — documents stage and „валидни до“ (residence); visa D and permit dates not shown separately |
+| A16 | 3 | Pulled: the worker's unique id linking the two systems | 1 | done — candidate id (and № ref) is the key; no second id |
+| A17 | 3 | Expected arrival date comes from the old system | 1 | done — `arrival_date` of the newest Staff Management case, else of the worker |
+| A18 | 3 | Sync at least hourly + „Синхронизирай сега“ | 1 | not needed (D1: one database, read live; no sync job) — open question Q1 |
+| A19 | 3 | Sync by API, else Excel/CSV, else database link | 1 | not needed (D1) — open question Q1 |
+| A20 | 3 | A new worker appears automatically as „Подготовка документи“ | 1 | done — a new worker is „Подготовка документи“ at once (`test_lease_source.py`) |
+| A21 | 4.1 | Contract marked „Подписан“ → link with one button, sent by e-mail to the contact | 1 | done — one button on a signed contract; mail with the link (`test_with_mail_set_up_the_link_the_code_and_the_notice_go_by_mail`) |
+| A22 | 4.1 | Link unique per employer; suspend or renew any time | 1 | done — one link per contract; suspend / resume / renew end sessions at once |
+| A23 | 4.1 | First open: one-time e-mail code against forwarded links | 1 | done — 6-digit code by mail (staff see it when no mail is set up), rate limited |
+| A24 | 4.1 | Admin chooses which workers each link sees: all free / professions / hand-picked | 1 | done — all / by profession / hand-picked (`test_link_visibility_all_by_profession_and_hand_picked`) |
+| A25 | 4.2 | A card per worker; filters by profession, status, free-from date | 1 | done — cards (A) and table (B) on one page; filters profession, status, free from, rating |
+| A26 | 4.2 | Card fields: name, birth date (or age), profession, status, free from, previous employers in Bulgaria (only through SM), rating of each, video link, CV | 1 | partly — all fields built; ratings show „–“ until Stage 2 fills them |
+| A27 | 4.2 | Full profile: photo, experience, languages, assignment history with ratings | 1 | partly — photo, experience, languages, history; ratings with Stage 2 |
+| A28 | 4.3 | Five statuses with their visibility and reservability | 1 | done — `lease_status.derive`, `test_lease_status.py` |
+| A29 | 4.3 | Statuses change by themselves: expired reservation → free; start of assignment → at work; end → free | 1–2 | done — derived on every read (hold expiry, assignment start and end) |
+| A30 | 4.4 | „Резервирай“: start date, weeks/months, note, working hours from–to | 1 | done — start date, weeks/months list, note, working hours |
+| A31 | 4.4 | Worker becomes „Резервиран до дата“ at once; hold 2 working days by default, set by the admin | 1 | done — „Резервиран/а до“ at once; hold setting, default 2 working days |
+| A32 | 4.4 | Admin is notified, confirms or refuses; confirmation → assignment | 1 | done — staff mail + badge; confirm (assignment) or refuse with reason |
+| A33 | 4.4 | Unconfirmed by the end of the hold → expires, worker free again | 1 | done — expiry derived; row marked on the next write |
+| A34 | 4.4 | Employer sees its reservations and their status | 1 | done — „Моите резервации“ tabs |
+| A35 | 4.5 | After every assignment the employer is invited to rate 1–5 with an optional comment | 2 | |
+| A36 | 4.5 | Average and individual ratings in the profile with the rating employer's name | 2 | |
+| A37 | 4.5 | Admin can hide an unsuitable comment | 2 | |
+| A38 | 5.1 | Assignment fields: worker, employer, site, position, start, end, pay rate, billing rate, status (Планирано, Активно, Приключило, Прекратено) | 2 | |
+| A39 | 5.1 | No two overlapping assignments of one worker: the save is refused | 2 | |
+| A40 | 5.1 | „Кой къде работи“: list and calendar, by worker and by employer | 2 | |
+| A41 | 5.1 | Notice 30 days before an assignment ends and before a visa or permit expires | 2 | |
+| A42 | 5.1 | Extension with a new end date, without re-entry | 2 | |
+| A43 | 5.2 | Hours per day: regular, overtime | 2 | |
+| A44 | 5.2 | Entry by the admin, Excel import (template per employer), the employer in the portal | 2 | |
+| A45 | 5.2 | Employer confirms weekly and monthly; confirmed is locked; only the admin changes it, with a reason in the journal | 2 | |
+| A46 | 5.3 | Pay from hours and hourly rate | 3 | |
+| A47 | 5.3 | Contributions and tax from gross at the current rates, as settings | 3 | |
+| A48 | 5.3 | Deductions per worker: accommodation, transport, advances, other; monthly or once | 3 | |
+| A49 | 5.3 | Monthly payroll per worker (hours by type, gross, contributions, tax, deductions, net) + Excel/CSV export | 3 | |
+| A50 | 5.4 | Invoice = confirmed hours × billing rate, per hour type where rates differ | 3 | |
+| A51 | 5.4 | Rates per employer and position | 1 | done — contract rates per position (and hour type, used in Stage 3) |
+| A52 | 5.4 | Monthly period; pro forma → admin approval → invoice with VAT | 3 | |
+| A53 | 5.4 | Annex with hours per worker | 3 | |
+| A54 | 5.4 | Tax invoice may stay in the accounting program; the system gives its data | 3 | |
+| A55 | 5.5 | Example: 168 h × 3.20 / 10.00, 240 contributions, 200 accommodation → margin 702.40 | 3 | |
+| A56 | 5.5 | Margin deducts employer contributions, deductions and accommodation/transport carried by SM | 3 | |
+| A57 | 5.6 | Margin by employer, worker, month | 3 | |
+| A58 | 5.6 | Workers freeing in the next 30/60 days | 3 | |
+| A59 | 5.6 | Unpaid and overdue invoices | 3 | |
+| A60 | 6 | Eight objects, extended but not merged; plus payroll, invoice, deductions, settings, journal | 1–3 | partly — Stage 1 objects: client, contract, link, worker profile, reservation, assignment terms |
+| A61 | 7 | Three stages, portal first | 1–3 | partly — Stage 1 (portal) done first |
+
+## 8. Status per stage
+
+(Updated at the end of each stage.)
+
+**Stage 1 — employer portal (2026-12-04).** Built: clients, contracts with rates, links (one button, mail,
+suspend/resume/renew), e-mail code entry, worker profiles for the portal (profession, experience, languages,
+video, photo, CV), the catalogue in cards and table, worker page, reservation (one or many), „Моите резервации“,
+staff approval into an assignment, refusal, expiry, settings, help for every page. Security lines of §5 each have
+a test; eight of the gates were broken on purpose one at a time and each break was caught by its test.
+Demo on a copy of the PC's `data-stafconsult` database: `demo-data/stage1/` (gitignored); differences from the
+mockups are listed in REPORT.md, „L1 report“.
+
