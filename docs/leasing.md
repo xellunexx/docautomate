@@ -204,7 +204,7 @@ Staff (prefix `/leasing`, behind the normal login of the Staff Management instan
 
 | Key | Default | Why this default |
 |---|---|---|
-| hold_working_days | 2 | spec 4.4 (mockups say 5 — open question) |
+| hold_working_days | 2 | spec 4.4 (mockups say 5 — Q2: answered, one point back to the operator, §9) |
 | holidays | empty | never invent holidays |
 | hour types (key, label, pay coefficient, billing coefficient) | Редовни (1), Извънредни, Нощни, Празнични — coefficients empty | spec 5.2 + mockup 6; no statutory value from memory |
 | employee_contribution_pct, employer_contribution_pct, income_tax_pct (percent); min_insurable_income, max_insurable_income (euro) | empty | to confirm with the accountant; payroll is not computed without them |
@@ -213,11 +213,11 @@ Staff (prefix `/leasing`, behind the normal login of the Staff Management instan
 | notice_days | 30 | spec 5.1 |
 | hours_confirm_days (days after the month for the employer's confirmation) | 5 | mockup 6 (05.12 for November) |
 | unconfirmed_hours_accepted | off | spec 5.4 says invoices come from confirmed hours |
-| previous_employer_display | generalised | mockups; spec 4.5 says by name — open question |
+| previous_employer_display | generalised | mockups; spec 4.5 says by name — Q3: confirmed as a setting (§9) |
 | birth_display | date | spec 4.2 example; „age“ possible |
-| docs_ready_stages | Пристигане България, Работещ | open question |
+| docs_ready_stages | Пристигане България, Работещ | Q4: default kept (§9) |
 | inactive_stages | Отказ, Уволнен, Избягал | the base system's leaving statuses |
-| employer_of_record_id | empty = worker's base employer | open question |
+| employer_of_record_id | empty = worker's base employer | Q5: answered (§9) |
 | code_minutes / code_attempts / codes_per_hour / device_days | 10 / 5 / 5 / 30 | security parameters |
 | own_invoice_numbering | off | the accounting program issues tax invoices |
 | invoice_next_number | 1 | used only with own numbering (10 digits) |
@@ -326,3 +326,27 @@ brings the help texts in line: `1bdb8c7`, `f51ee57`, `897c465`, `b16d522`, `b2b3
 before their fix; the other two guard what must keep working and passed before and after.
 Lines A12, A22, A45, A50, A53 and A57 above are reworded to what the code now does. Review items outside the fix
 list stay open; they are listed in REPORT.md, „Review fixes“.
+
+## 9. Open questions — status after the operator's answers (turn 4, 2026-12-04)
+
+The questions are listed with their defaults in REPORT.md („Open questions for the operator“); his words are in
+REPORT.md, „Turn 4“. Designs that need his decision first: `docs/leasing-turn4-design.md`.
+
+| Q | Topic | Status |
+|---|---|---|
+| Q1 | one database, read live | answered: confirmed — the Staff Management instance's own database, no sync, no copy (GDPR) |
+| Q2 | reservation hold | answered; two readings (the hold's length or the assignment's probation term) — back to him, design C2 |
+| Q3 | previous employers in the portal | answered: default confirmed (a setting, generalised) |
+| Q4 | stages that mean „ready“ | answered: default kept (his words say what „ready“ means; the stages are asked again in the design) |
+| Q5 | employer of record | answered: the one who pays the social contributions — B2 |
+| Q6 | visa D and work-permit expiry | answered: the base keeps and shows every expiry date — design C3 |
+| Q7 | unconfirmed hours after the deadline | answer expected 2026-12-05; default unchanged |
+| Q8 | statutory values | answered: fetched from official sources — B1, `docs/lease-calc.md` |
+| Q9 | deductions that do not fit in the net | answer expected 2026-12-05; default unchanged |
+| Q10 | revenue in the margin report | still open |
+| Q11 | tax invoice numbers | still open |
+| Q12 | the invoice PDF and logo | still open |
+| Q13 | cancelling an invoice | answered: needed, with every consequence — design C1 |
+| Q14 | birth line in the portal | answered: default confirmed (the date) |
+| Q15 | hours confirmation deadline | answered: default confirmed (5 days) |
+| Q16 | gender, citizenship, position empty | answered: the passport states the sex — B3 |

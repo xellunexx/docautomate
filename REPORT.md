@@ -440,37 +440,39 @@ Rendered on a copy of the PC's `data-stafconsult` database: `demo-data/stage1/`,
 
 ### Open questions for the operator (each with the default built)
 
-1. **Q1 — one database (D1).** The Staff Management instance is the spec's „current system“, so worker data is
+The operator answered on 2026-12-04 (turn 4); each item carries its status in italics, and „Turn 4“ at the end of this report has his words.
+
+1. **Q1 — one database (D1).** *Turn 4: answered — see „Turn 4“ below.* The Staff Management instance is the spec's „current system“, so worker data is
    read live, never copied, and there is no sync job (A18, A19). Default built: read live through
    `lease_source.py` only; the leasing code never writes worker tables.
-2. **Q2 — reservation hold.** Spec 4.4 says 2 working days, the mockups 5. Default: 2 (setting).
-3. **Q3 — previous employers in the portal.** By name (spec 4.5) or generalised (mockups). Default: generalised
+2. **Q2 — reservation hold.** *Turn 4: answered — see „Turn 4“ below (one point goes back to the operator, design C2).* Spec 4.4 says 2 working days, the mockups 5. Default: 2 (setting).
+3. **Q3 — previous employers in the portal.** *Turn 4: answered — default confirmed (stays a setting, generalised).* By name (spec 4.5) or generalised (mockups). Default: generalised
    (setting).
-4. **Q4 — which documents stages mean „ready“** (free / reservable). Default: „Пристигане България“, „Работещ“
+4. **Q4 — which documents stages mean „ready“** (free / reservable). *Turn 4: answered — default kept (see „Turn 4“: his words describe „ready“, they do not name stages).* Default: „Пристигане България“, „Работещ“
    (setting).
-5. **Q5 — employer of record on a leasing assignment.** Default: the setting is empty, so the worker's own employer
+5. **Q5 — employer of record on a leasing assignment.** *Turn 4: answered — see „Turn 4“ below.* Default: the setting is empty, so the worker's own employer
    in the base; staff can change it on the confirmation form.
-6. **Q6 — visa D and work-permit expiry.** The base keeps only their issue dates. Default: notices watch the
+6. **Q6 — visa D and work-permit expiry.** *Turn 4: answered — see „Turn 4“ below (design C3).* The base keeps only their issue dates. Default: notices watch the
    residence date („Срок на пребиваване“) only.
-7. **Q7 — unconfirmed hours after the deadline.** Mockup 6 says they count as accepted; spec 5.4 says invoices
+7. **Q7 — unconfirmed hours after the deadline.** *Turn 4: answer expected 2026-12-05; default unchanged.* Mockup 6 says they count as accepted; spec 5.4 says invoices
    come from confirmed hours. Default: off (setting); when on, only if the month is not disputed.
-8. **Q8 — statutory values.** Contributions (employee, employer), income tax, minimum and maximum insurable
+8. **Q8 — statutory values.** *Turn 4: answered — see „Turn 4“ below.* Contributions (employee, employer), income tax, minimum and maximum insurable
    income, VAT, and the pay/billing coefficients for overtime, night and holiday hours. Default: empty, and the
    payroll is not computed until they are typed in „Настройки“ (list in `docs/lease-calc.md`).
-9. **Q9 — deductions that do not fit in the month's net.** Default: shown as „Неудържано“, not carried to the
+9. **Q9 — deductions that do not fit in the month's net.** *Turn 4: answer expected 2026-12-05; default unchanged.* Default: shown as „Неудържано“, not carried to the
    next month.
-10. **Q10 — revenue in the margin report.** Default: every invoice that is not cancelled, pro formas included, so a
+10. **Q10 — revenue in the margin report.** *Turn 4: still open; default unchanged.* Default: every invoice that is not cancelled, pro formas included, so a
     month shows before it is invoiced.
-11. **Q11 — tax invoice numbers.** Default: typed in from the accounting program; the setting „Номера на
+11. **Q11 — tax invoice numbers.** *Turn 4: still open; default unchanged.* Default: typed in from the accounting program; the setting „Номера на
     фактурите от програмата“ (off) lets the program number them (10 digits).
-12. **Q12 — the invoice PDF.** Default: a data document (pro forma or the tax invoice's data) and the hours annex,
+12. **Q12 — the invoice PDF.** *Turn 4: still open; default unchanged.* Default: a data document (pro forma or the tax invoice's data) and the hours annex,
     without logo; it is not the legal tax invoice. Mockup 7 asks for the logo and colours: the logo file and
     whether the PDF should become the tax invoice are needed.
-13. **Q13 — cancelling an invoice.** The status „Анулирана“ exists in the table, but no page sets it (corrections
+13. **Q13 — cancelling an invoice.** *Turn 4: answered — see „Turn 4“ below (design C1).* The status „Анулирана“ exists in the table, but no page sets it (corrections
     belong to the accounting program). Default: no cancel button. For the office: once an invoice is approved, its month's hours cannot be corrected in the program until question Q13 (cancelling an invoice) is answered; until then the correction is made in the accounting program.
-14. **Q14 — birth line in the portal.** Default: the date (setting: age).
-15. **Q15 — hours confirmation deadline.** Default: 5 days after the month (mockup 6: 05.12 for November).
-16. **Q16 — the PC copy versus the live data.** The PC copy has no gender, citizenship or position filled; the
+14. **Q14 — birth line in the portal.** *Turn 4: answered — default confirmed (the date).* Default: the date (setting: age).
+15. **Q15 — hours confirmation deadline.** *Turn 4: answered — default confirmed (5 days).* Default: 5 days after the month (mockup 6: 05.12 for November).
+16. **Q16 — the PC copy versus the live data.** *Turn 4: answered — see „Turn 4“ below.* The PC copy has no gender, citizenship or position filled; the
     live VM data was not looked at (see „Not measured“).
 
 ### Review fixes (independent review, 2026-12-04)
@@ -571,3 +573,26 @@ Still not measured:
   file lock, but no second process was run);
 - the trigger `a3_keep_worked_assignment` and the new indexes on a copy of the live database;
 - the visual layout of the PDFs (rendered, 200 and `%PDF`, never looked at by a person).
+
+### Turn 4 — the operator's answers (2026-12-04)
+
+The 16 open questions above went to the operator (Xel) in Bulgarian. His words, as they reached this lane, and
+where each is handled. His words win over any reading of them; where they can be read two ways the question goes
+back to him in `docs/leasing-turn4-design.md`.
+
+| Q | His words | Handled |
+|---|---|---|
+| Q1 | `GDPR.` `потвърждавам`; aloud: „yes I confirm exactly, no synchronization, it's an entirely separate database“ | confirmed; personal data per portal page in „Personal data in the portal (Q1, GDPR)“ below |
+| Q2 | `2 дни е лош ПРИМЕР. резервацията е плаваща според нуждите на работодателя, но в 99%% е изпитатален срок = например 3 месеца + безсрочен след това` | two readings; design C2, question back to him |
+| Q3 | `настройка` | stays a setting; default (generalised) unchanged |
+| Q4 | `свободен/може да се резервира` | default stages kept; his words say what „ready“ means, not which stages — asked again in the design |
+| Q5 | `този който плаща осигуровките` | B2 |
+| Q6 | `базата да показва и пази всички срокове` | design C3 (worker tables belong to the main program) |
+| Q7 | `утре ще знам` | answer expected 2026-12-05; default unchanged |
+| Q8 | `full fetch from the web. these are all standard` | B1 |
+| Q9 | `утре ще знам` | answer expected 2026-12-05; default unchanged |
+| Q10, Q11, Q12 | (no answer) | still open; defaults unchanged |
+| Q13 | `нужен е. да се интегрира премислено със всички последствия и отразяване по всички бази данни` | design C1 |
+| Q14 | `дата` | default confirmed |
+| Q15 | `5` | default confirmed |
+| Q16 | `????? на паспорта пише ПОЛ` | B3 |
