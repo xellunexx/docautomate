@@ -222,6 +222,63 @@ CREATE TABLE IF NOT EXISTS a3_extension (
     decided_at TEXT, decided_by TEXT NOT NULL DEFAULT '', decision_note TEXT NOT NULL DEFAULT ''
 );
 
+-- Stage 3: deductions from the worker's pay and costs Staff Management carries (spec 5.3, 5.5)
+CREATE TABLE IF NOT EXISTS a3_deduction (
+    id INTEGER PRIMARY KEY,
+    candidate_id INTEGER NOT NULL REFERENCES candidate(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('accommodation','transport','advance','other')),
+    label TEXT NOT NULL DEFAULT '',
+    amount TEXT NOT NULL,                       -- EUR, Decimal as text
+    mode TEXT NOT NULL CHECK (mode IN ('monthly','once')),
+    from_month TEXT NOT NULL,                   -- YYYY-MM (the month of a one-off deduction)
+    to_month TEXT,                              -- YYYY-MM or NULL = until stopped
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS a3_cost (
+    id INTEGER PRIMARY KEY,
+    candidate_id INTEGER NOT NULL REFERENCES candidate(id) ON DELETE CASCADE,
+    month TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('accommodation','transport','other')),
+    amount TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+
+-- Stage 3: invoices per employer and month: pro forma -> approved -> issued (number and dates from the
+-- accounting program) -> payments. Lines are frozen at approval.
+CREATE TABLE IF NOT EXISTS a3_invoice (
+    id INTEGER PRIMARY KEY,
+    employer_id INTEGER NOT NULL REFERENCES employer(id) ON DELETE RESTRICT,
+    period TEXT NOT NULL,                       -- YYYY-MM
+    status TEXT NOT NULL DEFAULT 'proforma' CHECK (status IN ('proforma','approved','issued','cancelled')),
+    net TEXT NOT NULL DEFAULT '0', vat_rate TEXT NOT NULL DEFAULT '0', vat TEXT NOT NULL DEFAULT '0',
+    gross TEXT NOT NULL DEFAULT '0', hours TEXT NOT NULL DEFAULT '0',
+    number TEXT, issue_date TEXT, due_date TEXT,
+    created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    approved_by TEXT NOT NULL DEFAULT '', approved_at TEXT,
+    issued_by TEXT NOT NULL DEFAULT '', issued_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_a3_invoice_period ON a3_invoice(employer_id, period) WHERE status<>'cancelled';
+CREATE UNIQUE INDEX IF NOT EXISTS ux_a3_invoice_number ON a3_invoice(number) WHERE number IS NOT NULL;
+CREATE TABLE IF NOT EXISTS a3_invoice_line (
+    id INTEGER PRIMARY KEY,
+    invoice_id INTEGER NOT NULL REFERENCES a3_invoice(id) ON DELETE CASCADE,
+    assignment_id INTEGER REFERENCES a2_assignment(id) ON DELETE SET NULL,
+    worker TEXT NOT NULL, position TEXT NOT NULL DEFAULT '', hour_type TEXT NOT NULL,
+    hours TEXT NOT NULL, rate TEXT NOT NULL, amount TEXT NOT NULL, fallback INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS a3_payment (
+    id INTEGER PRIMARY KEY,
+    invoice_id INTEGER NOT NULL REFERENCES a3_invoice(id) ON DELETE CASCADE,
+    paid_on TEXT NOT NULL,
+    amount TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+
 -- what the daily job already mailed (so a notice goes out once)
 CREATE TABLE IF NOT EXISTS a3_notice_sent (
     kind TEXT NOT NULL,
@@ -272,6 +329,23 @@ SETTINGS = [
      "порталът го казва. „не“: фактура се прави само от потвърдени часове (заданието)"),
     ("default_pay_rate", "Ставка на работника по подразбиране (евро/ч)", "money", "",
      "Попълва се сама при потвърждаване на резервация; може да се смени за всяко назначение"),
+    ("employee_contribution_pct", "Осигуровки за сметка на работника (%)", "percent", "",
+     "Процент от осигурителния доход, който се удържа от заплатата. Програмата не знае законовите ставки – "
+     "въведете ги от счетоводителя. Без тях ведомостта не се смята"),
+    ("employer_contribution_pct", "Осигуровки за сметка на работодателя (%)", "percent", "",
+     "Процент от осигурителния доход, който плаща фирмата. Влиза в разхода и в маржа"),
+    ("income_tax_pct", "Данък върху доходите (%)", "percent", "",
+     "Процент от брутото минус осигуровките на работника"),
+    ("min_insurable_income", "Минимален осигурителен доход (евро/месец)", "money", "",
+     "Осигуровките се смятат поне върху тази сума, ако в месеца има работа. Празно = без минимум"),
+    ("max_insurable_income", "Максимален осигурителен доход (евро/месец)", "money", "",
+     "Осигуровките се смятат най-много върху тази сума. Празно = без максимум"),
+    ("vat_pct", "ДДС (%)", "percent", "", "Ставката на ДДС във фактурите към работодателите"),
+    ("own_invoice_numbering", "Номера на фактурите от програмата", "choice:off/on", "off",
+     "„не“: номерът и датата на данъчната фактура се въвеждат от счетоводната програма. „да“: програмата дава "
+     "сама следващия номер"),
+    ("invoice_next_number", "Следващ номер на фактура", "int", "1",
+     "Само ако номерата са от програмата: номерът на следващата фактура (10 цифри с водещи нули)"),
     ("code_minutes", "Код за потвърждение – валиден (минути)", "int", "10",
      "Колко минути важи кодът, изпратен на работодателя при първо отваряне на линка"),
     ("code_attempts", "Код за потвърждение – опити", "int", "5", "Колко грешни опита се допускат за един код"),
@@ -292,7 +366,8 @@ ENTITY_LABELS = {
     "a3_reservation": "Резервация", "a3_assignment": "Назначение", "a3_worker": "Профил в портала",
     "a3_setting": "Настройка на преотдаването", "a3_portal": "Вход в портала",
     "a3_hours": "Отработени часове", "a3_hours_period": "Потвърждение на часове", "a3_rating": "Оценка",
-    "a3_extension": "Удължаване",
+    "a3_extension": "Удължаване", "a3_deduction": "Удръжка", "a3_cost": "Разход на фирмата",
+    "a3_invoice": "Фактура", "a3_payment": "Плащане по фактура",
 }
 
 CONTRACT_STATUSES = (("draft", "Чернова"), ("signed", "Подписан"), ("terminated", "Прекратен"))
