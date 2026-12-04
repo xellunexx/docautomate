@@ -177,11 +177,14 @@ def _image_from_file(path: Path):
     from PIL import Image
     if path.suffix.lower() == ".pdf":
         import pypdfium2 as pdfium
-        pdf = pdfium.PdfDocument(str(path))
-        try:
-            return pdf[0].render(scale=300 / 72).to_pil().convert("RGB")
-        finally:
-            pdf.close()
+
+        from .pdf_overlay import PDFIUM_LOCK
+        with PDFIUM_LOCK:             # pdfium is not thread-safe (one lock for every caller)
+            pdf = pdfium.PdfDocument(str(path))
+            try:
+                return pdf[0].render(scale=300 / 72).to_pil().convert("RGB")
+            finally:
+                pdf.close()
     return Image.open(path).convert("RGB")
 
 

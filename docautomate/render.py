@@ -17,6 +17,7 @@ from jinja2.sandbox import SandboxedEnvironment
 from docxtpl import DocxTemplate
 
 from .context import PLACEHOLDERS, sample_context
+from .pdf_overlay import PDFIUM_LOCK
 
 log = logging.getLogger(__name__)
 
@@ -225,17 +226,18 @@ def trim_trailing_blank_pages(pdf: Path) -> int:
         import pypdfium2 as pdfium
     except ImportError:          # optional dependency (requirements-ocr.txt): leave the PDF as it is
         return 0
-    doc = pdfium.PdfDocument(str(pdf))
     removed = 0
-    try:
-        while len(doc) > 1 and _page_is_blank(doc[len(doc) - 1], doc[len(doc) - 2], len(doc)):
-            doc.del_page(len(doc) - 1)
-            removed += 1
-        if removed:
-            tmp = pdf.with_suffix(".trim.pdf")
-            doc.save(str(tmp))
-    finally:
-        doc.close()
+    with PDFIUM_LOCK:                 # pdfium is not thread-safe (one lock for every caller)
+        doc = pdfium.PdfDocument(str(pdf))
+        try:
+            while len(doc) > 1 and _page_is_blank(doc[len(doc) - 1], doc[len(doc) - 2], len(doc)):
+                doc.del_page(len(doc) - 1)
+                removed += 1
+            if removed:
+                tmp = pdf.with_suffix(".trim.pdf")
+                doc.save(str(tmp))
+        finally:
+            doc.close()
     if removed:
         tmp.replace(pdf)
     return removed

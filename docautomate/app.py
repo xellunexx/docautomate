@@ -24,6 +24,7 @@ from . import insurance
 from .grammar import parse_date
 from .context import LIST_FIELDS, PLACEHOLDERS, build_context, flatten, missing_fields, text_missing
 from .db import get_db
+from . import pdf_overlay
 
 ROOT = Path(__file__).resolve().parent.parent
 # Starting values of a new case (contract terms). Per visa type only the contract length differs.
@@ -106,6 +107,12 @@ def install_masters(conn, templates_dir: Path) -> None:
     sm_mode = portal.instance_key() == "stafconsult"
     for i, item in enumerate(items):
         fname = item["file"]
+        if pdf_overlay.is_overlay_master(fname) and (templates_dir / fname).exists() and (MASTERS_DIR / fname).exists():
+            # the field map ships with the code: refresh it on every start, so a corrected map reaches an
+            # installed PDF master (staff cannot edit a map; the PDF itself is not touched)
+            used = pdf_overlay.install_map(MASTERS_DIR / fname, templates_dir)
+            conn.execute("UPDATE doc_template SET placeholders=? WHERE master_key=? AND filename=?",
+                         (",".join(sorted(used)), fname, fname))
         if conn.execute("SELECT 1 FROM doc_template WHERE master_key=?", (fname,)).fetchone():
             continue
         if legacy_unmatched:
@@ -115,11 +122,13 @@ def install_masters(conn, templates_dir: Path) -> None:
         if not src.exists():
             continue
         shutil.copy2(src, templates_dir / fname)
-        check = render.check_template(src)
+        # a PDF overlay master brings its field map; its placeholders are the keys the map reads
+        used = (pdf_overlay.install_map(src, templates_dir) if pdf_overlay.is_overlay_master(src)
+                else render.check_template(src).used)
         tid = conn.execute(
             "INSERT INTO doc_template (name, filename, is_master, master_key, sort_order, placeholders,"
             " countries, exclude_countries, for_interview) VALUES (?,?,?,?,?,?,?,?,?)",
-            (item["name"], fname, 1, fname, (i + 1) * 10, ",".join(sorted(check.used)),
+            (item["name"], fname, 1, fname, (i + 1) * 10, ",".join(sorted(used)),
              item.get("countries", ""), item.get("exclude_countries", ""), 1 if item.get("for_interview") else 0),
         ).lastrowid
         _link_case_types(conn, tid, item)
@@ -1483,12 +1492,15 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 from PIL import Image
                 if ext == ".pdf":
                     import pypdfium2 as pdfium
-                    doc = pdfium.PdfDocument(str(src))
-                    try:
-                        page = doc[0]
-                        img = page.render(scale=480 / max(page.get_size())).to_pil()
-                    finally:
-                        doc.close()
+
+                    from .pdf_overlay import PDFIUM_LOCK
+                    with PDFIUM_LOCK:     # pdfium is not thread-safe (one lock for every caller)
+                        doc = pdfium.PdfDocument(str(src))
+                        try:
+                            page = doc[0]
+                            img = page.render(scale=480 / max(page.get_size())).to_pil()
+                        finally:
+                            doc.close()
                 elif ext in THUMB_EXT:
                     img = Image.open(src)
                 else:
@@ -1918,6 +1930,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         gen_id = d.execute("INSERT INTO generation (case_id, folder, snapshot) VALUES (?,?,?)",
                            (case_id, rel.as_posix(), json.dumps(snapshot, ensure_ascii=False))).lastrowid
         errors, made, used_names, skipped = [], [], set(), []
+        made_pdf = False
         for t in tpls:
             used = set(filter(None, (t["placeholders"] or "").split(",")))
             if text_missing(used, missing_fields(ctx, used)):
@@ -1929,6 +1942,21 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             if base.lower() in used_names:  # two templates with the same (sanitised) name
                 base = f"{base} ({t['id']})"
             used_names.add(base.lower())
+            if pdf_overlay.is_overlay_master(t["filename"]):
+                # a PDF overlay master: the form itself is filled; no Word file, no conversion
+                try:
+                    pdf, overflow = pdf_overlay.fill_template(_template_path(t), ctx, folder / f"{base}.pdf")
+                    warn = "; ".join(overflow)          # made, but text that does not fit is flagged
+                    d.execute("INSERT INTO generated_file (generation_id, template_name, pdf_name, docx_name, error)"
+                              " VALUES (?,?,?,?,?)", (gen_id, t["name"], pdf.name, "", warn))
+                    if warn:
+                        errors.append(f"{t['name']}: {warn}")
+                    made_pdf = True
+                except Exception as exc:  # noqa: BLE001 - one bad template must not lose the others
+                    errors.append(f"{t['name']}: {exc}")
+                    d.execute("INSERT INTO generated_file (generation_id, template_name, error) VALUES (?,?,?)",
+                              (gen_id, t["name"], str(exc)))
+                continue
             out = folder / "docx" / f"{base}.docx"
             try:
                 render.fill_docx(_template_path(t), ctx, out)
@@ -1937,7 +1965,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 errors.append(f"{t['name']}: {exc}")
                 d.execute("INSERT INTO generated_file (generation_id, template_name, error) VALUES (?,?,?)",
                           (gen_id, t["name"], str(exc)))
-        if not made and not errors:
+        if not made and not made_pdf and not errors:
             # every template was skipped: no file came out, so this is not a success
             errors.append("няма генериран документ (всички бланки чакат текст при длъжността)")
         pdfs = {}
@@ -2004,6 +2032,11 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         if not upload or not upload.filename:
             flash("Изберете Word файл (.docx).", "error")
             return redirect(url_for("templates"))
+        if replace_id and pdf_overlay.is_overlay_master(_one("SELECT filename FROM doc_template WHERE id=?",
+                                                            replace_id)["filename"]):
+            flash("Тази бланка е официален PDF формуляр, попълван по карта на полетата. Не може да се замени с "
+                  "Word файл – качете Word файла като нова бланка.", "error")
+            return redirect(url_for("templates"))
         if Path(upload.filename).suffix.lower() != ".docx":
             flash("Бланката трябва да е .docx. Стар .doc файл отворете в Word и запишете като .docx.", "error")
             return redirect(url_for("templates"))
@@ -2055,7 +2088,9 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
     @app.get("/templates/<int:tid>/download")
     def template_download(tid):
         t = _one("SELECT * FROM doc_template WHERE id=?", tid)
-        return send_file(_template_path(t), as_attachment=True, download_name=f"{_safe_name(t['name'])}.docx")
+        ext = Path(t["filename"]).suffix.lower() or ".docx"     # a PDF overlay master downloads as the PDF
+        return send_file(_template_path(t), as_attachment=True, download_name=f"{_safe_name(t['name'])}{ext}",
+                         mimetype="application/pdf" if ext == ".pdf" else None)
 
     @app.get("/placeholders")
     def placeholders():
