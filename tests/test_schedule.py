@@ -342,11 +342,12 @@ def test_interview_documents_have_their_own_button_and_land_in_the_interview_col
     client.post(f"/schedule/{cid}", json={"visa_type": "3 години"})
     c = _db(app)
     page = client.get(f"/candidates/{cid}").get_data(as_text=True)
-    assert "Генерирай документи интервю за виза (1)" in page
+    assert "Генерирай документи интервю за виза (2)" in page   # Декларация за жилище + the UZB visa form D (04.12.2026)
     # back to the same view of the График
     r = client.post(f"/candidates/{cid}/interview-docs", data={"next": "/schedule?group=none"})
     assert r.status_code == 302 and r.headers["Location"].endswith("/schedule?group=none")
-    assert [n.split(" - ")[0] for n in _names(c, cid, "visa_interview")] == ["Декларация за жилище"]
+    first = sorted(n.split(" - ")[0] for n in _names(c, cid, "visa_interview"))
+    assert first == ["Декларация за жилище", "Заявление за виза D (RU)"]
     grid = client.get("/schedule?group=none").get_data(as_text=True)
     assert "Декларация за жилище - Тестова Анна.pdf" in grid    # shown in the „Интервю виза“ column
     # an Indian worker also gets the Invitation Letter
@@ -355,13 +356,14 @@ def test_interview_documents_have_their_own_button_and_land_in_the_interview_col
     c.commit()
     r = client.post(f"/candidates/{cid}/interview-docs", data={"next": "https://example.com/x"})
     assert r.headers["Location"].endswith(f"/candidates/{cid}#attachments")    # never sent to another site
-    assert sorted(n.split(" - ")[0] for n in _names(c, cid, "visa_interview")[1:]) == [
-        "Invitation Letter", "Декларация за жилище"]
+    assert sorted(n.split(" - ")[0] for n in _names(c, cid, "visa_interview")[len(first):]) == [
+        "Invitation Letter", "Декларация за жилище"]                     # the Uzbek visa form is not for India
     # the main set no longer makes them
     client.post(f"/candidates/{cid}/generate")
     gen = c.execute("SELECT max(id) FROM generation").fetchone()[0]
     made = {r[0] for r in c.execute("SELECT template_name FROM generated_file WHERE generation_id=?", (gen,))}
     assert made and "Декларация за жилище" not in made and "Invitation Letter" not in made
+    assert "Заявление за виза D (RU)" not in made
 
 
 def test_extension_has_no_interview_and_keeps_the_housing_declaration_in_its_set(client, app, monkeypatch):
