@@ -77,3 +77,30 @@ def test_b2_the_employer_of_record_is_named_as_the_one_who_pays_the_contribution
         assert "Работодател по трудов договор (плаща осигуровките)" in html, url
         texts = {c["key"]: c["text"] for c in _in_help_json(html)["page"]["controls"]}
         assert "плаща осигуровките" in texts[control], url
+
+
+# ---------------------------------------------------------------------------------------- B3 (Q16): sex, citizenship
+
+def test_b3_the_sex_and_nationality_read_from_a_passport_reach_leasing(lapp, staff):
+    """Q16: „на паспорта пише ПОЛ“. Passport → /mrz (the reader the worker form uses) → the form's fields `gender`
+    and `citizenship_id` → leasing, which reads exactly those two (lease_source). Guard: passes before and after; the
+    PC copy is empty because the Staff Management batch import has no such columns and no passport was read there
+    (docs/leasing-turn4-design.md, C6). The save itself is the worker form's; here it is done by SQL."""
+    from docautomate import lease_source
+    from test_lease_portal import portal
+    from test_mrz import make_mrz
+    ns = seed(lapp)
+    form = staff.get(f"/candidates/{ns.anil}").get_data(as_text=True)
+    assert 'name="gender"' in form and 'name="citizenship_id"' in form
+    fields = staff.post("/mrz", data={"mrz_text": make_mrz(surname="KUMAR", given="ANIL", nat="NPL", sex="F")}
+                        ).get_json()["fields"]
+    conn = db(lapp)
+    nepal = conn.execute("SELECT id, name FROM country WHERE iso3='NPL'").fetchone()
+    assert (fields["gender"], fields["citizenship_id"]) == ("F", nepal["id"])
+    conn.execute("UPDATE candidate SET gender=?, citizenship_id=? WHERE id=?",
+                 (fields["gender"], fields["citizenship_id"], ns.anil))
+    conn.commit()
+    w = lease_source.workers(conn, [ns.anil])[0]
+    conn.close()
+    assert (w.gender, w.country) == ("F", nepal["name"])
+    assert nepal["name"] in portal(lapp, ns.ta).get(f"/naem/rabotnik/{ns.anil}").get_data(as_text=True)

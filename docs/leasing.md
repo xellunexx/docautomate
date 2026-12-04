@@ -30,9 +30,13 @@ Also decided by this lane (reversible, listed as open questions in the report):
 - **Expected arrival** („Очаквана дата на пристигане“): the existing field „Дата на пристигане“ is used —
   on the worker's newest Staff Management case (`a1_case_progress.arrival_date`), else on the worker
   (`candidate.arrival_date`). While the documents stage is before arrival, that date is the expected arrival.
-- **Employer of record** on a leasing assignment: the setting „Работодател по трудов договор“; when empty,
-  the worker's own employer in the base (`candidate.employer_id`). The admin can change it on the
-  confirmation form.
+- **Employer of record** on a leasing assignment: the setting „Работодател по трудов договор (плаща
+  осигуровките)“; when empty, the worker's own employer in the base (`candidate.employer_id`). The admin can change
+  it on the confirmation form. Turn 4, Q5 („този който плаща осигуровките“): no field of the base says who pays;
+  the employer on the labour contract is the insurer who pays (КСО чл. 5, ал. 1; чл. 6, ал. 3), and on the PC copy
+  `candidate.employer_id` is the main employer of the worker's case for 48 of 48 workers (one firm, role
+  „Преходен работодател“). Behaviour kept, label and help say it (`bbbefbd`); whether that firm keeps paying while a
+  worker is leased is asked in `docs/leasing-turn4-design.md`, C5.
 
 Stage 2 decisions (this lane; reversible):
 
@@ -246,7 +250,7 @@ document; this list replaces them. Stage = where it is built. Status is filled i
 | A11 | 2 | User: as the administrator without reports/margin | 1–3 | done — an ordinary user gets 403 on settings and reports (`test_reports_are_for_the_super_user_only_and_show_margin_freeing_and_unpaid`) |
 | A12 | 2 | Every action (reservation, status change, hours change, invoice) is journaled: who, when, what | 1–3 | done — reservations, assignments, extensions, hours (with reasons), ratings, deductions, costs, invoices (made, approved, issued), payments, settings; a leasing assignment with hours or invoice lines is never deleted (the A2 delete and the worker delete refuse it, the trigger `a3_keep_worked_assignment` refuses every other path), so its hours and their journal stay (review #1) |
 | A13 | 3 | Current system = truth for personal data and documents; new = truth for assignments, hours, pay, invoices | 1 | done — personal data read from the base, never written (`test_lease_source.py`) |
-| A14 | 3 | Pulled: three names (Latin and Cyrillic), birth date, citizenship | 1 | done in code — the PC copy of the base has no citizenship and no gender filled (report) |
+| A14 | 3 | Pulled: three names (Latin and Cyrillic), birth date, citizenship | 1 | done in code — leasing reads `candidate.gender` and `candidate.citizenship_id`, the two fields the passport reader (`/mrz`) fills on the worker form (turn 4, B3, test across that boundary). The PC copy has them empty for 48 of 48 workers: the Staff Management batch import has no sex or citizenship column and no passport was read there. Filling them is a main-program change: design C6 |
 | A15 | 3 | Pulled: documents status (visa D, work permit, ЕРПР) and validity dates | 1 | partly — documents stage and „валидни до“ (residence); visa D and permit dates not shown separately |
 | A16 | 3 | Pulled: the worker's unique id linking the two systems | 1 | done — candidate id (and № ref) is the key; no second id |
 | A17 | 3 | Expected arrival date comes from the old system | 1 | done — `arrival_date` of the newest Staff Management case, else of the worker |
