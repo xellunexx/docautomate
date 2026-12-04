@@ -1,0 +1,77 @@
+{% extends 'lease_portal_base.html' %}
+{% block title %}Работници{% endblock %}
+{% macro stars(v) %}{% if v %}★ {{ '%.1f'|format(v)|replace('.', ',') }}{% else %}★ –{% endif %}{% endmacro %}
+{% macro chip(c) %}<span class="lp-chip st-{{ c.status_key }}">{{ c.status_label }}</span>{% endmacro %}
+{% block body %}
+<div class="lp-head">
+  <div>
+    <h1>Свободни работници за вас</h1>
+    <p class="lp-lead">Изберете работник и го резервирайте. Резервацията държи работника за вас {{ hold_days }} работни дни, докато {{ P.brand }} я потвърди.</p>
+  </div>
+  <div class="lp-views" role="group" aria-label="Изглед">
+    <a href="{{ url_for('lease_portal.home', view='a', q=q or None, status=f_status or None, prof=f_prof or None) }}" class="btn small {{ 'primary' if view == 'a' }}" data-help="view-a" title="Работниците като карти">Карти</a>
+    <a href="{{ url_for('lease_portal.home', view='b', q=q or None, status=f_status or None, prof=f_prof or None) }}" class="btn small {{ 'primary' if view == 'b' }}" data-help="view-b" title="Компактна таблица; може да отметнете няколко работника и да ги резервирате наведнъж">Таблица</a>
+  </div>
+</div>
+<div class="lp-counters">
+  <div class="lp-counter"><strong>{{ counts.free }}</strong><span>свободни сега</span></div>
+  <div class="lp-counter"><strong>{{ counts.soon }}</strong><span>свободни до {{ soon_days }} дни</span></div>
+</div>
+<form method="get" class="lp-card lp-filters">
+  <input type="hidden" name="view" value="{{ view }}">
+  <div class="lp-f-search"><label for="q">Търсене</label><input type="search" id="q" name="q" value="{{ q }}" placeholder="Име или професия" data-help="f-search" title="Търси по име или професия"></div>
+  <div><label for="status">Статус</label><select id="status" name="status" data-help="f-status" title="Само работниците с този статус">
+    {% for k, v in status_filters %}<option value="{{ k }}" {{ 'selected' if f_status == k }}>{{ v }}</option>{% endfor %}</select></div>
+  <div><label for="by">Свободен от</label><input type="date" id="by" name="by" value="{{ f_by.isoformat() if f_by else '' }}" data-help="f-by" title="Работниците, които може да започнат до тази дата"></div>
+  {% if view == 'b' %}<label class="check lp-rated"><input type="checkbox" name="rated" value="4" {{ 'checked' if f_rated }} data-help="f-rated" title="Само работници със средна оценка 4 или повече"> само с оценка 4+</label>{% endif %}
+  <button class="btn" data-help="f-apply" title="Прилага търсенето и филтрите">Покажи</button>
+  {% if professions %}<div class="lp-prof">
+    <a href="{{ url_for('lease_portal.home', view=view, q=q or None, status=f_status or None) }}" class="lp-pill {{ 'on' if not f_prof }}">Всички</a>
+    {% for p in professions %}<a href="{{ url_for('lease_portal.home', view=view, q=q or None, status=f_status or None, prof=p) }}" class="lp-pill {{ 'on' if f_prof == p }}">{{ p }}</a>{% endfor %}
+  </div>{% endif %}
+</form>
+{% if not cards %}<p class="lp-card muted">Няма работници по тези условия.</p>{% endif %}
+{% if view == 'a' %}
+<div class="lp-grid">
+{% for c in cards %}
+  <article class="lp-card lp-worker">
+    <div class="lp-w-head">
+      {% if c.photo %}<img class="lp-avatar" src="{{ url_for('lease_portal.photo', cid=c.id) }}" alt="">{% else %}<span class="lp-avatar">{{ c.initials }}</span>{% endif %}
+      <div><h2>{{ c.name }}</h2><p class="muted">{{ c.profession or '—' }}{% if c.born %} · {{ c.born }}{% endif %}</p></div>
+    </div>
+    <p>{{ chip(c) }} <span class="muted">{{ c.country }}</span></p>
+    <div class="lp-prev">
+      <div class="lp-prev-h"><span>Работил в България</span><span>{{ stars(c.rating) }}</span></div>
+      {% for h in c.previous[:3] %}<div class="lp-prev-row"><span>{{ h.who }} · {{ h.period }}</span><span class="lp-score">{{ (h.stars ~ '/5') if h.stars else '—' }}</span></div>
+      {% else %}<div class="lp-prev-row muted">Първо назначение в България</div>{% endfor %}
+    </div>
+    <div class="lp-actions">
+      <a class="btn" href="{{ url_for('lease_portal.worker', cid=c.id) }}" data-help="w-profile" title="Пълният профил: опит, езици, оценки и резервация">Профил</a>
+      {% if c.reservable %}<a class="btn primary" href="{{ url_for('lease_portal.worker', cid=c.id) }}#reserve" data-help="w-reserve" title="Отваря профила с формуляра за резервация">{% if c.preliminary %}Предварителна резервация{% elif c.status_key == 'working' and c.free_from %}Резервирай от {{ c.free_from.strftime('%d.%m') }}{% else %}Резервирай{% endif %}</a>
+      {% else %}<span class="btn disabled" aria-disabled="true">Зает</span>{% endif %}
+    </div>
+  </article>
+{% endfor %}
+</div>
+{% else %}
+<form method="post" action="{{ url_for('lease_portal.reserve') }}" class="lp-card">
+  <input type="hidden" name="csrf" value="{{ P.csrf }}">
+  <input type="hidden" name="back" value="{{ request.full_path }}">
+  <div class="table-wrap"><table class="list lp-table">
+    <thead><tr><th></th><th>Работник</th><th>Дата на раждане</th><th>Статус</th><th>Предишни работодатели в България</th><th>Оценка</th><th></th></tr></thead>
+    <tbody>{% for c in cards %}
+      <tr><td>{% if c.reservable %}<input type="checkbox" name="worker" value="{{ c.id }}" data-help="b-pick" title="Отметнете, за да резервирате заедно с другите отметнати" aria-label="Избери {{ c.name }}">{% endif %}</td>
+        <td><strong>{{ c.name }}</strong><br><span class="muted small">{{ c.profession or '—' }} · {{ c.country }}</span></td>
+        <td>{{ c.born }}</td><td>{{ chip(c) }}</td>
+        <td>{% for h in c.previous[:3] %}{{ h.who }}{{ '; ' if not loop.last }}{% else %}<span class="muted">Първо назначение</span>{% endfor %}</td>
+        <td>{{ stars(c.rating) }}</td>
+        <td><a class="btn small" href="{{ url_for('lease_portal.worker', cid=c.id) }}" data-help="w-profile" title="Пълният профил: опит, езици, оценки и резервация">Профил</a></td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  <h2>Резервирай отметнатите</h2>
+  <p class="muted small">Удобно при заявка за цял екип: едни и същи начало, продължителност и работно време за всички отметнати.</p>
+  {% include '_lease_portal_reserve_fields.html' %}
+  <button class="btn primary" data-help="b-reserve" title="Резервира всички отметнати работници наведнъж">Резервирай избраните</button>
+</form>
+{% endif %}
+{% endblock %}

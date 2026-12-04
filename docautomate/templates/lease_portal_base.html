@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="bg">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>{% block title %}{{ P.brand if P else brand }}{% endblock %} · {{ P.brand if P else brand }}</title>
+<link rel="stylesheet" href="{{ url_for('lease_portal.asset', name='style.css') }}">
+<link rel="stylesheet" href="{{ url_for('lease_portal.asset', name='lease.css') }}">
+</head>
+<body class="lease-portal">
+{% set the_brand = P.brand if P else brand %}
+<header class="lp-top">
+  <span class="lp-brand"><span class="lp-mark" aria-hidden="true">{{ (the_brand.split()|map('first')|join|upper)[:2] }}</span><span class="lp-name">{{ the_brand }}</span></span>
+  {% if P and P.verified %}
+  <nav class="lp-nav" aria-label="Портал">
+    <a href="{{ url_for('lease_portal.home') }}" class="{{ 'on' if active == 'workers' }}" data-help="pn-workers" title="Работниците, които може да резервирате">Работници</a>
+    <a href="{{ url_for('lease_portal.reservations') }}" class="{{ 'on' if active == 'reservations' }}" data-help="pn-reservations" title="Вашите резервации и тяхното състояние">Моите резервации</a>
+    {% block portal_nav_more %}{% endblock %}
+  </nav>
+  {% endif %}
+  <div class="lp-who">
+    {% if P %}<span>{{ P.employer }}{% if P.contract %} · Договор № {{ P.contract }}{% endif %}</span>{% endif %}
+    <button type="button" class="help-btn lp-help" id="help-open" data-help="help" aria-label="Помощ" aria-expanded="false" title="За какво е тази страница и какво прави всеки бутон и поле"><span class="help-q" aria-hidden="true">?</span>Помощ</button>
+    {% if P %}<form method="post" action="{{ url_for('lease_portal.logout') }}" class="inline"><input type="hidden" name="csrf" value="{{ P.csrf }}"><button class="btn link lp-out" data-help="pn-logout" title="Излиза от портала на това устройство">изход</button></form>{% endif %}
+  </div>
+</header>
+<main class="lp-main">
+  {% if P and P.notice %}<div class="flash ok" role="status">{{ P.notice }}</div>{% endif %}
+  {% block body %}{% endblock %}
+</main>
+<script id="help-data" type="application/json">{{ help_data|tojson }}</script>
+<script src="{{ url_for('lease_portal.asset', name='help.js') }}"></script>
+</body>
+</html>

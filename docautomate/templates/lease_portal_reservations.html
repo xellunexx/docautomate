@@ -1,0 +1,21 @@
+{% extends 'lease_portal_base.html' %}
+{% block title %}Моите резервации{% endblock %}
+{% block body %}
+<h1>Моите резервации</h1>
+<p class="lp-lead">Резервацията пази работника за вас {{ hold_days }} работни дни. След потвърждение от {{ P.brand }} тя става назначение.</p>
+<nav class="lp-tabs" aria-label="Резервации">{% for k, v in tabs %}<a href="{{ url_for('lease_portal.reservations', tab=k) }}" class="{{ 'on' if tab == k }}">{{ v }} ({{ groups[k]|length }})</a>{% endfor %}</nav>
+{% for x in groups[tab] %}{% set r = x.r %}
+<article class="lp-card lp-res">
+  <span class="lp-avatar">{{ x.initials }}</span>
+  <div class="lp-res-main"><h2>{{ x.name }}</h2><p class="muted">{{ x.profession }}</p>
+    <p>От {% if r.preliminary and x.arrival %}~{% endif %}{{ r.start_date|bgdate }} · {{ x.duration }}{% if r.work_from %}<br>Работно време {{ r.work_from }}{% if r.work_to %}–{{ r.work_to }}{% endif %}{% endif %}</p></div>
+  <div class="lp-res-state">
+    <span class="lp-chip st-{{ 'reserved' if x.shown == 'pending' else 'free' if x.shown == 'confirmed' else 'inactive' }}">{{ 'Предварителна резервация' if (r.preliminary and x.shown == 'pending') else x.label }}</span>
+    {% if x.shown == 'pending' %}<p class="small">{% if r.preliminary %}Пристига {{ ('~' ~ x.arrival.strftime('%d.%m.%Y')) if x.arrival else 'скоро' }}, ще бъде потвърдена при пристигане{% else %}{% if x.free_from %}Свободен от {{ x.free_from.strftime('%d.%m.%Y') }} · {% endif %}Пази се за вас до {{ r.hold_until|bgdate }}{% endif %}</p>
+      <form method="post" action="{{ url_for('lease_portal.cancel', rid=r.id) }}"><input type="hidden" name="csrf" value="{{ P.csrf }}">
+        <button class="btn small" data-help="res-cancel" title="Отменя резервацията; работникът става свободен за други">Откажи</button></form>
+    {% elif x.shown == 'refused' and r.decision_note %}<p class="small">{{ r.decision_note }}</p>{% endif %}
+  </div>
+</article>
+{% else %}<p class="lp-card muted">Няма резервации тук.</p>{% endfor %}
+{% endblock %}

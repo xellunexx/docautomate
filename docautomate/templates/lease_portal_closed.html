@@ -1,0 +1,9 @@
+{% extends 'lease_portal_base.html' %}
+{% block title %}Портал за работодатели{% endblock %}
+{% block body %}
+<section class="lp-card lp-narrow">
+  <h1>Портал за работодатели</h1>
+  <p>{{ message or 'За да влезете, отворете личния линк, който получихте от нас по имейл.' }}</p>
+  <p class="muted">Линкът е личен: не го препращайте. При първо отваряне на ново устройство ще потвърдите имейла си с еднократен код.</p>
+</section>
+{% endblock %}

@@ -1,0 +1,491 @@
+"""The employer portal (spec 4): a personal link, an e-mail code on every new device, the catalogue (variant A
+cards / variant B table), the worker's profile, reservations and „Моите резервации“.
+
+Security (docs/leasing.md §5): the link token and the session cookie are kept only as SHA-256; the session is
+the portal's own cookie (`naem_sid`, path /naem) and the portal never touches Flask's `session`, so it can
+never become a staff login and staff pages never read it; every query carries the link's employer; forms carry
+a CSRF token; state changes are POST only.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import secrets
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+from flask import (Blueprint, abort, current_app, g, make_response, redirect, render_template, request,
+                   send_from_directory, url_for)
+
+from . import lease_db, lease_notify, lease_reserve, lease_source, lease_status, lease_workers
+from .db import get_db
+from .portal import LEASE_COOKIE, LEASE_PREFIX
+
+bp = Blueprint("lease_portal", __name__, url_prefix=LEASE_PREFIX)
+COOKIE = LEASE_COOKIE          # the main instance passes only this cookie through (portal.py)
+COOKIE_PATH = LEASE_PREFIX     # the browser sends it only to portal pages: staff pages never even see it
+STATIC = Path(__file__).resolve().parent / "static"
+STATIC_FILES = {"style.css", "lease.css", "help.js"}
+OPEN_ENDPOINTS = {"lease_portal.enter", "lease_portal.asset"}
+UNVERIFIED_OK = {"lease_portal.code", "lease_portal.code_send", "lease_portal.logout"}
+CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; "
+       "font-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'")
+
+SESSION_SQL = """
+SELECT s.*, l.employer_id, l.contract_id, l.active AS link_active, l.valid_until, l.contact_email, l.visibility,
+       c.status AS contract_status, c.number AS contract_number, e.name AS employer_name
+FROM a3_portal_session s
+JOIN a3_link l ON l.id = s.link_id
+JOIN a3_contract c ON c.id = l.contract_id
+JOIN employer e ON e.id = l.employer_id
+WHERE s.sid_hash = ? AND s.expires_at > ?
+"""
+
+
+def sha(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def stamp(dt: datetime) -> str:
+    return dt.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def link_usable(row, today: date) -> bool:
+    status = row["contract_status"]
+    return bool(row["link_active"] if "link_active" in row.keys() else row["active"]) and status == "signed" and (
+        not row["valid_until"] or row["valid_until"] >= today.isoformat())
+
+
+def who() -> str:
+    return f"Работодател: {g.portal['employer_name']}" if g.get("portal") else "Работодател"
+
+
+def _secure() -> bool:
+    from . import portal
+    return request.is_secure or portal.via_tunnel()
+
+
+def _set_cookie(resp, sid: str, days: int):
+    resp.set_cookie(COOKIE, sid, max_age=days * 86400, path=COOKIE_PATH, httponly=True, samesite="Lax",
+                    secure=_secure())
+    return resp
+
+
+def _closed(status: int = 403, message: str = ""):
+    db = get_db()
+    resp = make_response(render_template("lease_portal_closed.html", message=message,
+                                         brand=lease_db.portal_name(db)), status)
+    if request.cookies.get(COOKIE) and not g.get("portal"):
+        resp.delete_cookie(COOKIE, path=COOKIE_PATH)
+    return resp
+
+
+def _notice(text: str) -> None:
+    get_db().execute("UPDATE a3_portal_session SET notice=? WHERE id=?", (text, g.portal["id"]))
+
+
+def register(app) -> None:
+    app.register_blueprint(bp)
+
+
+@bp.before_request
+def _gate():
+    g.portal = None
+    if request.endpoint == "lease_portal.asset":
+        return None
+    db = get_db()
+    sid = request.cookies.get(COOKIE, "")
+    if sid and len(sid) < 200:
+        row = db.execute(SESSION_SQL, (sha(sid), stamp(datetime.now()))).fetchone()
+        if row is not None and link_usable(row, date.today()):
+            g.portal = row
+    if request.endpoint == "lease_portal.enter":
+        return None
+    if g.portal is None:
+        return _closed()
+    if request.method == "POST" and not hmac.compare_digest(request.form.get("csrf", ""), g.portal["csrf"]):
+        return _closed(400, "Формулярът е остарял. Отворете страницата отново и опитайте пак.")
+    if g.portal["verified_at"] is None and request.endpoint not in UNVERIFIED_OK:
+        return redirect(url_for(".code"))
+    db.execute("UPDATE a3_portal_session SET last_seen=datetime('now','localtime') WHERE id=?", (g.portal["id"],))
+    db.commit()
+    return None
+
+
+@bp.after_request
+def _headers(resp):
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Content-Security-Policy"] = CSP
+    return resp
+
+
+@bp.context_processor
+def _portal_globals():
+    if not g.get("portal"):
+        return {}
+    db = get_db()
+    notice = g.portal["notice"]
+    if notice and request.method == "GET":
+        db.execute("UPDATE a3_portal_session SET notice='' WHERE id=?", (g.portal["id"],))
+        db.commit()
+    return {"P": {"employer": g.portal["employer_name"], "contract": g.portal["contract_number"],
+                  "csrf": g.portal["csrf"], "notice": notice if request.method == "GET" else "",
+                  "brand": lease_db.portal_name(db), "verified": bool(g.portal["verified_at"])}}
+
+
+# ---------------------------------------------------------------- entry and e-mail code
+
+@bp.get("/l/<token>")
+def enter(token):
+    db = get_db()
+    today = date.today()
+    link = db.execute("SELECT l.*, c.status AS contract_status FROM a3_link l JOIN a3_contract c ON c.id=l.contract_id"
+                      " WHERE l.token_hash=?", (sha(token),)).fetchone() if len(token) < 200 else None
+    if link is None or not link_usable(link, today):
+        return _closed(404, "Този линк не е активен. Свържете се с нас за нов линк.")
+    cur = g.get("portal")
+    if cur is not None and cur["link_id"] == link["id"] and cur["verified_at"]:
+        return redirect(url_for(".home"))
+    db.execute("DELETE FROM a3_portal_session WHERE verified_at IS NULL AND created_at < ?",
+               (stamp(datetime.now() - timedelta(days=1)),))
+    sid, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    db.execute("INSERT INTO a3_portal_session (link_id, sid_hash, csrf, expires_at, ip) VALUES (?,?,?,?,?)",
+               (link["id"], sha(sid), csrf, stamp(datetime.now() + timedelta(days=1)), _ip()))
+    db.commit()
+    return _set_cookie(redirect(url_for(".code")), sid, 1)
+
+
+def _ip() -> str:
+    from . import portal
+    if portal.via_tunnel():
+        return (request.headers.get("Cf-Connecting-Ip") or request.remote_addr or "")[:64]
+    return (request.remote_addr or "")[:64]
+
+
+def _mask(email: str) -> str:
+    name, _, domain = (email or "").partition("@")
+    if not domain:
+        return ""
+    return (name[:1] + "***@" + domain) if name else "***@" + domain
+
+
+@bp.route("/kod", methods=["GET", "POST"])
+def code():
+    db = get_db()
+    s = g.portal
+    if s["verified_at"]:
+        return redirect(url_for(".home"))
+    error = ""
+    last = db.execute("SELECT * FROM a3_portal_code WHERE session_id=? AND used_at IS NULL ORDER BY id DESC LIMIT 1",
+                      (s["id"],)).fetchone()
+    max_attempts = lease_db.int_setting(db, "code_attempts")
+    if request.method == "POST":
+        entered = "".join(ch for ch in request.form.get("code", "") if ch.isdigit())[:6]
+        if last is None or last["expires_at"] < stamp(datetime.now()) or last["attempts"] >= max_attempts:
+            error = "Кодът е изтекъл или е използван. Поискайте нов код."
+        elif hmac.compare_digest(last["code_hash"], sha(f"{s['id']}:{entered}")):
+            sid = secrets.token_urlsafe(32)   # a new cookie value once confirmed: an earlier one is worthless
+            days = lease_db.int_setting(db, "device_days")
+            db.execute("UPDATE a3_portal_code SET used_at=datetime('now','localtime') WHERE id=?", (last["id"],))
+            db.execute("UPDATE a3_portal_session SET sid_hash=?, verified_at=datetime('now','localtime'),"
+                       " expires_at=? WHERE id=?", (sha(sid), stamp(datetime.now() + timedelta(days=days)), s["id"]))
+            db.execute("UPDATE a3_link SET email_confirmed_at=coalesce(email_confirmed_at, datetime('now','localtime'))"
+                       " WHERE id=?", (s["link_id"],))
+            lease_db.journal(db, "update", "a3_portal", s["link_id"], f"линк {s['link_id']} — {s['employer_name']}",
+                             "вход", "", f"потвърден имейл на ново устройство ({_ip()})", who=who())
+            db.commit()
+            return _set_cookie(redirect(url_for(".home")), sid, days)
+        else:
+            db.execute("UPDATE a3_portal_code SET attempts=attempts+1 WHERE id=?", (last["id"],))
+            db.commit()
+            left = max_attempts - last["attempts"] - 1
+            error = f"Грешен код. Остават {left} опита." if left > 0 else "Грешен код. Поискайте нов код."
+        last = db.execute("SELECT * FROM a3_portal_code WHERE id=?", (last["id"],)).fetchone() if last else None
+    live = last is not None and last["expires_at"] >= stamp(datetime.now()) and last["attempts"] < max_attempts
+    return render_template("lease_portal_code.html", error=error, live=live,
+                           delivery=last["delivery"] if live else "", email=_mask(s["contact_email"]),
+                           minutes=lease_db.int_setting(db, "code_minutes"))
+
+
+@bp.post("/kod/izprati")
+def code_send():
+    db = get_db()
+    s = g.portal
+    if s["verified_at"]:
+        return redirect(url_for(".home"))
+    per_hour = lease_db.int_setting(db, "codes_per_hour")
+    sent = db.execute("SELECT count(*) FROM a3_portal_code WHERE link_id=? AND created_at>=?",
+                      (s["link_id"], stamp(datetime.now() - timedelta(hours=1)))).fetchone()[0]
+    if sent >= per_hour:
+        _notice("Поискани са твърде много кодове. Опитайте пак след час.")
+        db.commit()
+        return redirect(url_for(".code"))
+    code_value = f"{secrets.randbelow(10 ** 6):06d}"
+    by_mail = lease_notify.mail_ready(db) and bool(s["contact_email"])
+    minutes = lease_db.int_setting(db, "code_minutes")
+    db.execute("UPDATE a3_portal_code SET used_at=datetime('now','localtime') WHERE session_id=? AND used_at IS NULL",
+               (s["id"],))  # one live code per browser
+    cid = db.execute(
+        "INSERT INTO a3_portal_code (session_id, link_id, code_hash, code_plain, delivery, expires_at)"
+        " VALUES (?,?,?,?,?,?)",
+        (s["id"], s["link_id"], sha(f"{s['id']}:{code_value}"), "" if by_mail else code_value,
+         "mail" if by_mail else "staff", stamp(datetime.now() + timedelta(minutes=minutes)))).lastrowid
+    db.commit()
+    if by_mail:
+        def fallback(conn, ok):
+            if not ok:   # the mail did not go: staff can still pass the code on by hand
+                conn.execute("UPDATE a3_portal_code SET delivery='staff', code_plain=? WHERE id=?", (code_value, cid))
+                conn.commit()
+        lease_notify.send_later(f"Код за вход – {lease_db.portal_name(db)}", "lease_mail_code.html",
+                                [s["contact_email"]], "lease_code", str(cid), on_result=fallback,
+                                code=code_value, minutes=minutes, brand=lease_db.portal_name(db))
+    return redirect(url_for(".code"))
+
+
+@bp.post("/izhod")
+def logout():
+    db = get_db()
+    db.execute("DELETE FROM a3_portal_session WHERE id=?", (g.portal["id"],))
+    db.commit()
+    g.portal = None
+    resp = _closed(200, "Излязохте от портала на това устройство. За нов вход отворете личния си линк.")
+    resp.delete_cookie(COOKIE, path=COOKIE_PATH)
+    return resp
+
+
+@bp.get("/static/<path:name>")
+def asset(name):
+    if name not in STATIC_FILES and not (name.startswith("fonts/") and name.endswith(".woff2") and ".." not in name):
+        abort(404)
+    return send_from_directory(STATIC, name, max_age=3600)
+
+
+# ---------------------------------------------------------------- catalogue
+
+def _visible(db, today: date, ids=None) -> dict:
+    link = db.execute("SELECT * FROM a3_link WHERE id=?", (g.portal["link_id"],)).fetchone()
+    return lease_workers.visible(db, link, lease_workers.states(db, today, ids))
+
+
+def _price(db, profession: str):
+    """The contract's regular billing rate for this position (what the employer pays per hour, without VAT)."""
+    row = db.execute("SELECT rate FROM a3_contract_rate WHERE contract_id=? AND hour_type IN ('', 'regular')"
+                     " AND lower(trim(position))=lower(trim(?)) ORDER BY hour_type LIMIT 1",
+                     (g.portal["contract_id"], profession)).fetchone()
+    return lease_db.money(row["rate"]) if row else None
+
+
+STATUS_FILTERS = [("", "Всички"), ("free", "Свободни"), ("soon", "Свободни до {n} дни"),
+                  ("preparing", "Подготовка документи"), ("reserved", "Резервирани"), ("working", "На работа")]
+
+
+@bp.get("/")
+def home():
+    db = get_db()
+    today = date.today()
+    soon_days = lease_db.int_setting(db, "soon_days")
+    cards = lease_workers.portal_cards(db, _visible(db, today), today)
+    soon_until = today + timedelta(days=soon_days)
+    for c in cards:
+        c["soon"] = c["status_key"] in ("working", "planned") and c["free_from"] is not None and \
+            today < c["free_from"] <= soon_until
+    counts = {"free": sum(1 for c in cards if c["status_key"] == "free"),
+              "soon": sum(1 for c in cards if c["soon"])}
+    professions = sorted({c["profession"] for c in cards if c["profession"]})
+    view = "b" if request.args.get("view") == "b" else "a"
+    q = request.args.get("q", "").strip().lower()
+    f_status = request.args.get("status", "")
+    f_prof = request.args.get("prof", "")
+    f_rated = request.args.get("rated") == "4"
+    try:
+        f_by = lease_status.d(request.args.get("by", "")) if request.args.get("by") else None
+    except ValueError:
+        f_by = None
+    shown = []
+    for c in cards:
+        if q and q not in c["name"].lower() and q not in c["profession"].lower():
+            continue
+        if f_prof and c["profession"] != f_prof:
+            continue
+        if f_status == "soon" and not c["soon"]:
+            continue
+        if f_status == "working" and c["status_key"] not in ("working", "planned"):
+            continue
+        if f_status and f_status not in ("soon", "working") and c["status_key"] != f_status:
+            continue
+        if f_by and (not c["reservable"] or c["free_from"] is None or c["free_from"] > f_by):
+            continue
+        if f_rated and not (c["rating"] and c["rating"] >= 4):
+            continue
+        shown.append(c)
+    order = {"free": 0, "preparing": 1, "planned": 2, "working": 3, "reserved": 4}
+    shown.sort(key=lambda c: (order.get(c["status_key"], 9), c["free_from"] or date.max, c["name"]))
+    return render_template(
+        "lease_portal_workers.html", cards=shown, counts=counts, professions=professions, view=view, q=q,
+        f_status=f_status, f_prof=f_prof, f_by=f_by, f_rated=f_rated, soon_days=soon_days, today=today,
+        status_filters=[(k, v.format(n=soon_days)) for k, v in STATUS_FILTERS], total=len(cards),
+        hold_days=lease_db.int_setting(db, "hold_working_days"), durations=lease_reserve.DURATIONS,
+        duration_label=lease_reserve.duration_label, active="workers", start=today + timedelta(days=1))
+
+
+@bp.get("/rabotnik/<int:cid>")
+def worker(cid):
+    db = get_db()
+    today = date.today()
+    vis = _visible(db, today, [cid])
+    if cid not in vis:
+        abort(404)
+    card = lease_workers.portal_cards(db, vis, today, with_cv=True)[0]
+    start = max(card["free_from"] or today, today + timedelta(days=1))
+    return render_template(
+        "lease_portal_worker.html", w=card, price=_price(db, card["profession"]), start=start,
+        durations=lease_reserve.DURATIONS, duration_label=lease_reserve.duration_label,
+        hold_days=lease_db.int_setting(db, "hold_working_days"), active="workers")
+
+
+def _send_file(cid: int, column: str, download: bool):
+    db = get_db()
+    if cid not in _visible(db, date.today(), [cid]):
+        abort(404)
+    row = db.execute(f"SELECT {column} FROM a3_worker WHERE candidate_id=?", (cid,)).fetchone()
+    if not row or not row[0]:
+        abort(404)
+    from . import lease_admin
+    return send_from_directory(lease_admin.files_dir(), row[0], as_attachment=download, max_age=0)
+
+
+@bp.get("/rabotnik/<int:cid>/snimka")
+def photo(cid):
+    return _send_file(cid, "photo_file", False)
+
+
+@bp.get("/rabotnik/<int:cid>/cv")
+def cv(cid):
+    return _send_file(cid, "cv_file", True)
+
+
+@bp.post("/rezervacia")
+def reserve():
+    db = get_db()
+    today = date.today()
+    ids = []
+    for raw in request.form.getlist("worker"):
+        try:
+            ids.append(int(raw))
+        except ValueError:
+            continue
+    ids = list(dict.fromkeys(ids))
+    back = request.form.get("back", "")
+    back = back if back.startswith("/naem/") and not back.startswith("//") else url_for(".home")
+    if not ids:
+        _notice("Изберете поне един работник.")
+        db.commit()
+        return redirect(back)
+    start = lease_status.d(request.form.get("start", ""))
+    unit, _, n = request.form.get("duration", "").partition(":")
+    try:
+        n = int(n)
+    except ValueError:
+        n = 0
+    if start is None or n <= 0:
+        _notice("Попълнете желана начална дата и продължителност.")
+        db.commit()
+        return redirect(back)
+    work_from, work_to = _hhmm(request.form.get("work_from", "")), _hhmm(request.form.get("work_to", ""))
+    if work_from is None or work_to is None or (work_from and work_from == work_to):
+        _notice("Работното време трябва да е във вида чч:мм, например 07:00 и 15:00.")
+        db.commit()
+        return redirect(back)
+    note = request.form.get("note", "").strip()[:500]
+    allowed = set(_visible(db, today))
+    try:
+        created, refused = lease_reserve.reserve(
+            db, employer_id=g.portal["employer_id"], contract_id=g.portal["contract_id"],
+            link_id=g.portal["link_id"], worker_ids=ids, start=start, n=n, unit=unit, work_from=work_from,
+            work_to=work_to, note=note, today=today, who=who(), allowed_ids=allowed)
+    except lease_reserve.Refused as exc:
+        _notice(str(exc) + ".")
+        db.commit()
+        return redirect(back)
+    names = {w.id: w.name_lat or "работник" for w in lease_source.workers(db, ids)}
+    parts = []
+    if created:
+        hold = db.execute("SELECT hold_until FROM a3_reservation WHERE id=?", (created[0],)).fetchone()[0]
+        parts.append(f"Резервирани: {len(created)}. Пазят се за вас до {lease_status.bg(lease_status.d(hold))}, "
+                     "докато ги потвърдим.")
+        _mail_staff(db, created)
+    for wid, reason in refused.items():
+        parts.append(f"{names.get(wid, 'Работникът')} {reason}.")
+    _notice(" ".join(parts))
+    db.commit()
+    return redirect(url_for(".reservations") if created else back)
+
+
+def _hhmm(value: str) -> str | None:
+    """'7:00' -> '07:00'; '' -> ''; anything else -> None."""
+    v = (value or "").strip()
+    if not v:
+        return ""
+    try:
+        h, m = v.split(":")
+        h, m = int(h), int(m)
+    except ValueError:
+        return None
+    if not (0 <= h <= 23 and 0 <= m <= 59):
+        return None
+    return f"{h:02d}:{m:02d}"
+
+
+def _mail_staff(db, rids) -> None:
+    rows = db.execute(f"SELECT * FROM a3_reservation WHERE id IN ({','.join('?' * len(rids))})", rids).fetchall()
+    names = {w.id: w for w in lease_source.workers(db, [r["candidate_id"] for r in rows])}
+    lease_notify.send_later(
+        f"Нова резервация от {g.portal['employer_name']}", "lease_mail_reservation.html",
+        lease_notify.staff_recipients(db), "lease_reservation", ",".join(map(str, rids)),
+        rows=rows, names=names, employer=g.portal["employer_name"], base=lease_notify.base_url(db),
+        duration_label=lease_reserve.duration_label)
+
+
+# ---------------------------------------------------------------- my reservations
+
+TABS = [("active", "Активни"), ("confirmed", "Потвърдени"), ("closed", "Изтекли и отказани")]
+
+
+@bp.get("/rezervacii")
+def reservations():
+    db = get_db()
+    today = date.today()
+    tab = request.args.get("tab", "active")
+    tab = tab if tab in dict(TABS) else "active"
+    rows = db.execute("SELECT * FROM a3_reservation WHERE employer_id=? ORDER BY created_at DESC, id DESC",
+                      (g.portal["employer_id"],)).fetchall()
+    sts = lease_workers.states(db, today, [r["candidate_id"] for r in rows], with_holds=False) if rows else {}
+    groups = {"active": [], "confirmed": [], "closed": []}
+    for r in rows:
+        shown = lease_reserve.shown_status(r, today)
+        group = "active" if shown == "pending" else "confirmed" if shown == "confirmed" else "closed"
+        st = sts.get(r["candidate_id"])
+        groups[group].append({
+            "r": r, "shown": shown, "label": lease_db.RESERVATION_STATUSES[shown],
+            "name": st.w.name_lat if st else "—", "initials": lease_workers.initials(st.w.name_lat) if st else "?",
+            "profession": st.profession if st else "",
+            "free_from": st.status.free_from if st and st.status.key in ("working", "planned") else None,
+            "arrival": st.status.arrival if st else None,
+            "duration": lease_reserve.duration_label(r["duration_n"], r["duration_unit"]),
+        })
+    return render_template("lease_portal_reservations.html", tab=tab, tabs=TABS, groups=groups,
+                           hold_days=lease_db.int_setting(db, "hold_working_days"), active="reservations")
+
+
+@bp.post("/rezervacii/<int:rid>/otkaz")
+def cancel(rid):
+    db = get_db()
+    err = lease_reserve.cancel(db, rid, employer_id=g.portal["employer_id"], today=date.today(), who=who())
+    if err == "няма такава резервация":
+        abort(404)
+    _notice("Резервацията е отменена." if not err else err[:1].upper() + err[1:] + ".")
+    db.commit()
+    return redirect(url_for(".reservations"))

@@ -1,0 +1,59 @@
+{% extends 'lease_portal_base.html' %}
+{% block title %}{{ w.name }}{% endblock %}
+{% block body %}
+<p><a href="{{ url_for('lease_portal.home') }}" class="lp-back">← Всички работници</a></p>
+<div class="lp-profile">
+  <div class="lp-profile-main">
+    <section class="lp-card lp-p-head">
+      {% if w.photo %}<img class="lp-avatar lp-big" src="{{ url_for('lease_portal.photo', cid=w.id) }}" alt="">{% else %}<span class="lp-avatar lp-big">{{ w.initials }}</span>{% endif %}
+      <div class="lp-p-id">
+        <h1>{{ w.name }}</h1>
+        <p class="muted">{{ w.profession or '—' }}{% if w.country %} · {{ w.country }}{% endif %}{% if w.born %} · {{ w.born }}{% endif %}</p>
+        <p><span class="lp-chip st-{{ w.status_key }}">{{ w.status_label }}</span>{% if w.docs_valid_to %} <span class="lp-chip">Документи: валидни до {{ w.docs_valid_to }}</span>{% endif %}</p>
+      </div>
+      <div class="lp-p-score">{% if w.rating %}<strong>{{ '%.1f'|format(w.rating)|replace('.', ',') }}</strong><span>средна оценка<br>от {{ w.employers_rated }} работодател{{ 'и' if w.employers_rated != 1 }}</span>{% else %}<span class="muted">още без оценка</span>{% endif %}</div>
+    </section>
+    <div class="lp-facts">
+      <div class="lp-card"><span class="muted">Опит</span><strong>{{ w.experience or '—' }}</strong></div>
+      <div class="lp-card"><span class="muted">Езици</span><strong>{{ w.languages or '—' }}</strong></div>
+      <div class="lp-card"><span class="muted">{{ 'Пристига' if w.status_key == 'preparing' else 'В България от' }}</span><strong>{% if w.status_key == 'preparing' %}{{ ('~' ~ w.arrival.strftime('%d.%m.%Y')) if w.arrival else 'датата предстои' }}{% else %}{{ w.in_bg_since or '—' }}{% endif %}</strong></div>
+    </div>
+    <section class="lp-card">
+      <h2>Работил в България и оценки</h2>
+      {% for h in w.previous %}
+        <div class="lp-hist">
+          <div class="lp-hist-h"><strong>{{ h.who }}</strong>{% if h.stars %}<span class="lp-stars">{{ '★' * h.stars }}{{ '☆' * (5 - h.stars) }} {{ h.stars }}/5</span>{% endif %}</div>
+          <p class="muted small">{{ h.position }}{{ ' · ' if h.position }}{{ h.period }}{% if h.hours %} · {{ h.hours }} отработени часа{% endif %}</p>
+          {% if h.comment %}<p>„{{ h.comment }}“</p>{% endif %}
+        </div>
+      {% else %}<p class="muted">Първо назначение в България.</p>{% endfor %}
+    </section>
+    {% if w.history or w.cv or w.video_url %}
+    <section class="lp-card">
+      <h2>Опит преди България</h2>
+      {% for h in w.history %}<p>{{ h.position_title or 'работа' }}{% if h.employer_name %}, {{ h.employer_name }}{% endif %}{% if h.location %}, {{ h.location }}{% endif %}{% if h.start_date %} · {{ h.start_date[:4] }}{% if h.end_date %}–{{ h.end_date[:4] }}{% endif %}{% endif %}</p>{% endfor %}
+      <p>{% if w.cv %}<a class="btn small" href="{{ url_for('lease_portal.cv', cid=w.id) }}" data-help="p-cv" title="Изтегля автобиографията (PDF)">Автобиография</a>{% endif %}
+      {% if w.video_url %}<a class="btn small" href="{{ w.video_url }}" target="_blank" rel="noopener noreferrer" data-help="p-video" title="Отваря видео представянето в нов раздел">Видео представяне</a>{% endif %}</p>
+    </section>
+    {% endif %}
+  </div>
+  <aside class="lp-card lp-reserve" id="reserve">
+    {% if w.reservable %}
+    <h2>{{ 'Предварителна резервация' if w.preliminary else 'Резервирай ' ~ w.name.split()[0] }}</h2>
+    <form method="post" action="{{ url_for('lease_portal.reserve') }}">
+      <input type="hidden" name="csrf" value="{{ P.csrf }}">
+      <input type="hidden" name="worker" value="{{ w.id }}">
+      <input type="hidden" name="back" value="{{ url_for('lease_portal.worker', cid=w.id) }}">
+      {% include '_lease_portal_reserve_fields.html' %}
+      <div class="lp-price"><span>Цена по договора</span><strong>{% if price is not none %}{{ ('%.2f'|format(price))|replace('.', ',') }} евро/час без ДДС{% else %}по договора{% endif %}</strong></div>
+      <button class="btn primary lp-full" data-help="p-reserve" title="Пази работника за вас, докато резервацията бъде потвърдена">Резервирай</button>
+    </form>
+    <p class="muted small">{% if w.preliminary %}Работникът още подготвя документите си. Резервацията се потвърждава като назначение от деня на пристигане.{% else %}Работникът се пази за вас {{ hold_days }} работни дни. {{ P.brand }} потвърждава резервацията и тя става назначение.{% endif %}</p>
+    {% else %}
+    <h2>Не може да се резервира сега</h2>
+    <p>{{ w.status_label }}.</p>
+    {% endif %}
+  </aside>
+</div>
+<p class="muted small">Паспорт, адрес и телефон на работника не се показват на работодателя.</p>
+{% endblock %}

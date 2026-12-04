@@ -23,6 +23,9 @@ HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", 
 # What each side may see of the other on the shared address
 SYNCHRO_COOKIES = {"erp_sid", "portal"}  # sent to Synchro; Docautomate's own session cookie never is
 SYNCHRO_SETS = {"erp_sid"}  # the only cookie Synchro may set here
+# a3: the employer portal of the Staff Management instance (lease_portal.py): its path prefix and its cookie
+LEASE_PREFIX = "/naem"
+LEASE_COOKIE = "naem_sid"
 # never taken from the browser: the proxy sets the trusted ones itself
 UNTRUSTED = {"authorization", "forwarded", "x-forwarded-for", "x-forwarded-proto", "x-forwarded-host", "x-real-ip",
              "cf-connecting-ip", "cf-ray", "cf-ipcountry", "cdn-loop", "true-client-ip", "cookie"}
@@ -177,6 +180,11 @@ def register(app) -> None:
     def _portal():
         path = request.path
         sc_url = stafconsult_url()
+        if sc_url and (path == LEASE_PREFIX or path.startswith(LEASE_PREFIX + "/")):
+            # a3: an employer's personal link (leasing portal of the Staff Management instance), whatever the
+            # chooser cookie says. Only the portal's own cookie goes there and only it may come back.
+            return proxy(sc_url, req_cookies={LEASE_COOKIE}, set_cookies={LEASE_COOKIE},
+                         app_label="Портал за работодатели", safe_api_attachments=False)
         if path == "/portal":
             return render_template(
                 "portal.html",

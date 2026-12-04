@@ -317,3 +317,60 @@ def test_isolated_stafconsult_instance_uses_separate_db_cookie_and_no_airtable(a
     html = app2.test_client().get("/setup").get_data(as_text=True)
     assert "Docautomate – Стаф Мениджмънт" in html
     assert 'href="/portal/go/docautomate"' in html and 'href="/portal/go/synchro"' in html
+
+
+class FakeLeasePortal(BaseHTTPRequestHandler):
+    """The Staff Management instance as the pass-through sees it: echoes the path and the cookies it got, and
+    tries to set the portal cookie plus two cookies that must not come back."""
+    def log_message(self, *a):
+        pass
+
+    def _reply(self):
+        data = json.dumps({"path": self.path, "cookie": self.headers.get("Cookie"),
+                           "proto": self.headers.get("X-Forwarded-Proto")}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Set-Cookie", "naem_sid=new; Path=/naem; HttpOnly")
+        self.send_header("Set-Cookie", "stafconsult_session=hijack; Path=/")
+        self.send_header("Set-Cookie", "session=hijack; Path=/")
+        self.end_headers()
+        self.wfile.write(data)
+
+    do_GET = _reply
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self._reply()
+
+
+def test_employer_portal_prefix_crosses_to_staff_management_with_only_its_cookie(app, monkeypatch):
+    """a3: an employer's link (/naem/...) reaches the Staff Management instance whatever the chooser cookie says,
+    without a staff login; only the portal cookie goes there and only it comes back; nothing else crosses."""
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeLeasePortal)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setenv("STAFCONSULT_URL", f"http://127.0.0.1:{srv.server_address[1]}")
+        for chooser in (None, "docautomate", "synchro", "stafconsult"):
+            c = app.test_client()
+            if chooser:
+                c.set_cookie("portal", chooser)
+            for name in ("session", "stafconsult_session", "erp_sid"):
+                c.set_cookie(name, f"{name}-secret")
+            c.set_cookie("naem_sid", "employer-sid", path="/naem")
+            r = c.get("/naem/l/abc", headers=TUNNEL)
+            got = r.get_json()
+            assert got["path"] == "/naem/l/abc" and got["cookie"] == "naem_sid=employer-sid", chooser
+            assert got["proto"] == "https"
+            back = r.headers.getlist("Set-Cookie")
+            assert [v.split("=", 1)[0] for v in back] == ["naem_sid"], chooser
+            assert c.post("/naem/rezervacia", data={"x": "1"}).get_json()["path"] == "/naem/rezervacia"
+        # the bare prefix crosses too; anything else does not
+        assert app.test_client().get("/naem").get_json()["path"] == "/naem"
+        assert app.test_client().get("/naemx").status_code == 404
+        assert app.test_client().get("/leasing").status_code == 404     # staff pages of leasing never cross
+    finally:
+        srv.shutdown()
+    # without a Staff Management instance configured, /naem is just an unknown page here
+    monkeypatch.delenv("STAFCONSULT_URL")
+    assert app.test_client().get("/naem/l/abc").status_code == 404
