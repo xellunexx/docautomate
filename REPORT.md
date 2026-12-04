@@ -332,7 +332,11 @@ built the three L2 files itself at the start of Stage 3 (`lease_calc.py`, `tests
 | 3 | `f3ba03f` | Leasing Stage 3 pages: payroll, deductions, invoices, reports for staff; „Фактури“ in the portal |
 | 3 | `ff90db4` | Leasing Stage 3 record and the L1 report: CHANGELOG, design status, progress log, handoff, REPORT.md |
 | review | `1bdb8c7` … `d422ccf` | seven fix groups and a help follow-up (see „Review fixes“) |
-| review | (last commit) | Leasing review record: CHANGELOG, design status, progress log, handoff, REPORT.md |
+| review | `08340f3` | Leasing review record: CHANGELOG, design status, progress log, handoff, REPORT.md |
+| re-review | `6e082e4` | hours are checked and written under the write lock on every route |
+| re-review | `370a4a9` | the annex of an issued invoice says „Данни за фактура № …“ |
+| re-review | `f9aec25` | merge of `claude/project-thread-b8f5sx` (b1f5e43) into `sm/leasing` |
+| re-review | (last commit) | re-review record: CHANGELOG, progress log, handoff, REPORT.md |
 
 ### Tests before and after
 
@@ -343,6 +347,7 @@ built the three L2 files itself at the start of Stage 3 (`lease_calc.py`, `tests
 | After Stage 2 | 378 passed, 3 skipped (15:41) |
 | After Stage 3 | 410 passed, 3 skipped (16:01) |
 | After the review fixes | 427 passed, 3 skipped (21:50) |
+| After the re-review items and the merge with the main line | 489 passed, 0 failed, 3 skipped in 23:08 (skipped: LibreOffice not installed, no monospace font, DOCAUTOMATE_PII_FILE not set) |
 
 New test files: `tests/test_lease_status.py`, `test_lease_source.py`, `test_lease_portal.py`, `test_lease_help.py`
 (Stage 1), `test_lease_ops.py` (Stage 2, 19), `test_lease_calc.py` (23) and `test_lease_pay.py` (9) (Stage 3),
@@ -462,7 +467,7 @@ Rendered on a copy of the PC's `data-stafconsult` database: `demo-data/stage1/`,
     without logo; it is not the legal tax invoice. Mockup 7 asks for the logo and colours: the logo file and
     whether the PDF should become the tax invoice are needed.
 13. **Q13 — cancelling an invoice.** The status „Анулирана“ exists in the table, but no page sets it (corrections
-    belong to the accounting program). Default: no cancel button.
+    belong to the accounting program). Default: no cancel button. For the office: once an invoice is approved, its month's hours cannot be corrected in the program until question Q13 (cancelling an invoice) is answered; until then the correction is made in the accounting program.
 14. **Q14 — birth line in the portal.** Default: the date (setting: age).
 15. **Q15 — hours confirmation deadline.** Default: 5 days after the month (mockup 6: 05.12 for November).
 16. **Q16 — the PC copy versus the live data.** The PC copy has no gender, citizenship or position filled; the
@@ -523,3 +528,46 @@ Not done — outside the follow-up list, left for the operator:
 
 Not measured for the fixes: two real processes writing at once; the trigger and the indexes on the live Staff
 Management base (the branch is not deployed); the speed gain of the indexes.
+
+### Re-review items and the merge (2026-12-04)
+
+An independent re-review of `ff90db4..08340f3` gave the verdict MERGE (it measured 119 lease tests passed at
+`08340f3`, and 15 of the 17 review tests failing on the old code) and asked for three more things, one commit each.
+
+| Item | Commit | What changed | Before → after (measured) |
+|---|---|---|---|
+| 1 hours under the write lock | `6e082e4` | `lease_ops.save_hours`: BEGIN IMMEDIATE (`lease_reserve.begin`) before `check_hours`, the write in the same transaction, rollback on a refusal; the staff grid, the Excel import and the employer's grid save only through it, so no route can write hours outside the lock | an approval landing between the route's check and its write: approved, then "6" written into the approved month on 3 of 3 routes → the approval meets „database is locked“ and waits; the save goes through into the still-open month, 3 of 3 |
+| 2 annex wording | `370a4a9` | `lease_pay.doc_name` names the document once; the invoice PDF's title and the annex's intro use it; the annex's words moved into `annex_doc` | „Хотел … · фактура № 0000000777“ → „Хотел … · Данни за фактура № 0000000777“ |
+| 3 merge | `f9aec25` | `git merge claude/project-thread-b8f5sx` (b1f5e43) into `sm/leasing`, inside wt-leasing only | see below |
+
+The test for item 1 (`test_r1_an_approval_landing_between_the_check_and_the_write_never_gets_hours_into_its_month`)
+runs once per route; it lets the route's own check run, then approves the invoice on a second connection with a 200
+ms busy timeout, then lets the route write. For the employer route the month counts as accepted through the Q7
+setting (deadline passed), because a confirmed month is already closed to the employer. Lease test files after
+item 1 and after item 2: 108 passed each.
+
+Merge of the main line (15780d1 → b1f5e43, 17 commits: the light grid in Справки, the visa D form in Russian,
+Застраховки, the apostille status, the status cards). Files changed on both sides: `CHANGELOG.md`,
+`docautomate/app.py`, `docautomate/help.py`, `docautomate/templates/base.html`.
+
+| File | Conflict | Resolution |
+|---|---|---|
+| `docautomate/app.py` | yes | both sides added a registration after `profiles.register`: kept the leasing blueprints (only where LEASING is on) and the main line's unconditional `insurance.register(app)`, both unchanged, one after the other |
+| `CHANGELOG.md` | yes | both sides added dated sections at the top: kept every entry of both — the leasing entries first (unreleased work of this branch), then the main line's, then the shared history; checked that no line of either side is missing |
+| `docautomate/help.py` | no (merged on its own) | checked: the main line plus exactly this branch's added lines (`LAYOUT_ENDPOINTS`, `_layout_served`, `_served`, the `lease_help` import) |
+| `docautomate/templates/base.html` | no (merged on its own) | checked: the main line plus exactly this branch's added lines (the `lease.css` link and the „Преотдаване“ menu item, both only where leasing is on) |
+
+The main line changed no requirements file; its new modules (`apostille`, `insurance`, `pdf_overlay`) import in this
+lane's venv. Nothing was pushed; `claude/project-thread-b8f5sx` and the live tree were not touched (the merge into the
+main line is the operator's step after review).
+
+Full suite after the merge (HEAD `f9aec25`, `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider -rs tests`):
+489 passed, 0 failed, 3 skipped in 23:08 (skipped: LibreOffice not installed, no monospace font, DOCAUTOMATE_PII_FILE not set). Log: `demo-data/merge-full-suite.log`.
+
+For the office: once an invoice is approved, its month's hours cannot be corrected in the program until question Q13 (cancelling an invoice) is answered; until then the correction is made in the accounting program.
+
+Still not measured:
+- two real processes writing at once (the item 1 test uses two connections in one process; SQLite's lock is the same
+  file lock, but no second process was run);
+- the trigger `a3_keep_worked_assignment` and the new indexes on a copy of the live database;
+- the visual layout of the PDFs (rendered, 200 and `%PDF`, never looked at by a person).
