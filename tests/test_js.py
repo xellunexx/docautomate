@@ -85,6 +85,25 @@ def test_inline_status_change_regroups_and_reverts_on_error(client, app, tmp_pat
 
 
 @needs_node
+def test_grid_cells_are_text_with_one_shared_editor(client, app, tmp_path):
+    """Справки (График) with 40 workers: plain-text cells, ONE editor over the clicked cell (Enter/Tab/blur save
+    through POST /schedule/<cid>, Escape cancels), the shared select for Статус / Тип виза / Отговорник, search,
+    column copy and the one „Генерирай“ form (Safari typed 0.6–1.4 s late with a form control per cell, 04.12.2026)."""
+    import json
+    from test_schedule import _seed_grid
+    ids = _seed_grid(app, 40)
+    page = tmp_path / "grid_editor.html"
+    page.write_text(client.get("/schedule").get_data(as_text=True), encoding="utf-8")
+    os.environ["GRID_HTML"] = str(page)
+    os.environ["GRID_IDS"] = json.dumps(ids)
+    try:
+        assert "all passed" in run_js("grid_editor.mjs")
+    finally:
+        os.environ.pop("GRID_HTML", None)
+        os.environ.pop("GRID_IDS", None)
+
+
+@needs_node
 def test_employer_address_rows_keep_their_original_text(client, app, tmp_path):
     """„+ Още адрес“ adds an empty row (no original text); „махни“ drops the whole row."""
     from test_app import _employer, _id_from
