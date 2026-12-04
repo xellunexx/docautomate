@@ -126,6 +126,13 @@ def _headers(resp):
 
 
 @bp.context_processor
+def _portal_help():
+    """Review #7: the portal's help data carries only the portal's own menu entries."""
+    from . import lease_help
+    return {"portal_help_layout": lease_help.PORTAL_LAYOUT}
+
+
+@bp.context_processor
 def _portal_globals():
     if not g.get("portal"):
         return {}

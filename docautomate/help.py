@@ -122,6 +122,17 @@ def _page_url(pid: str) -> str | None:
     return None
 
 
+# a3: a menu entry that belongs to one feature (layout key -> that feature's endpoint) is explained only where the
+# feature's page is served, so Стаф Консултинг never lists „Преотдаване“ (leasing review #6)
+LAYOUT_ENDPOINTS: dict[str, str] = {}
+
+
+def _layout_served(c: dict) -> bool:
+    from flask import current_app
+    ep = LAYOUT_ENDPOINTS.get(c["key"])
+    return ep is None or ep in current_app.view_functions
+
+
 def _served(pid: str) -> bool:
     """The page exists in this instance (the leasing pages only where leasing is on)."""
     from flask import current_app
@@ -158,6 +169,7 @@ def register(app) -> None:
             "index_url": url_for("help_index") if user else None,
             "hub_url": url_for("help_hub") if user else None,
         }
+        data["layout"] = [c for c in data["layout"] if _layout_served(c)]   # a3: only the features this instance runs
         return {"help_data": data, "layout_help": {c["key"]: c["text"] for c in LAYOUT}, "sched_help": SCHED_HELP}
 
     @app.get("/help")
@@ -165,6 +177,7 @@ def register(app) -> None:
         user = auth.current_user()
         is_super = bool(user and user["is_super"])
         layout = [c for c in LAYOUT if is_super or not c["super"]]
+        layout = [c for c in layout if _layout_served(c)]   # a3: only the features this instance runs
         return render_template("help.html", pages=index_for(is_super), layout=layout)
 
     @app.get("/help/index.json")

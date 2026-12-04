@@ -212,3 +212,40 @@ def test_5_invoice_steps_open_a_write_transaction_and_change_only_the_expected_s
     assert conn.execute("SELECT status, number FROM a3_invoice WHERE id=?", (iid,)).fetchone()[:] == ("issued", "0000000555")
     assert journal() == before
     conn.close()
+
+
+# ---------------------------------------------------------------------------------------- 6, 7: help
+
+def test_6_staff_consulting_help_never_mentions_leasing(tmp_path, monkeypatch):
+    from docautomate.app import create_app
+    from test_help import _in_help_json
+    monkeypatch.setenv("DOCAUTOMATE_LEASING", "0")
+    app = create_app(data_dir=tmp_path / "sc", testing=True)
+    make_user(app, "admin", "Админ", is_super=True)
+    c = login(app, "admin")
+    assert "Преотдаване" not in c.get("/help").get_data(as_text=True)
+    keys = {x["key"] for x in _in_help_json(c.get("/").get_data(as_text=True))["layout"]}
+    assert "nav-leasing" not in keys and "help" in keys
+
+
+def test_6_the_leasing_instance_still_explains_its_menu_item(lapp, staff):
+    from test_help import _in_help_json
+    assert "Преотдаване" in staff.get("/help").get_data(as_text=True)
+    assert "nav-leasing" in {x["key"] for x in _in_help_json(staff.get("/leasing").get_data(as_text=True))["layout"]}
+
+
+def test_7_the_portal_help_holds_only_the_portals_own_entries(lapp):
+    from test_help import _in_help_json
+    ns = seed(lapp)
+    a = portal(lapp, ns.ta)
+    for url in ("/naem/", "/naem/fakturi", "/naem/kod"):
+        html = a.get(url).get_data(as_text=True) if url != "/naem/kod" else _code_page(lapp, ns)
+        assert [x["key"] for x in _in_help_json(html)["layout"]] == ["help"], url
+        assert "Synchro" not in html and "nav-home" not in html, url
+
+
+def _code_page(app, ns):
+    fresh = app.test_client()
+    fresh.get(f"/naem/l/{ns.tb}")
+    return fresh.get("/naem/kod").get_data(as_text=True)
+

@@ -3,11 +3,16 @@ same way as every other page, so help.js, the help hub and tests/test_help.py tr
 from __future__ import annotations
 
 from . import lease_admin, lease_db
-from .help import LAYOUT, C, page
+from .help import LAYOUT, LAYOUT_ENDPOINTS, C, page
 
 LAYOUT.append(C("nav-leasing", "Преотдаване", "Преотдаване на работници на работодатели (само в Стаф Мениджмънт): "
                 "клиенти и договори, личните линкове към портала, резервации, назначения, часове, заплати и фактури. "
                 "Числото до името е колко неща чакат действие."))
+LAYOUT_ENDPOINTS["nav-leasing"] = "lease_admin.home"   # explained only where leasing runs (review #6)
+
+# The portal's help menu: employers see only what is on the portal page, never the staff menu (review #7)
+PORTAL_LAYOUT = [C("help", "Помощ", "Тази помощ: за какво е страницата, какво прави всеки бутон и поле, разходка "
+                   "стъпка по стъпка и „Какво е това?“.")]
 
 LEASE_TABS = [
     C("lease-tab-home", "Известия", "Какво чака действие сега: резервации за потвърждение и кодове за вход, които "
