@@ -28,6 +28,9 @@ def lease_pages(app, staff_client):  # noqa: F811
     a.post("/naem/chasove/nesaotvetstvie", data={"csrf": a.csrf, "kind": "month", "start": first.isoformat(), "note": "проверете"})
     ym = first.strftime("%Y-%m")
     created = staff_client.post(f"/leasing/contracts/{ns.ca}/link").get_data(as_text=True)
+    from test_lease_contract_file import PDF1, PDF2, upload        # the contract page with a file and an older one
+    upload(staff_client, ns.ca, PDF1, "първи.pdf")
+    upload(staff_client, ns.ca, PDF2, "втори.pdf")
     out = [("lease_link_created", f"/leasing/contracts/{ns.ca}/link", created)]
     for pid, url in [("lease_home", "/leasing"), ("lease_clients", "/leasing/clients"),
                      ("lease_client", f"/leasing/clients/{ns.a}"), ("lease_contract", f"/leasing/contracts/{ns.ca}"),

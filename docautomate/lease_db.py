@@ -44,6 +44,19 @@ CREATE TABLE IF NOT EXISTS a3_contract (
 );
 CREATE INDEX IF NOT EXISTS ix_a3_contract_employer ON a3_contract(employer_id);
 
+-- a3: the signed contract as a PDF (operator, 2026-12-05). A replacement adds a row; the older files stay. The file
+-- itself is in DATA_DIR/lease; only the office reads it (lease_admin.contract_file).
+CREATE TABLE IF NOT EXISTS a3_contract_file (
+    id INTEGER PRIMARY KEY,
+    contract_id INTEGER NOT NULL REFERENCES a3_contract(id) ON DELETE CASCADE,
+    file TEXT NOT NULL,                         -- stored name in DATA_DIR/lease
+    original_name TEXT NOT NULL DEFAULT '',     -- the name it was uploaded with
+    size INTEGER NOT NULL DEFAULT 0,
+    uploaded_by TEXT NOT NULL DEFAULT '',
+    uploaded_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS ix_a3_contract_file_contract ON a3_contract_file(contract_id);
+
 -- a3: billing rate (EUR/h without VAT) per position and hour type; empty hour type = the regular rate
 CREATE TABLE IF NOT EXISTS a3_contract_rate (
     id INTEGER PRIMARY KEY,

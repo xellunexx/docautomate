@@ -39,6 +39,19 @@
 </form>
 {% if row %}
 <section class="panel">
+  <div class="section-head"><h2>Подписаният договор</h2>
+    {% if files %}<a class="btn small" href="{{ url_for('lease_admin.contract_file', cid=row.id, fid=files[0].id) }}" target="_blank" rel="noopener" data-help="k-file-open" title="Отваря последния качен файл в нов раздел">Отвори договора</a>{% endif %}
+  </div>
+  {% if files %}<p class="muted">{{ files[0].original_name }} — качен {{ files[0].uploaded_at[:10]|bgdate }}{% if files[0].uploaded_by %} от {{ files[0].uploaded_by }}{% endif %}</p>
+  {% else %}<p class="muted">Още няма качен файл. Качете сканирания подписан договор като PDF.</p>{% endif %}
+  <form method="post" action="{{ url_for('lease_admin.contract_file_upload', cid=row.id) }}" enctype="multipart/form-data" class="inline">
+    <input type="file" name="file" accept="application/pdf,.pdf" required aria-label="Файл на договора (PDF)" data-help="k-file" title="Сканираният подписан договор, само PDF">
+    <button class="btn" data-help="k-file-upload" title="Качва избрания файл; по-старият остава в списъка">{{ 'Замени с нов файл' if files else 'Качи договора' }}</button>
+  </form>
+  {% if files|length > 1 %}<h3>По-стари версии</h3>
+  <ul>{% for x in files[1:] %}<li><a href="{{ url_for('lease_admin.contract_file', cid=row.id, fid=x.id) }}" target="_blank" rel="noopener" data-help="k-file-old" title="Отваря тази версия в нов раздел">{{ x.original_name }}</a> — качен {{ x.uploaded_at[:10]|bgdate }}{% if x.uploaded_by %} от {{ x.uploaded_by }}{% endif %}</li>{% endfor %}</ul>{% endif %}
+</section>
+<section class="panel">
   <div class="section-head"><h2>Линкове към портала</h2>
     {% if row.status == 'signed' %}<form method="post" action="{{ url_for('lease_admin.link_new', cid=row.id) }}" class="inline">
       <button class="btn primary" data-help="make-link" title="Прави нов личен линк за работодателя, показва го веднъж и го праща по имейл, ако има настроена поща">Генерирай линк</button></form>{% endif %}

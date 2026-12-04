@@ -248,10 +248,55 @@ def contract(cid=None):
         values = {**values, **new, "signed_date": f.get("signed_date", "")}
         rates = new_rates
     links = db.execute("SELECT * FROM a3_link WHERE contract_id=? ORDER BY id DESC", (cid,)).fetchall() if cid else []
+    files = db.execute("SELECT * FROM a3_contract_file WHERE contract_id=? ORDER BY id DESC", (cid,)).fetchall() \
+        if cid else []
     professions = sorted({st.profession for st in lease_workers.states(db, date.today()).values() if st.profession})
     return render_template("lease_contract.html", e=e, row=row, values=values, rates=rates, errors=errors,
                            statuses=lease_db.CONTRACT_STATUSES, hour_types=lease_db.hour_types(db), links=links,
-                           professions=professions, today=date.today())
+                           files=files, professions=professions, today=date.today())
+
+
+def _upload_name(upload) -> str:
+    """The name the file was uploaded with, without any folder part (shown on the page and offered on opening)."""
+    name = (upload.filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
+    return name[:200] or "договор.pdf"
+
+
+@bp.post("/contracts/<int:cid>/file")
+def contract_file_upload(cid):
+    """The signed contract as a PDF. A replacement adds a row: the older files stay listed and can still be opened."""
+    db = get_db()
+    c = _one("SELECT c.*, e.name AS employer FROM a3_contract c JOIN employer e ON e.id=c.employer_id WHERE c.id=?",
+             cid)
+    upload = request.files.get("file")
+    if not upload or not upload.filename:
+        flash("Файл на договора: изберете файл.", "error")
+        return redirect(url_for(".contract", cid=cid))
+    data = upload.read()
+    if not data.startswith(b"%PDF-"):
+        flash("Файл на договора: качете файл PDF.", "error")
+        return redirect(url_for(".contract", cid=cid))
+    original = _upload_name(upload)
+    stored = f"contract-{cid}-{secrets.token_hex(8)}.pdf"
+    (files_dir() / stored).write_bytes(data)
+    prev = db.execute("SELECT original_name FROM a3_contract_file WHERE contract_id=? ORDER BY id DESC LIMIT 1",
+                      (cid,)).fetchone()
+    db.execute("INSERT INTO a3_contract_file (contract_id, file, original_name, size, uploaded_by) VALUES (?,?,?,?,?)",
+               (cid, stored, original, len(data), auth.username()))
+    lease_db.journal(db, "update", "a3_contract", cid, f"договор {c['number']} — {c['employer']}", "файл на договора",
+                     prev["original_name"] if prev else "", original)
+    db.commit()
+    flash("Файлът на договора е качен." + (" По-старият остава в списъка." if prev else ""), "ok")
+    return redirect(url_for(".contract", cid=cid))
+
+
+@bp.get("/contracts/<int:cid>/file/<int:fid>")
+def contract_file(cid, fid):
+    """Opens one uploaded file of the contract in the browser (shown, not saved). Office only: the portal has no route
+    to these files."""
+    f = _one("SELECT * FROM a3_contract_file WHERE id=? AND contract_id=?", fid, cid)
+    return send_from_directory(files_dir(), f["file"], mimetype="application/pdf", as_attachment=False,
+                               download_name=f["original_name"] or "договор.pdf", max_age=0)
 
 
 def _rates_text(rates: dict) -> str:
