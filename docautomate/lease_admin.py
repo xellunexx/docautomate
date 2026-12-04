@@ -1357,7 +1357,7 @@ def invoice(iid):
         "lease_invoice.html", r=r, errors=errors, month=lease_pay.month_label(r["period"]),
         label=lease_pay.INVOICE_STATUSES[r["status"]], labels=lease_pay.labels(db),
         lines=db.execute("SELECT * FROM a3_invoice_line WHERE invoice_id=? ORDER BY id", (iid,)).fetchall(),
-        pay=lease_pay.paid_state(db, r, today) if r["status"] == "issued" else None,
+        pay=lease_pay.paid_state(db, r, today) if r["status"] in ("approved", "issued") else None,
         accepted=lease_ops.month_accepted(db, r["employer_id"], r["period"], today),
         own_numbering=lease_db.setting(db, "own_invoice_numbering") == "on",
         vat_pct=f"{lease_calc.as_percent(r['vat_rate'] or '0'):f}".replace(".", ","), fmt=_fmt,

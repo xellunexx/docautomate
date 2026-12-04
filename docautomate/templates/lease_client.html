@@ -67,7 +67,7 @@
 <section class="panel">
   <h2>Фактури</h2>
   {% if invoices %}<table class="list"><thead><tr><th>Период</th><th>Номер</th><th>Общо, евро</th><th>Падеж</th><th>Статус</th><th></th></tr></thead><tbody>
-    {% for x in invoices %}{% set r = x.r %}<tr><td>{{ x.month }}</td><td>{{ r.number or '—' }}</td><td>{{ fmt(r.gross) }}</td><td>{{ r.due_date|bgdate if r.due_date else '—' }}</td><td>{{ x.pay.label if x.pay else x.label }}</td>
+    {% for x in invoices %}{% set r = x.r %}<tr><td>{{ x.month }}</td><td>{{ r.number or '—' }}</td><td>{{ fmt(r.gross) }}</td><td>{{ r.due_date|bgdate if r.due_date else '—' }}</td><td>{{ x.pay.label if x.pay else x.label }}{% if x.pro and x.pro.paid > 0 %} · {{ x.pro.label }}{% endif %}</td>
       <td><a class="btn small" href="{{ url_for('lease_admin.invoice', iid=r.id) }}" data-help="in-open" title="Одобрение, номер и дати, плащания, PDF">отвори</a></td></tr>{% endfor %}
   </tbody></table>{% else %}<p class="muted">Няма фактури.</p>{% endif %}
 </section>

@@ -3,7 +3,7 @@
 {% block body %}
 {% include '_lease_nav.html' %}
 <h1>Преотдаване – известия</h1>
-<p class="intro">Какво чака действие сега: резервации за потвърждение, заявки за удължаване, несъответствия в часовете, назначения и документи, които свършват до {{ n.days }} дни, и кодове за вход, които трябва да кажете на работодател по телефона. Списъкът се смята наново при всяко отваряне.</p>
+<p class="intro">Какво чака действие сега: резервации за потвърждение, платени проформи за фактуриране, заявки за удължаване, несъответствия в часовете, назначения и документи, които свършват до {{ n.days }} дни, и кодове за вход, които трябва да кажете на работодател по телефона. Списъкът се смята наново при всяко отваряне.</p>
 <div class="stats">
   {% for key, label in labels.items() %}<div class="kpi"><strong>{{ counts.get(key, 0) }}</strong><br><span class="muted small">{{ label }}</span></div>{% endfor %}
 </div>
@@ -21,6 +21,11 @@
     {% endfor %}</tbody>
   </table></div>
   {% else %}<p class="muted">Няма чакащи резервации.</p>{% endif %}
+</section>
+<section class="panel">
+  <h2>Платени проформи – издайте фактурата ({{ n.paid_proformas|length }})</h2>
+  {% if n.paid_proformas %}<ul>{% for x in n.paid_proformas %}<li>{{ x.r.employer }}, {{ x.month }}: проформата е платена на {{ x.pay.last|bgdate }} – издайте фактурата — <a href="{{ url_for('lease_admin.invoice', iid=x.r.id) }}" data-help="open-invoice" title="Отваря проформата: горе е „Издай фактура“">отвори</a></li>{% endfor %}</ul>
+  {% else %}<p class="muted">Няма.</p>{% endif %}
 </section>
 <section class="panel">
   <h2>Заявки за удължаване ({{ n.extensions|length }})</h2>

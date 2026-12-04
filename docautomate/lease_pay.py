@@ -377,10 +377,12 @@ def record_tax_invoice(conn, iid: int, number: str, issue: date | None, due: dat
 
 
 def add_payment(conn, iid: int, paid_on: date | None, amount_text: str, note: str) -> str:
+    """A payment on an issued invoice, or (2026-12-05) on an approved pro forma paid before the invoice is issued; the
+    payments stay with the row when the invoice is issued."""
     from . import auth
     row = invoice_row(conn, iid)
-    if row is None or row["status"] != "issued":
-        return "Плащане се записва само към издадена фактура"
+    if row is None or row["status"] not in ("approved", "issued"):
+        return "Плащане се записва само към одобрена проформа или издадена фактура"
     if paid_on is None:
         return "Дата на плащане: дд.мм.гггг"
     try:
@@ -391,13 +393,16 @@ def add_payment(conn, iid: int, paid_on: date | None, amount_text: str, note: st
         return "Сума: положително число, напр. 7038,00"
     pid = conn.execute("INSERT INTO a3_payment (invoice_id, paid_on, amount, note, created_by) VALUES (?,?,?,?,?)",
                        (iid, paid_on.isoformat(), str(amount), note.strip(), auth.username())).lastrowid
-    lease_db.journal(conn, "create", "a3_payment", pid, f"плащане по фактура № {row['number']}", "сума", "",
+    label = (f"плащане по фактура № {row['number']}" if row["status"] == "issued"
+             else f"плащане по проформа {month_label(row['period'])} – {row['employer']}")
+    lease_db.journal(conn, "create", "a3_payment", pid, label, "сума", "",
                      f"{lease_db.fmt_eur(amount)} евро на {lease_status.bg(paid_on)}")
     return ""
 
 
 def paid_state(conn, row, today: date) -> dict:
-    """For an issued invoice: paid so far, outstanding, state (unpaid, partly, paid, overdue) and last payment."""
+    """For an issued invoice or an approved pro forma: paid so far, outstanding, state (unpaid, partly, paid, overdue)
+    and last payment. A pro forma has no due date, so it is never overdue."""
     pays = conn.execute("SELECT * FROM a3_payment WHERE invoice_id=? ORDER BY paid_on", (row["id"],)).fetchall()
     paid = lease_calc.total(p["amount"] for p in pays)
     gross = lease_calc.dec(row["gross"] or "0")
@@ -421,9 +426,12 @@ def invoices(conn, today: date, client_id=None) -> list[dict]:
     out = []
     for r in conn.execute(sql + " ORDER BY i.period DESC, i.id DESC", args):
         x = {"r": r, "label": INVOICE_STATUSES[r["status"]], "month": month_label(r["period"]), "pay": None,
-             "accepted": lease_ops.month_accepted(conn, r["employer_id"], r["period"], today)}
+             "pro": None, "accepted": lease_ops.month_accepted(conn, r["employer_id"], r["period"], today)}
         if r["status"] == "issued":
             x["pay"] = paid_state(conn, r, today)
+        elif r["status"] == "approved":
+            # payments on the pro forma (2026-12-05) are shown apart: what is to pay and the unpaid list stay invoices
+            x["pro"] = paid_state(conn, r, today)
         out.append(x)
     return out
 
@@ -640,3 +648,15 @@ def freeing(conn, today: date, days_: int) -> list:
 
 def unpaid(conn, today: date) -> list[dict]:
     return [x for x in invoices(conn, today) if x["pay"] and x["pay"]["state"] != "paid"]
+
+
+def paid_proformas(conn, today: date) -> list[dict]:
+    """Approved pro formas paid in full whose invoice is not issued yet (the leasing home page reminds of them)."""
+    out = []
+    for r in conn.execute("SELECT i.*, e.name AS employer FROM a3_invoice i JOIN employer e ON e.id=i.employer_id"
+                          " WHERE i.status='approved' AND EXISTS (SELECT 1 FROM a3_payment p WHERE p.invoice_id=i.id)"
+                          " ORDER BY i.period, i.id"):
+        pay = paid_state(conn, r, today)
+        if pay["state"] == "paid":
+            out.append({"r": r, "month": month_label(r["period"]), "pay": pay})
+    return out

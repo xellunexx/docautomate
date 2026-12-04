@@ -15,7 +15,7 @@
   <thead><tr><th>Работодател</th><th>Период</th><th>Номер</th><th>Часове</th><th>Без ДДС</th><th>ДДС</th><th>Общо</th><th>Падеж</th><th>Статус</th><th></th></tr></thead>
   <tbody>{% for x in rows %}{% set r = x.r %}
     <tr><td>{{ r.employer }}</td><td>{{ x.month }}</td><td>{{ r.number or '—' }}</td><td>{{ fmt_h(r.hours) }}</td><td>{{ fmt(r.net) }}</td><td>{{ fmt(r.vat) }}</td><td><strong>{{ fmt(r.gross) }}</strong></td>
-      <td>{{ r.due_date|bgdate if r.due_date else '—' }}</td><td>{{ x.pay.label if x.pay else x.label }}{% if x.pay and x.pay.state == 'partly' %} (остават {{ fmt(x.pay.left) }}){% endif %}</td>
+      <td>{{ r.due_date|bgdate if r.due_date else '—' }}</td><td>{{ x.pay.label if x.pay else x.label }}{% if x.pay and x.pay.state == 'partly' %} (остават {{ fmt(x.pay.left) }}){% endif %}{% if x.pro and x.pro.paid > 0 %} · {{ x.pro.label }}{% if x.pro.state == 'partly' %} (остават {{ fmt(x.pro.left) }}){% endif %}{% endif %}</td>
       <td><a class="btn small" href="{{ url_for('lease_admin.invoice', iid=r.id) }}" data-help="in-open" title="Одобрение, номер и дати, плащания, PDF">отвори</a></td></tr>
   {% else %}<tr><td colspan="10" class="muted">Още няма фактури.</td></tr>{% endfor %}</tbody>
 </table></div></section>

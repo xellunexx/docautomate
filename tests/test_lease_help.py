@@ -68,6 +68,10 @@ def lease_pages(app, staff_client):  # noqa: F811
                           " (?, 'advance', '50', 'once', ?)", (ns.anil, ym)).lastrowid
     appr = conn.execute("INSERT INTO a3_invoice (employer_id, period, status, vat_rate) VALUES (?,?,'approved','0.2')",
                         (ns.a, prev)).lastrowid
+    paid_pro = conn.execute("INSERT INTO a3_invoice (employer_id, period, status, vat_rate, gross) VALUES"
+                            " (?,?,'approved','0.2','100.00')", (ns.b, prev)).lastrowid    # paid before the invoice
+    conn.execute("INSERT INTO a3_payment (invoice_id, paid_on, amount) VALUES (?,?,'100.00')",
+                 (paid_pro, date.today().isoformat()))
     iss = conn.execute("INSERT INTO a3_invoice (employer_id, period, status, vat_rate, gross, number, issue_date, due_date)"
                        " VALUES (?,?,'issued','0.2','120.00','0000000001',?,?)",
                        (ns.b, ym, last.isoformat(), (last + timedelta(days=15)).isoformat())).lastrowid
@@ -76,6 +80,7 @@ def lease_pages(app, staff_client):  # noqa: F811
     for pid, url in [("lease_payroll", f"/leasing/payroll?m={ym}"), ("lease_deductions", "/leasing/deductions"),
                      ("lease_invoices", "/leasing/invoices"), ("lease_invoice", f"/leasing/invoices/{pro}"),
                      ("lease_invoice", f"/leasing/invoices/{appr}"), ("lease_invoice", f"/leasing/invoices/{iss}"),
+                     ("lease_invoice", f"/leasing/invoices/{paid_pro}"), ("lease_home", "/leasing?with=paid-proforma"),
                      ("lease_reports", f"/leasing/reports?from={ym}&to={ym}"), ("lease_client", f"/leasing/clients/{ns.a}"),
                      ("lease_deduction_edit", f"/leasing/deductions/deduction/{past_d}"),
                      ("lease_deduction_edit", f"/leasing/deductions/deduction/{fresh_d}"),

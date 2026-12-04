@@ -65,8 +65,10 @@ def staff_notices(conn, today: date) -> dict:
         (lease_db.int_setting(conn, "code_attempts"),)).fetchall()
     from . import lease_ops
     ops = lease_ops.notices(conn, today)   # Stage 2: endings, document expiries, extension requests, disputes
+    from . import lease_pay
     out = {"pending": pending, "codes": codes, "ending": ops["ending"], "expiring": ops["expiring"],
-           "extensions": ops["extensions"], "disputes": ops["disputes"]}
+           "extensions": ops["extensions"], "disputes": ops["disputes"],
+           "paid_proformas": lease_pay.paid_proformas(conn, today)}
     out["count"] = sum(len(v) for v in out.values() if isinstance(v, list))
     out["days"] = ops["days"]
     return out
