@@ -174,3 +174,41 @@ def test_4_the_pdf_of_an_issued_invoice_says_it_holds_the_data_not_the_tax_invoi
     assert "Данъчната фактура се издава от счетоводната програма." in doc["intro"]
     assert a.get(f"/naem/fakturi/{iid}.pdf").status_code == 200
 
+
+# ---------------------------------------------------------------------------------------- 5: one writer at a time
+
+def test_5_invoice_steps_open_a_write_transaction_and_change_only_the_expected_status(lapp, staff, monkeypatch):
+    from docautomate import lease_calc, lease_pay, lease_reserve
+    ns = seed(lapp)
+    _aid, iid, first, _a = invoiced(lapp, staff, ns, issue=False)              # approved
+    conn = db(lapp)
+    opened = []
+    real_begin = lease_reserve.begin
+    monkeypatch.setattr(lease_reserve, "begin", lambda c: (opened.append(1), real_begin(c)))
+    journal = lambda: conn.execute("SELECT count(*) FROM audit_log WHERE entity='a3_invoice'").fetchone()[0]  # noqa: E731
+    before = journal()
+    # a second user acts on what he read a moment ago: a pro forma (it is approved by now)
+    stale = dict(lease_pay.invoice_row(conn, iid))
+    stale["status"] = "proforma"
+    monkeypatch.setattr(lease_pay, "invoice_row", lambda c, i, client_id=None: stale)
+    with lapp.test_request_context():
+        assert lease_pay.approve(conn, iid, TODAY)                            # refused
+        conn.rollback()
+        assert len(opened) == 1
+        # making the pro forma again: refused, and the approved lines are never rewritten
+        _new, err = lease_pay.make_proforma(conn, ns.a, ym(first), TODAY)
+        conn.rollback()
+        assert err and len(opened) == 2
+        lines, aids, _p = lease_pay.invoice_input(conn, ns.a, ym(first), TODAY)
+        assert lease_pay._store_invoice(conn, iid, lease_calc.invoice(lines, "0.2"), aids) is False
+        conn.rollback()
+        # recording the tax invoice on a row that is already issued: refused
+        conn.execute("UPDATE a3_invoice SET status='issued', number='0000000555' WHERE id=?", (iid,))
+        conn.commit()
+        stale["status"] = "approved"
+        assert lease_pay.record_tax_invoice(conn, iid, "0000000999", TODAY, TODAY + timedelta(days=15))
+        conn.rollback()
+        assert len(opened) == 3
+    assert conn.execute("SELECT status, number FROM a3_invoice WHERE id=?", (iid,)).fetchone()[:] == ("issued", "0000000555")
+    assert journal() == before
+    conn.close()

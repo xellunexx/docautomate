@@ -8,11 +8,12 @@ month (`lease_ops.month_accepted`) and the hours have not changed since the pro 
 from __future__ import annotations
 
 import csv
+import functools
 import io
 from datetime import date, timedelta
 from decimal import Decimal
 
-from . import lease_calc, lease_db, lease_ops, lease_status
+from . import lease_calc, lease_db, lease_ops, lease_reserve, lease_status
 
 MONTHS = ["Януари", "Февруари", "Март", "Април", "Май", "Юни", "Юли", "Август", "Септември", "Октомври",
           "Ноември", "Декември"]
@@ -222,17 +223,41 @@ def invoice_input(conn, client_id: int, ym: str, today: date) -> tuple[list, lis
     return lines, aids, problems
 
 
-def _store_invoice(conn, iid: int, inv, aids, types) -> None:
+def _store_invoice(conn, iid: int, inv, aids, types=None) -> bool:
+    """Write the totals and the lines of a pro forma. False (nothing written) when the invoice is no longer a pro
+    forma: approved lines are never rewritten (review #5)."""
+    if conn.execute("UPDATE a3_invoice SET net=?, vat_rate=?, vat=?, gross=?, hours=? WHERE id=? AND status='proforma'",
+                    (str(inv.net), str(inv.vat_rate), str(inv.vat), str(inv.gross), str(inv.hours_total), iid)
+                    ).rowcount != 1:
+        return False
     conn.execute("DELETE FROM a3_invoice_line WHERE invoice_id=?", (iid,))
     for ln, aid in zip(inv.lines, aids):
         conn.execute("INSERT INTO a3_invoice_line (invoice_id, assignment_id, worker, position, hour_type, hours, rate,"
                      " amount, fallback) VALUES (?,?,?,?,?,?,?,?,?)",
                      (iid, aid, ln.worker, ln.position, ln.hour_type, str(ln.hours), str(ln.rate), str(ln.amount),
                       1 if ln.fallback else 0))
-    conn.execute("UPDATE a3_invoice SET net=?, vat_rate=?, vat=?, gross=?, hours=? WHERE id=?",
-                 (str(inv.net), str(inv.vat_rate), str(inv.vat), str(inv.gross), str(inv.hours_total), iid))
+    return True
 
 
+def _one_writer(step):
+    """Review #5: the step reads, checks and writes as one writer (BEGIN IMMEDIATE, lease_reserve.begin). Refused
+    (an error text) or failed: its transaction is rolled back here, so nothing half-done stays and the database is
+    never left locked. Done: the caller commits."""
+    @functools.wraps(step)
+    def run(conn, *args, **kwargs):
+        lease_reserve.begin(conn)
+        try:
+            out = step(conn, *args, **kwargs)
+        except Exception:
+            conn.rollback()
+            raise
+        if (out[1] if isinstance(out, tuple) else out):
+            conn.rollback()
+        return out
+    return run
+
+
+@_one_writer
 def make_proforma(conn, client_id: int, ym: str, today: date) -> tuple[int | None, str]:
     """Pro forma from the hours entered so far (made again while it is a pro forma)."""
     vr = vat_rate(conn)
@@ -259,7 +284,8 @@ def make_proforma(conn, client_id: int, ym: str, today: date) -> tuple[int | Non
     else:
         iid = row["id"]
         action = "update"
-    _store_invoice(conn, iid, inv, aids, labels(conn))
+    if not _store_invoice(conn, iid, inv, aids):
+        return None, "За този месец вече има одобрена или издадена фактура"
     lease_db.journal(conn, action, "a3_invoice", iid, f"проформа {month_label(ym)}", "сума",
                      row["gross"] if row else "", f"{lease_db.fmt_eur(inv.gross)} евро ({inv.hours_total} ч)")
     return iid, ""
@@ -273,6 +299,7 @@ def invoice_row(conn, iid: int, client_id=None):
     return conn.execute(sql, args).fetchone()
 
 
+@_one_writer
 def approve(conn, iid: int, today: date) -> str:
     """Approval only on accepted hours that have not changed since the pro forma was made."""
     from . import auth
@@ -288,8 +315,9 @@ def approve(conn, iid: int, today: date) -> str:
     fresh = [(ln.worker, ln.hour_type, ln.hours, ln.rate) for ln in now.lines] if now else []
     if fresh != stored:
         return "Часовете или ставките са сменени след проформата – направете проформата отново"
-    conn.execute("UPDATE a3_invoice SET status='approved', approved_at=datetime('now','localtime'), approved_by=?"
-                 " WHERE id=?", (auth.username(), iid))
+    if conn.execute("UPDATE a3_invoice SET status='approved', approved_at=datetime('now','localtime'), approved_by=?"
+                    " WHERE id=? AND status='proforma'", (auth.username(), iid)).rowcount != 1:
+        return "Само проформа може да се одобри"
     lease_db.journal(conn, "update", "a3_invoice", iid, f"проформа {month_label(row['period'])}", "status",
                      "Проформа", "Одобрена")
     _freeze_hours(conn, iid, row["period"], aids, today)
@@ -319,6 +347,7 @@ def due_default(conn, row, issue: date) -> date | None:
     return None
 
 
+@_one_writer
 def record_tax_invoice(conn, iid: int, number: str, issue: date | None, due: date | None) -> str:
     """The tax invoice is issued in the accounting program; its number and dates are recorded here. With the
     setting „own_invoice_numbering“ on, the program gives the next number itself."""
@@ -340,9 +369,10 @@ def record_tax_invoice(conn, iid: int, number: str, issue: date | None, due: dat
         return "Падеж: дд.мм.гггг (в договора няма срок на плащане)"
     if conn.execute("SELECT 1 FROM a3_invoice WHERE number=? AND id<>?", (number, iid)).fetchone():
         return f"Фактура № {number} вече е записана"
-    conn.execute("UPDATE a3_invoice SET status='issued', number=?, issue_date=?, due_date=?,"
-                 " issued_at=datetime('now','localtime'), issued_by=? WHERE id=?",
-                 (number, issue.isoformat(), due.isoformat(), auth.username(), iid))
+    if conn.execute("UPDATE a3_invoice SET status='issued', number=?, issue_date=?, due_date=?,"
+                    " issued_at=datetime('now','localtime'), issued_by=? WHERE id=? AND status='approved'",
+                    (number, issue.isoformat(), due.isoformat(), auth.username(), iid)).rowcount != 1:
+        return "Първо одобрете проформата"
     lease_db.journal(conn, "update", "a3_invoice", iid, f"фактура {month_label(row['period'])}", "издадена", "",
                      f"№ {number} от {lease_status.bg(issue)}, падеж {lease_status.bg(due)}")
     return ""
