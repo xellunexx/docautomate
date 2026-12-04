@@ -658,3 +658,34 @@ name_cyr`). A worker with no Latin name would show the Cyrillic name there. On t
 instance's own database file (`data-stafconsult`), beside that instance's worker tables, and read them live: no
 synchronisation and no copy of the register. That file is separate from the other instance's (`app\data`). They
 are not a database separate from the worker tables. Nothing restructured; said in the final message of turn 4.
+
+### Turn 4 — results (2026-12-04)
+
+| Item | Commit | What | Measured |
+|---|---|---|---|
+| A | `63b3fe4` | his answers recorded per question | — |
+| B1 (Q8) | `645817b` | the statutory values in force on 2026-12-04 are the defaults behind „Настройки“; a typed value is never replaced | red 2 failed (empty settings; „не може да се смята“) → green; `t4-b1-*.log` |
+| B2 (Q5) | `bbbefbd` | employer of record named „Работодател по трудов договор (плаща осигуровките)“; behaviour kept | red 1 failed on the old wording → green; `t4-b2-*.log` |
+| B3 (Q16) | `92e98d5` | sex and citizenship: leasing reads the fields the passport reader fills; the gap is the SM batch import and no passport read | guard passes before and after; a wrong read makes it fail; `t4-b3.log` |
+| B4 (Q1) | `6ce302c` | „Personal data in the portal (Q1, GDPR)“ above | `test_lease_source.py` 4 passed; PC copy 0/48 without a Latin name |
+| C | `d16752c` | `docs/leasing-turn4-design.md`, C1–C8, design only | — |
+
+**B1 sources** (each value with act, article, URL and dates in `docs/lease-calc.md` §4.2): Държавен вестник бр.
+68/2026 (Закон за бюджета на ДОО за 2026 г., Закон за бюджета на НЗОК за 2026 г.) on dv.parliament.bg; КСО as
+published by НОИ (nssi.bg, consolidated to ДВ бр. 79/2024); НАП's 2026 handbook sheet and pages on insurable income,
+income tax, VAT and the minimum wage (nra.bg); НОИ's page on the income limit from 1.08.2026 (noi.bg); ЗЗО and the
+2026 budget motives by НЗОК (nhif.bg); the Labour Code by МТСП (mlsp.government.bg, consolidated to ДВ бр. 62/2022);
+НСОРЗ by ГИТ (gli.government.bg). Assumptions listed there: work accident 0,5 % for activity 78; billing
+coefficients equal to the pay coefficients. minfin.bg refuses automated fetching and was not used.
+
+**Tests.** New: `tests/test_lease_turn4.py` (5). Lane test changed: `tests/test_lease_pay.py`, the test that the
+payroll waits for the rates now empties one rate first (rates have defaults now). The nine lease files one at a time:
+113 passed (calc 23, help 2, ops 19, pay 9, portal 22, review 20, source 4, status 9, turn4 5), logs
+`demo-data/t4-final-lease/`. Full suite once: 494 passed, 0 failed, 3 skipped in 31:15 (before turn 4: 489 passed, 3 skipped; +5 = test_lease_turn4.py; ran beside the demo seed, hence slower), log `demo-data/t4-final-full.log`.
+
+**Not measured in turn 4.** The live base (54 workers on the VM) — every count here is the PC copy (48); the values
+against a payroll made by an accountant; minimum insurable income per profession and per day, night work, rest-day
+and holiday overtime (not modelled); the amendments of КСО and the Labour Code after the consolidated texts, article
+by article; the 2027 minimum wage in the State Gazette; the portal invoice page and the two PDFs against the
+forbidden fields (no test); two real processes writing at once; the trigger and indexes on a copy of the live base;
+the PDFs' look.

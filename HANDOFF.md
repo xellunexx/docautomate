@@ -12,7 +12,7 @@ Nothing blocked so far.
 - One line per slice with how it was measured: `PROGRESS.md`.
 - Code: `docautomate/lease_*.py`, `docautomate/templates/lease_*.html`, `docautomate/static/lease.css`; tests `tests/test_lease_*.py`.
 - Demo (gitignored, never committed): `demo-data/` — `stafconsult-copy.db` (copy of the PC's `app/data-stafconsult/docautomate.db`, made read-only), `demo_stage.py <n>` renders the pages into `demo-data/stage<n>/` beside the mockup names, `page_text.py` prints their words.
-- Own venv: `.venv` (Python 3.12.10). Full suite: `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider` (~17 min).
+- Own venv: `.venv` (Python 3.12.10). Full suite: `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider` (~23 min).
 
 ## Stage status
 
@@ -26,6 +26,12 @@ Nothing blocked so far.
 - For the office: once an invoice is approved, its month's hours cannot be corrected in the program until question Q13 (cancelling an invoice) is answered; until then the correction is made in the accounting program.
 - Not measured: two real processes writing at once; the trigger and the indexes on a copy of the live database; the
   visual layout of the PDFs.
+- Turn 4 (the operator's answers, 2026-12-04): part A `63b3fe4`; B1 `645817b` statutory defaults (sources in
+  `docs/lease-calc.md` §4); B2 `bbbefbd` „плаща осигуровките“; B3 `92e98d5` sex and citizenship traced (gap is
+  upstream); B4 `6ce302c` personal data per portal page (REPORT.md); part C `d16752c` `docs/leasing-turn4-design.md`
+  (C1–C8, design only, waiting for his answers). Lease files 113 passed; full suite 494 passed, 0 failed, 3 skipped in 31:15 (before turn 4: 489 passed, 3 skipped; +5 = test_lease_turn4.py; ran beside the demo seed, hence slower).
+- Next, only after the operator answers Part C: build the approved items (C1, C2, C4, C7, C8 and the leasing half
+  of C3/C6 are in this lane's files; the main-program half of C3 and C6 (б) is not).
 - Final: the branch is ready for the operator's review. The merge into `claude/project-thread-b8f5sx` and anything in
   the live tree are the operator's step; this lane does neither. The lane STOPS here.
 
