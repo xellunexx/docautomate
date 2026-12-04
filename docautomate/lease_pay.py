@@ -275,7 +275,7 @@ def approve(conn, iid: int, today: date) -> str:
         return "Само проформа може да се одобри"
     if not lease_ops.month_accepted(conn, row["employer_id"], row["period"], today):
         return "Работодателят още не е потвърдил часовете за месеца"
-    lines, _aids, problems = invoice_input(conn, row["employer_id"], row["period"], today)
+    lines, aids, problems = invoice_input(conn, row["employer_id"], row["period"], today)
     stored = [(r["worker"], r["hour_type"], Decimal(r["hours"]), Decimal(r["rate"])) for r in conn.execute(
         "SELECT * FROM a3_invoice_line WHERE invoice_id=? ORDER BY id", (iid,))]
     now = lease_calc.invoice(lines, Decimal(row["vat_rate"])) if lines and not problems else None
@@ -286,7 +286,23 @@ def approve(conn, iid: int, today: date) -> str:
                  " WHERE id=?", (auth.username(), iid))
     lease_db.journal(conn, "update", "a3_invoice", iid, f"проформа {month_label(row['period'])}", "status",
                      "Проформа", "Одобрена")
+    _freeze_hours(conn, iid, row["period"], aids, today)
     return ""
+
+
+def _freeze_hours(conn, iid: int, ym: str, aids: list, today: date) -> None:
+    """The hours behind the approved invoice, kept with it: the annex shows them, whatever happens later (review #2)."""
+    ids = list(dict.fromkeys(a for a in aids if a is not None))
+    first, last = lease_ops.month_bounds(ym)
+    names = {a["id"]: a["name"] for a in lease_ops.assignments(conn, today, ids=ids)} if ids else {}
+    order = {aid: i for i, aid in enumerate(ids)}
+    hrs = lease_ops.hours_of(conn, ids, first, last)
+    conn.execute("DELETE FROM a3_invoice_hours WHERE invoice_id=?", (iid,))
+    conn.executemany("INSERT INTO a3_invoice_hours (invoice_id, assignment_id, worker, day, hour_type, hours)"
+                     " VALUES (?,?,?,?,?,?)",
+                     [(iid, aid, names.get(aid, "—"), d, t, format(h.normalize(), "f"))
+                      for (aid, d, t), h in sorted(hrs.items(), key=lambda kv: (order[kv[0][0]], kv[0][1], kv[0][2]))
+                      if h])
 
 
 def due_default(conn, row, issue: date) -> date | None:
@@ -444,33 +460,50 @@ def invoice_pdf(conn, row) -> bytes:
     return _pdf(title, intro, ["Работник", "Длъжност", "Вид", "Часове", "Ставка, евро", "Сума, евро"], rows, foot)
 
 
-def annex_pdf(conn, row) -> bytes:
-    """Приложение: hours per worker and day of the month, by hour type (the employer's confirmed report)."""
-    types = lease_db.hour_types(conn)
+def annex_data(conn, row) -> dict:
+    """The hours annex of an invoice: cells (worker, day, hour type, hours) in the order of the invoice lines.
+    Approved or issued: the hours frozen at approval (review #2); a pro forma: the hours entered so far."""
     inv_lines = conn.execute("SELECT assignment_id, worker, hours FROM a3_invoice_line WHERE invoice_id=? ORDER BY id",
                              (row["id"],)).fetchall()
-    aids = list(dict.fromkeys(r["assignment_id"] for r in inv_lines if r["assignment_id"] is not None))
     lost: dict[str, list] = {}       # lines whose assignment was deleted before review #1 closed that path
     for r in inv_lines:
         if r["assignment_id"] is None:
             lost.setdefault(r["worker"], []).append(r["hours"])
-    first, last = lease_ops.month_bounds(row["period"])
-    asg = {a["id"]: a for a in lease_ops.assignments(conn, date.today(), ids=aids)} if aids else {}
-    hrs = lease_ops.hours_of(conn, aids, first, last)
+    frozen = conn.execute("SELECT * FROM a3_invoice_hours WHERE invoice_id=? ORDER BY id", (row["id"],)).fetchall()
+    if row["status"] in ("approved", "issued") and frozen:
+        cells = [((r["assignment_id"], r["worker"]), lease_status.d(r["day"]), r["hour_type"], lease_calc.dec(r["hours"]))
+                 for r in frozen]
+    else:
+        aids = list(dict.fromkeys(r["assignment_id"] for r in inv_lines if r["assignment_id"] is not None))
+        first, last = lease_ops.month_bounds(row["period"])
+        names = {a["id"]: a["name"] for a in lease_ops.assignments(conn, date.today(), ids=aids)} if aids else {}
+        order = {aid: i for i, aid in enumerate(aids)}
+        hrs = lease_ops.hours_of(conn, aids, first, last)
+        cells = [((aid, names.get(aid, "—")), lease_status.d(d), t, h)
+                 for (aid, d, t), h in sorted(hrs.items(), key=lambda kv: (order[kv[0][0]], kv[0][1], kv[0][2])) if h]
+    return {"cells": [(who[1], d, t, h) for who, d, t, h in cells], "keys": [who for who, *_rest in cells],
+            "total": row["hours"], "lost": lost, "frozen": bool(frozen) and row["status"] in ("approved", "issued")}
+
+
+def annex_pdf(conn, row) -> bytes:
+    """Приложение: hours per worker and day of the month, by hour type (the employer's confirmed report)."""
+    types = lease_db.hour_types(conn)
+    data = annex_data(conn, row)
+    grid: dict[tuple, dict] = {}
+    for key, (_name, d, t, h) in zip(data["keys"], data["cells"]):
+        grid.setdefault(key, {}).setdefault(d, {})[t] = h
     rows = []
-    for aid in aids:
-        a = asg.get(aid)
-        for d in lease_ops.days(first, last):
-            cells = [hrs.get((aid, d.isoformat(), t["key"])) for t in types]
-            if any(cells):
-                rows.append([a["name"] if a else "—", lease_status.bg(d)] + [_h(c) if c else "" for c in cells])
-        per = [lease_calc.total(h for (x, _d, t2), h in hrs.items() if x == aid and t2 == t["key"]) for t in types]
-        rows.append([(a["name"] if a else "—") + " – общо", ""] + [_h(p) for p in per])
+    for (_aid, name), by_day in grid.items():
+        for d in sorted(by_day):
+            rows.append([name, lease_status.bg(d)] + [_h(by_day[d][t["key"]]) if by_day[d].get(t["key"]) else ""
+                                                      for t in types])
+        per = [lease_calc.total(v.get(t["key"], 0) for v in by_day.values()) for t in types]
+        rows.append([name + " – общо", ""] + [_h(p) for p in per])
     title = f"Приложение: отработени часове – {month_label(row['period'])}"
     intro = [f"{row['employer']} · " + (f"фактура № {row['number']}" if row["status"] == "issued" else "проформа")]
     foot = [f"Общо часове: {_h(row['hours'])}"] + [
         f"{w}: {_h(lease_calc.total(hs))} ч по фактурата без назначение (изтрито) – часовете по дни не са налични"
-        for w, hs in lost.items()]
+        for w, hs in data["lost"].items()]
     return _pdf(title, intro, ["Работник", "Ден"] + [t["label"] for t in types], rows, foot)
 
 

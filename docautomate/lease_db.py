@@ -296,6 +296,18 @@ WHEN EXISTS (SELECT 1 FROM a3_hours WHERE assignment_id = OLD.id)
 BEGIN
     SELECT RAISE(ABORT, 'a3: an assignment with worked hours or invoice lines is not deleted');
 END;
+
+-- review #2: the hours behind an invoice, frozen at its approval; the hours annex is built from them
+CREATE TABLE IF NOT EXISTS a3_invoice_hours (
+    id INTEGER PRIMARY KEY,
+    invoice_id INTEGER NOT NULL REFERENCES a3_invoice(id) ON DELETE CASCADE,
+    assignment_id INTEGER REFERENCES a2_assignment(id) ON DELETE SET NULL,
+    worker TEXT NOT NULL,
+    day TEXT NOT NULL,
+    hour_type TEXT NOT NULL,
+    hours TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_a3_invoice_hours_invoice ON a3_invoice_hours(invoice_id);
 """
 
 # Hour types: key, label. Coefficients are settings (empty until the accountant gives them; spec 5.2, mockup 6).

@@ -302,6 +302,12 @@ def _day_text(types, cells: dict) -> str:
     return ", ".join(f"{t['label']} {fmt_h(cells[t['key']])}" for t in types if cells.get(t["key"])) or "няма"
 
 
+def invoiced_month(conn, client_id: int, day: date) -> bool:
+    """The employer's invoice for the month of `day` is approved or issued: its hours no longer change (review #2)."""
+    return conn.execute("SELECT 1 FROM a3_invoice WHERE employer_id=? AND period=? AND status IN ('approved','issued')",
+                        (client_id, day.strftime("%Y-%m"))).fetchone() is not None
+
+
 def check_hours(conn, a: dict, cells: dict, *, staff: bool, reason: str) -> list[str]:
     """Why these cells {(day, type): Decimal|None} cannot be written to assignment a, or []."""
     types = {t["key"] for t in lease_db.hour_types(conn)}
@@ -317,6 +323,10 @@ def check_hours(conn, a: dict, cells: dict, *, staff: bool, reason: str) -> list
             errors.append(f"{lease_status.bg(day)} е извън назначението")
             continue
         per_day[day] = per_day.get(day, Decimal(0)) + (h or Decimal(0))
+        if changed and a["client_employer_id"] and invoiced_month(conn, a["client_employer_id"], day):
+            errors.append(f"{lease_status.bg(day)}: фактурата за {day:%m.%Y} е одобрена или издадена – часовете за "
+                          "месеца не се променят; поправката се прави в счетоводната програма")
+            continue
         if changed and a["client_employer_id"] and confirmed_period(conn, a["client_employer_id"], day):
             if not staff:
                 errors.append(f"{lease_status.bg(day)}: часовете са потвърдени и заключени")

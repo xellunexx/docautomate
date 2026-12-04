@@ -77,3 +77,53 @@ def test_1_an_invoice_line_without_its_assignment_still_gives_the_annex_and_the_
     page = staff.get(f"/leasing/reports?from={m}&to={m}").get_data(as_text=True)
     assert "860,00" in page and "без назначение" in page            # the revenue still counts, and says why
 
+
+# ---------------------------------------------------------------------------------------- 2: invoiced months
+
+def test_2_an_invoiced_month_is_locked_for_staff_import_and_employer_and_the_annex_keeps_its_hours(lapp, staff):
+    import io
+    from decimal import Decimal
+
+    from openpyxl import load_workbook
+
+    from docautomate import lease_pay
+    from test_lease_ops import grid_form
+    from test_lease_pay import workdays
+    ns = seed(lapp)
+    aid, iid, first, a = invoiced(lapp, staff, ns, issue=False)              # approved, not yet issued
+    day = workdays(first, 1)[0]
+    locked = "е одобрена или издадена"
+    r = staff.post(f"/leasing/hours/{aid}", data={**grid_form(staff, day, regular="2", overtime="4"),
+                                                   "reason": "късна поправка"})
+    assert locked in r.get_data(as_text=True)                               # a reason no longer opens it
+    assert locked in a.post(f"/naem/chasove/{aid}", data=grid_form(a, day, regular="2", overtime="4")
+                            ).get_data(as_text=True)
+    wb = load_workbook(io.BytesIO(staff.get(f"/leasing/hours/template?client={ns.a}&m={ym(first)}").data))
+    wb.active.cell(row=4 + (day - first).days, column=5, value=2)
+    buf = io.BytesIO()
+    wb.save(buf)
+    page = staff.post("/leasing/hours/import", data={"client": str(ns.a), "m": ym(first), "reason": "късна поправка",
+                                                     "file": (io.BytesIO(buf.getvalue()), "chasove.xlsx")},
+                      content_type="multipart/form-data", follow_redirects=True).get_data(as_text=True)
+    assert locked in page
+    conn = db(lapp)
+    total = lambda: Decimal(conn.execute("SELECT sum(hours) FROM a3_hours WHERE assignment_id=?", (aid,)).fetchone()[0])  # noqa: E731
+    assert total() == Decimal("84")
+    # the annex is the invoice's: built from the hours frozen at approval, even if the table changes behind it
+    conn.execute("UPDATE a3_hours SET hours='1' WHERE assignment_id=?", (aid,))
+    conn.commit()
+    data = lease_pay.annex_data(conn, lease_pay.invoice_row(conn, iid))
+    assert sum((h for _w, _d, _t, h in data["cells"]), Decimal(0)) == Decimal("84") == Decimal(data["total"])
+    assert staff.get(f"/leasing/invoices/{iid}/annex.pdf").status_code == 200
+    conn.close()
+
+
+def test_2_a_month_with_only_a_pro_forma_stays_open_to_a_change_with_a_reason(lapp, staff):
+    from test_lease_ops import grid_form
+    from test_lease_pay import workdays
+    ns = seed(lapp)
+    aid, _iid, first, _a = invoiced(lapp, staff, ns, approve=False, issue=False)
+    day = workdays(first, 1)[0]
+    r = staff.post(f"/leasing/hours/{aid}", data={**grid_form(staff, day, regular="6", overtime="4"),
+                                                   "reason": "грешка в отчета"})
+    assert r.status_code == 302                                              # confirmed, not invoiced: reason enough
