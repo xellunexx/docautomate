@@ -17,8 +17,8 @@ Nothing blocked so far.
 ## Stage status
 
 - Stage 1 (portal): built, full suite 359 passed / 3 skipped, committed (5 commits, see `git log`).
-- Stage 2 (assignments and hours): not started.
-- Stage 3 (pay and invoices, incl. the L2 files `lease_calc.py`, `tests/test_lease_calc.py`, `docs/lease-calc.md`): not started.
+- Stage 2 (assignments and hours): built, full suite 378 passed / 3 skipped, committed (3 commits, see `git log`).
+- Stage 3 (pay and invoices, incl. the L2 files `lease_calc.py`, `tests/test_lease_calc.py`, `docs/lease-calc.md`): L2 files written and tested (23 passed); the Stage 3 pages are being wired.
 
 ## Rules this lane keeps
 

@@ -34,6 +34,33 @@ Also decided by this lane (reversible, listed as open questions in the report):
   the worker's own employer in the base (`candidate.employer_id`). The admin can change it on the
   confirmation form.
 
+Stage 2 decisions (this lane; reversible):
+
+- **Hours** are stored per assignment, day and hour type, in quarter hours at most, 24 per day at most. A
+  day is **locked** when the employer has confirmed the week or the month that holds it; the employer can no
+  longer change it, staff can only with a reason, which is written into the journal with the change. A
+  disputed period stays open; staff mark it resolved („Отвори отново“, reason required), and can unlock a
+  confirmed period the same way.
+- A week or a month is confirmed only after it has ended. The month deadline shown in the portal is the
+  setting „hours_confirm_days“ after the month (default 5 → 05.12 for November, mockup 6).
+- **Unconfirmed hours** count as accepted only when the setting is on, after the deadline, and only if the
+  month is not disputed (`lease_ops.month_accepted`, used by Stage 3).
+- **Notices** (spec 5.1): an assignment that ends inside „notice_days“ (30) without a pending extension; a
+  worker on a live assignment whose „Срок на пребиваване“ (`residence_until`) ends inside the window. The base
+  keeps no separate expiry date for the visa D or the work permit (only their issue dates), so the residence
+  date is the one watched — open question. Notices are on /leasing and in the menu badge; when a mailbox is
+  set up a daily job mails each one once (`a3_notice_sent`).
+- **Ratings**: one per finished (or terminated) leasing assignment, 1–5 + optional comment; the employer is
+  invited in the portal („Приключили – оценете работника“) and, with a mailbox, by one mail sent by the daily
+  job for assignments that ended inside the notice window (an old backlog is never mailed). Staff hide a
+  comment; the stars stay. The profile shows the hours worked on the rated assignment.
+- **Extension**: the employer asks („Удължи“, new end date), staff approve (the end date changes; refused if it
+  would overlap) or refuse with a reason. Staff can also extend directly.
+- **Excel**: the template (per employer and month) has one row per assignment and day inside it; the import
+  checks the whole file and writes nothing when any row is wrong (another employer's assignment, a date
+  outside the month, a bad number, over 24 h a day, a locked day without a reason). `openpyxl` was added to
+  read it (the only new dependency; `xlsxwriter` only writes).
+
 ## 2. Spec objects → tables
 
 | Spec object (section 6) | Table(s) | Notes |
@@ -166,18 +193,18 @@ document; this list replaces them. Stage = where it is built. Status is filled i
 
 | # | Spec | Requirement (short) | Stage | Status |
 |---|---|---|---|---|
-| A1 | 1 | Whole cycle: free workers shown to the client → worker's pay and client's invoice | 1–3 | partly — Stage 1: free workers shown, reserved, confirmed into an assignment |
+| A1 | 1 | Whole cycle: free workers shown to the client → worker's pay and client's invoice | 1–3 | partly — Stages 1–2: reserved → assignment → hours; pay and invoice in Stage 3 |
 | A2 | 1 | Worker and employer are both charged by the hour | 2–3 | |
 | A3 | 1 | Portal: after a signed contract the employer gets a link, browses profiles, reserves | 1 | done — `test_lease_portal.py` (link, code, catalogue, reserve) |
 | A4 | 1 | Client profile: who and when reserved, invoices, other relevant information | 1–3 | partly — client page: contracts, links, reservations; invoices in Stage 3 |
-| A5 | 1 | Operations: who works where and until when; pay, invoice, hours, documents, revenue and costs | 2–3 | |
+| A5 | 1 | Operations: who works where and until when; pay, invoice, hours, documents, revenue and costs | 2–3 | partly — who works where and until when, hours; pay, invoice, revenue in Stage 3 |
 | A6 | 1 | Worker data is not entered again; it comes from the current system | 1 | done — `lease_source.py` reads the base live; `test_a_new_worker_in_the_base_appears_in_leasing_at_once` |
-| A7 | 1 | Portal and operations share the data: confirmed reservation → assignment; hours → pay and invoice | 1–3 | partly — confirmed reservation → assignment (A2 row + `a3_assignment`); hours in Stage 2–3 |
+| A7 | 1 | Portal and operations share the data: confirmed reservation → assignment; hours → pay and invoice | 1–3 | partly — confirmed reservation → assignment; hours entered and confirmed; pay and invoice in Stage 3 |
 | A8 | 2 | Workers have no access in the first version | 1 | done — no worker login exists |
 | A9 | 2 | Администратор: sees everything; employers, contracts, links; approves reservations; hours; pay and invoices; reports and margin | 1–3 | partly — employers, contracts, links, approvals done; hours, pay, invoices, reports later |
-| A10 | 2 | Работодател: sees only the profiles allowed for its link and its own assignments, hours, invoices; filters, reserves, confirms hours, rates | 1–3 | partly — only the link's workers, filters, reserve; 404 for another employer's reservation |
+| A10 | 2 | Работодател: sees only the profiles allowed for its link and its own assignments, hours, invoices; filters, reserves, confirms hours, rates | 1–3 | partly — only the link's workers, own assignments, hours, ratings; 404 for another employer's ids |
 | A11 | 2 | User: as the administrator without reports/margin | 1–3 | partly — settings are super-only (`test_settings_drive_the_portal_text_and_only_the_super_user_edits_them`); reports in Stage 3 |
-| A12 | 2 | Every action (reservation, status change, hours change, invoice) is journaled: who, when, what | 1–3 | partly — clients, contracts, rates, links, profiles, reservations, settings journaled |
+| A12 | 2 | Every action (reservation, status change, hours change, invoice) is journaled: who, when, what | 1–3 | partly — reservations, assignments, extensions, hours (per day, with reasons), ratings, settings |
 | A13 | 3 | Current system = truth for personal data and documents; new = truth for assignments, hours, pay, invoices | 1 | done — personal data read from the base, never written (`test_lease_source.py`) |
 | A14 | 3 | Pulled: three names (Latin and Cyrillic), birth date, citizenship | 1 | done in code — the PC copy of the base has no citizenship and no gender filled (report) |
 | A15 | 3 | Pulled: documents status (visa D, work permit, ЕРПР) and validity dates | 1 | partly — documents stage and „валидни до“ (residence); visa D and permit dates not shown separately |
@@ -194,23 +221,23 @@ document; this list replaces them. Stage = where it is built. Status is filled i
 | A26 | 4.2 | Card fields: name, birth date (or age), profession, status, free from, previous employers in Bulgaria (only through SM), rating of each, video link, CV | 1 | partly — all fields built; ratings show „–“ until Stage 2 fills them |
 | A27 | 4.2 | Full profile: photo, experience, languages, assignment history with ratings | 1 | partly — photo, experience, languages, history; ratings with Stage 2 |
 | A28 | 4.3 | Five statuses with their visibility and reservability | 1 | done — `lease_status.derive`, `test_lease_status.py` |
-| A29 | 4.3 | Statuses change by themselves: expired reservation → free; start of assignment → at work; end → free | 1–2 | done — derived on every read (hold expiry, assignment start and end) |
+| A29 | 4.3 | Statuses change by themselves: expired reservation → free; start of assignment → at work; end → free | 1–2 | done — derived on every read (hold expiry, assignment start and end); `test_board_lists_and_calendars_assignments_with_derived_status` |
 | A30 | 4.4 | „Резервирай“: start date, weeks/months, note, working hours from–to | 1 | done — start date, weeks/months list, note, working hours |
 | A31 | 4.4 | Worker becomes „Резервиран до дата“ at once; hold 2 working days by default, set by the admin | 1 | done — „Резервиран/а до“ at once; hold setting, default 2 working days |
 | A32 | 4.4 | Admin is notified, confirms or refuses; confirmation → assignment | 1 | done — staff mail + badge; confirm (assignment) or refuse with reason |
 | A33 | 4.4 | Unconfirmed by the end of the hold → expires, worker free again | 1 | done — expiry derived; row marked on the next write |
 | A34 | 4.4 | Employer sees its reservations and their status | 1 | done — „Моите резервации“ tabs |
-| A35 | 4.5 | After every assignment the employer is invited to rate 1–5 with an optional comment | 2 | |
-| A36 | 4.5 | Average and individual ratings in the profile with the rating employer's name | 2 | |
-| A37 | 4.5 | Admin can hide an unsuitable comment | 2 | |
-| A38 | 5.1 | Assignment fields: worker, employer, site, position, start, end, pay rate, billing rate, status (Планирано, Активно, Приключило, Прекратено) | 2 | |
-| A39 | 5.1 | No two overlapping assignments of one worker: the save is refused | 2 | |
-| A40 | 5.1 | „Кой къде работи“: list and calendar, by worker and by employer | 2 | |
-| A41 | 5.1 | Notice 30 days before an assignment ends and before a visa or permit expires | 2 | |
-| A42 | 5.1 | Extension with a new end date, without re-entry | 2 | |
-| A43 | 5.2 | Hours per day: regular, overtime | 2 | |
-| A44 | 5.2 | Entry by the admin, Excel import (template per employer), the employer in the portal | 2 | |
-| A45 | 5.2 | Employer confirms weekly and monthly; confirmed is locked; only the admin changes it, with a reason in the journal | 2 | |
+| A35 | 4.5 | After every assignment the employer is invited to rate 1–5 with an optional comment | 2 | done — portal „Приключили – оценете работника“ + one invitation mail by the daily job |
+| A36 | 4.5 | Average and individual ratings in the profile with the rating employer's name | 2 | done — average and each rating in the profile, with the employer (generalised or by name, setting) |
+| A37 | 4.5 | Admin can hide an unsuitable comment | 2 | done — `/leasing/ratings` hide/show with reason, journaled; stars stay |
+| A38 | 5.1 | Assignment fields: worker, employer, site, position, start, end, pay rate, billing rate, status (Планирано, Активно, Приключило, Прекратено) | 2 | done — A2 row + a3 terms; status Планирано/Активно/Приключило/Прекратено derived from dates |
+| A39 | 5.1 | No two overlapping assignments of one worker: the save is refused | 2 | done — refused on confirmation, extension and the A2 form where leasing is on |
+| A40 | 5.1 | „Кой къде работи“: list and calendar, by worker and by employer | 2 | done — `/leasing/assignments` list + month calendar by worker or employer |
+| A41 | 5.1 | Notice 30 days before an assignment ends and before a visa or permit expires | 2 | partly — assignment end and residence date („Срок на пребиваване“); no separate visa/permit expiry in the base |
+| A42 | 5.1 | Extension with a new end date, without re-entry | 2 | done — staff „Удължи“ and the employer's request → approval |
+| A43 | 5.2 | Hours per day: regular, overtime | 2 | done — per day, four configurable hour types (regular, overtime, night, holiday) |
+| A44 | 5.2 | Entry by the admin, Excel import (template per employer), the employer in the portal | 2 | done — staff grid, Excel template + import (all or nothing), employer grid in the portal |
+| A45 | 5.2 | Employer confirms weekly and monthly; confirmed is locked; only the admin changes it, with a reason in the journal | 2 | done — week and month confirmation, lock, staff change with reason in the journal; dispute note |
 | A46 | 5.3 | Pay from hours and hourly rate | 3 | |
 | A47 | 5.3 | Contributions and tax from gross at the current rates, as settings | 3 | |
 | A48 | 5.3 | Deductions per worker: accommodation, transport, advances, other; monthly or once | 3 | |
@@ -240,3 +267,10 @@ a test; eight of the gates were broken on purpose one at a time and each break w
 Demo on a copy of the PC's `data-stafconsult` database: `demo-data/stage1/` (gitignored); differences from the
 mockups are listed in REPORT.md, „L1 report“.
 
+**Stage 2 — assignments and hours (2026-12-04).** Built: „Кой къде работи“ (list, month calendar by worker or
+employer), assignment page (terms, extension, termination, the employer's extension requests), hours per
+employer and month (staff grid, Excel template and import, week/month confirmation, lock, change with reason,
+dispute, reopen), ratings (portal, staff hide), notices on /leasing and the daily mail job, portal „Работници при
+нас“ and „Отработени часове“ (summary like mockup 6, employer day grid), the overlap rule on the A2 form where
+leasing is on. Seven Stage 2 gates broken on purpose one at a time; each caught by its test. Demo:
+`demo-data/stage2/`.
