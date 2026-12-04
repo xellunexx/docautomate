@@ -91,7 +91,7 @@ def pages(client, app):
             ("employment_history_edit", f"/workers/{cid}/history/1/edit"),
             ("assignment_edit", f"/workers/{cid}/assignments/new"), ("assignment_edit", "/assignments/1/edit"),
             ("assignment_board", "/assignments"),
-            ("schedule", f"/schedule/{cid}/card"), ("board", "/board"), ("reports", "/reports"),
+            ("schedule", f"/schedule/{cid}/card"), ("board", "/board"), ("reports", "/reports"), ("insurance", "/insurance"),
             ("cases", "/cases"), ("case_edit", f"/cases/{case_id}/edit"), ("case_edit", "/cases/new"),
             ("case_view", f"/cases/{case_id}"), ("templates", "/templates"), ("placeholders", "/placeholders"),
             ("agency", "/agency"), ("case_types", "/case-types"), ("countries", "/countries"),

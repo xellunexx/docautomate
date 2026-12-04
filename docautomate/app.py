@@ -20,6 +20,7 @@ from . import db as dbm
 from . import ai_text, airtable_files, airtable_sync, auth, case_pipeline, dashboard, forms, mailer, mrz, pipeline, portal, profiles, render
 from . import schedule as sched
 from . import help as help_
+from . import insurance
 from .grammar import parse_date
 from .context import LIST_FIELDS, PLACEHOLDERS, build_context, flatten, missing_fields, text_missing
 from .db import get_db
@@ -68,6 +69,7 @@ def create_app(data_dir: Path | None = None, testing: bool = False) -> Flask:
     dashboard.register(app)
     help_.register(app)   # Помощ: panel, tour, „Какво е това?“, search, /help
     profiles.register(app)  # a2: worker profile pages and the employment chain
+    insurance.register(app)  # Застраховки (Стаф Консултинг only; the operator presses „Изпрати“)
     _register(app)
     if not testing and not os.environ.get("DOCAUTOMATE_NO_MAILER"):
         mailer.start_scheduler(app, lambda: dbm.connect(Path(app.config["DATABASE"])))
