@@ -184,10 +184,7 @@ def payroll_xlsx(conn, pr: dict) -> bytes:
 # ---------------------------------------------------------------- invoices
 
 def _contract_rates(conn, contract_id) -> dict:
-    if not contract_id:
-        return {}
-    return {(r["position"], r["hour_type"] or "regular"): r["rate"] for r in conn.execute(
-        "SELECT position, hour_type, rate FROM a3_contract_rate WHERE contract_id=?", (contract_id,))}
+    return lease_db.contract_rates(conn, contract_id)
 
 
 def invoice_input(conn, client_id: int, ym: str, today: date) -> tuple[list, list, list[str]]:
@@ -204,11 +201,12 @@ def invoice_input(conn, client_id: int, ym: str, today: date) -> tuple[list, lis
         for (aid, _d, t), h in hrs.items():
             if aid == a["id"] and h:
                 per.setdefault(t, []).append(h)
-        regular = a["bill_rate"] or rates.get((a["position_title"], "regular"), "")
+        pos = lease_db.position_key(a["position_title"])
+        regular = a["bill_rate"] or rates.get((pos, "regular"), "")
         for t in [x["key"] for x in lease_db.hour_types(conn)] + sorted(set(per) - set(coefs)):
             if t not in per:
                 continue
-            agreed = regular if t == "regular" else rates.get((a["position_title"], t), "")
+            agreed = regular if t == "regular" else rates.get((pos, t), "")
             if not agreed and not regular:
                 problems.append(f"{a['name']}: няма ставка за фактуриране ({a['position_title'] or 'без длъжност'})")
                 continue

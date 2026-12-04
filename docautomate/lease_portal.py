@@ -127,9 +127,10 @@ def _headers(resp):
 
 @bp.context_processor
 def _portal_help():
-    """Review #7: the portal's help data carries only the portal's own menu entries."""
+    """On every portal page: the help data holds only the portal's own menu entries (review #7); money is shown with
+    lease_db.fmt_eur, never through float (review #8)."""
     from . import lease_help
-    return {"portal_help_layout": lease_help.PORTAL_LAYOUT}
+    return {"portal_help_layout": lease_help.PORTAL_LAYOUT, "fmt_eur": lease_db.fmt_eur}
 
 
 @bp.context_processor
@@ -282,10 +283,8 @@ def _visible(db, today: date, ids=None) -> dict:
 
 def _price(db, profession: str):
     """The contract's regular billing rate for this position (what the employer pays per hour, without VAT)."""
-    row = db.execute("SELECT rate FROM a3_contract_rate WHERE contract_id=? AND hour_type IN ('', 'regular')"
-                     " AND lower(trim(position))=lower(trim(?)) ORDER BY hour_type LIMIT 1",
-                     (g.portal["contract_id"], profession)).fetchone()
-    return lease_db.money(row["rate"]) if row else None
+    rate = lease_db.contract_rates(db, g.portal["contract_id"]).get((lease_db.position_key(profession), "regular"))
+    return lease_db.money(rate) if rate else None
 
 
 STATUS_FILTERS = [("", "Всички"), ("free", "Свободни"), ("soon", "Свободни до {n} дни"),

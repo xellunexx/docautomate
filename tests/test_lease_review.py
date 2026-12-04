@@ -249,3 +249,86 @@ def _code_page(app, ns):
     fresh.get(f"/naem/l/{ns.tb}")
     return fresh.get("/naem/kod").get_data(as_text=True)
 
+
+# ---------------------------------------------------------------------------------------- 8, 9, 10, 12, 15: small
+
+def test_8_amounts_are_shown_rounded_half_up_and_the_portal_price_never_goes_through_float(lapp):
+    from decimal import Decimal
+
+    from docautomate import lease_db
+    assert lease_db.fmt_eur(Decimal("2.665")) == "2,67" and lease_db.fmt_eur("1234.565") == "1 234,57"
+    ns = seed(lapp)
+    conn = db(lapp)
+    conn.execute("UPDATE a3_contract_rate SET rate='2.665' WHERE contract_id=?", (ns.ca,))
+    conn.commit()
+    conn.close()
+    page = portal(lapp, ns.ta).get(f"/naem/rabotnik/{ns.ramesh}").get_data(as_text=True)
+    assert "2,67 евро/час без ДДС" in page
+
+
+def test_9_the_portal_security_settings_stay_inside_safe_bounds(lapp, staff):
+    from docautomate import lease_db
+    from test_lease_portal import settings_form
+    seed(lapp)
+    for key, bad, words in [("code_attempts", "0", "от 3 до 10"), ("code_attempts", "1000", "от 3 до 10"),
+                            ("codes_per_hour", "0", "от 1 до 20"), ("code_minutes", "1", "от 5 до 60"),
+                            ("device_days", "999", "от 1 до 180")]:
+        page = staff.post("/leasing/settings", data=settings_form(**{key: bad})).get_data(as_text=True)
+        assert words in page, key
+    conn = db(lapp)
+    assert lease_db.int_setting(conn, "code_attempts") == 5                  # nothing was saved
+    lease_db.set_setting(conn, "codes_per_hour", "0")                       # a value written before the bounds
+    assert lease_db.int_setting(conn, "codes_per_hour") == 1                 # is read inside them
+    conn.close()
+
+
+def test_10_a_new_contact_email_ends_the_links_open_sessions(lapp, staff):
+    ns = seed(lapp)
+    a = portal(lapp, ns.ta)
+    assert a.get("/naem/").status_code == 200
+    until = (TODAY + timedelta(days=365)).strftime("%d.%m.%Y")
+    staff.post(f"/leasing/links/{ns.la}", data={"visibility": "all", "contact_email": "a@example.com", "valid_until": until})
+    assert a.get("/naem/").status_code == 200                                # same address: the session stays
+    staff.post(f"/leasing/links/{ns.la}", data={"visibility": "all", "contact_email": "new@example.com",
+                                                "valid_until": until})
+    assert a.get("/naem/").status_code == 403                                # confirmed with the old address: ended
+    conn = db(lapp)
+    assert conn.execute("SELECT count(*) FROM a3_portal_session WHERE link_id=?", (ns.la,)).fetchone()[0] == 0
+    conn.close()
+
+
+def test_12_contract_rates_match_the_position_whatever_its_case_and_spaces(lapp, staff):
+    from docautomate import lease_admin
+    ns = seed(lapp)
+    rates(lapp)
+    conn = db(lapp)
+    conn.execute("DELETE FROM a3_contract_rate WHERE contract_id=?", (ns.ca,))
+    conn.executemany("INSERT INTO a3_contract_rate (contract_id, position, hour_type, rate) VALUES (?,?,?,?)",
+                     [(ns.ca, " готвач ", "", "10.00"), (ns.ca, "ГОТВАЧ", "overtime", "16.00")])
+    conn.commit()
+    aid, first, _last = month_of_work(lapp, ns, bill="")                     # the billing rate comes from the contract
+    conn.execute("UPDATE a3_assignment SET contract_id=? WHERE assignment_id=?", (ns.ca, aid))
+    conn.commit()
+    assert staff.post("/leasing/invoices/new", data={"client": str(ns.a), "m": ym(first)}).status_code == 302
+    assert [tuple(r) for r in conn.execute("SELECT hour_type, rate, fallback FROM a3_invoice_line ORDER BY id")] == [
+        ("regular", "10.00", 0), ("overtime", "16.00", 0)]
+    with lapp.app_context():
+        assert lease_admin._contract_rate(conn, ns.ca, "Готвач") == "10.00"
+    assert "10,00 евро/час без ДДС" in portal(lapp, ns.ta).get(f"/naem/rabotnik/{ns.ramesh}").get_data(as_text=True)
+    conn.close()
+
+
+def test_15_invoice_lines_payments_and_deductions_are_indexed_by_their_parent(lapp):
+    conn = db(lapp)
+    names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+    conn.close()
+    assert {"ix_a3_invoice_line_invoice", "ix_a3_payment_invoice", "ix_a3_deduction_candidate"} <= names
+
+
+def test_12_a_contract_cannot_hold_two_rates_for_the_same_position_spelled_differently(lapp, staff):
+    ns = seed(lapp)
+    page = staff.post(f"/leasing/contracts/{ns.ca}", data={
+        "number": "Д-1", "status": "draft", "signed_date": "", "payment_term_days": "", "notes": "",
+        "rate_position": ["Главен готвач", "главен  готвач "], "rate_type": ["", ""],
+        "rate_value": ["12.00", "14.00"]}).get_data(as_text=True)
+    assert "въведена два пъти" in page                                       # one key for entry and for lookup

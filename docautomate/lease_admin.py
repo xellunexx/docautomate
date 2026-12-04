@@ -176,7 +176,7 @@ def _rate_rows(form) -> tuple[list[dict], list[str]]:
         if amount is None or amount < 0:
             errors.append(f"Ставки, ред {i}: ставката трябва да е положително число")
             continue
-        key = (p.lower(), t)
+        key = (lease_db.position_key(p), t or "regular")   # review #12: the same key the rate lookups use
         if key in seen:
             errors.append(f"Ставки, ред {i}: „{p}“ е въведена два пъти за същия вид час")
             continue
@@ -350,6 +350,9 @@ def link(lid):
         if not errors:
             db.execute("UPDATE a3_link SET visibility=?, contact_email=?, valid_until=?,"
                        " updated_at=datetime('now','localtime') WHERE id=?", (vis, email, valid_until, lid))
+            if email != (row["contact_email"] or ""):
+                # review #10: the devices were confirmed with the old address; the new one confirms with a new code
+                db.execute("DELETE FROM a3_portal_session WHERE link_id=?", (lid,))
             _changes(db, "a3_link", lid, label, dict(row), {"visibility": vis, "contact_email": email,
                                                             "valid_until": valid_until})
             if new_profs != profs:
@@ -578,12 +581,7 @@ def _employer_of_record(db, w) -> int | None:
 
 
 def _contract_rate(db, contract_id, position: str):
-    if not contract_id:
-        return None
-    row = db.execute("SELECT rate FROM a3_contract_rate WHERE contract_id=? AND hour_type IN ('', 'regular')"
-                     " AND lower(trim(position))=lower(trim(?)) ORDER BY hour_type LIMIT 1",
-                     (contract_id, position)).fetchone()
-    return row["rate"] if row else None
+    return lease_db.contract_rates(db, contract_id).get((lease_db.position_key(position), "regular"))
 
 
 @bp.route("/reservations/<int:rid>", methods=["GET", "POST"])
@@ -675,6 +673,10 @@ def settings():
             if kind == "int":
                 if not raw.isdigit():
                     errors.append(f"{label}: цяло число")
+                    continue
+                if key in lease_db.SETTING_BOUNDS and not (
+                        lease_db.SETTING_BOUNDS[key][0] <= int(raw) <= lease_db.SETTING_BOUNDS[key][1]):
+                    errors.append(f"{label}: от {lease_db.SETTING_BOUNDS[key][0]} до {lease_db.SETTING_BOUNDS[key][1]}")
                     continue
             elif kind == "money" and raw:
                 try:

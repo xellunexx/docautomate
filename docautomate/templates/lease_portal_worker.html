@@ -45,7 +45,7 @@
       <input type="hidden" name="worker" value="{{ w.id }}">
       <input type="hidden" name="back" value="{{ url_for('lease_portal.worker', cid=w.id) }}">
       {% include '_lease_portal_reserve_fields.html' %}
-      <div class="lp-price"><span>Цена по договора</span><strong>{% if price is not none %}{{ ('%.2f'|format(price))|replace('.', ',') }} евро/час без ДДС{% else %}по договора{% endif %}</strong></div>
+      <div class="lp-price"><span>Цена по договора</span><strong>{% if price is not none %}{{ fmt_eur(price) }} евро/час без ДДС{% else %}по договора{% endif %}</strong></div>
       <button class="btn primary lp-full" data-help="p-reserve" title="Пази работника за вас, докато резервацията бъде потвърдена">Резервирай</button>
     </form>
     <p class="muted small">{% if w.preliminary %}Работникът още подготвя документите си. Резервацията се потвърждава като назначение от деня на пристигане.{% else %}Работникът се пази за вас {{ hold_days }} работни дни. {{ P.brand }} потвърждава резервацията и тя става назначение.{% endif %}</p>

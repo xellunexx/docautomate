@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import os
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 SCHEMA = """
 -- a3: leasing settings, edited by the super user on /leasing/settings (key -> text value)
@@ -308,6 +308,13 @@ CREATE TABLE IF NOT EXISTS a3_invoice_hours (
     hours TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_a3_invoice_hours_invoice ON a3_invoice_hours(invoice_id);
+
+-- review #15: an invoice's lines and payments and a worker's deductions are read by their parent; the trigger of
+-- review #1 looks lines up by assignment
+CREATE INDEX IF NOT EXISTS ix_a3_invoice_line_invoice ON a3_invoice_line(invoice_id);
+CREATE INDEX IF NOT EXISTS ix_a3_invoice_line_assignment ON a3_invoice_line(assignment_id);
+CREATE INDEX IF NOT EXISTS ix_a3_payment_invoice ON a3_payment(invoice_id);
+CREATE INDEX IF NOT EXISTS ix_a3_deduction_candidate ON a3_deduction(candidate_id);
 """
 
 # Hour types: key, label. Coefficients are settings (empty until the accountant gives them; spec 5.2, mockup 6).
@@ -368,12 +375,12 @@ SETTINGS = [
     ("invoice_next_number", "Следващ номер на фактура", "int", "1",
      "Само ако номерата са от програмата: номерът на следващата фактура (10 цифри с водещи нули)"),
     ("code_minutes", "Код за потвърждение – валиден (минути)", "int", "10",
-     "Колко минути важи кодът, изпратен на работодателя при първо отваряне на линка"),
-    ("code_attempts", "Код за потвърждение – опити", "int", "5", "Колко грешни опита се допускат за един код"),
+     "Колко минути важи кодът, изпратен на работодателя при първо отваряне на линка (от 5 до 60)"),
+    ("code_attempts", "Код за потвърждение – опити", "int", "5", "Колко грешни опита се допускат за един код (от 3 до 10)"),
     ("codes_per_hour", "Кодове на час за един линк", "int", "5",
-     "Колко кода може да се поискат за един линк за един час. Пази от налучкване"),
+     "Колко кода може да се поискат за един линк за един час. Пази от налучкване (от 1 до 20)"),
     ("device_days", "Помни потвърденото устройство (дни)", "int", "30",
-     "След толкова дни работодателят пак потвърждава имейла си с код на това устройство"),
+     "След толкова дни работодателят пак потвърждава имейла си с код на това устройство (от 1 до 180)"),
     ("portal_name", "Име в портала", "text", "",
      "Името на фирмата горе в портала и в писмата до работодателите. Празно = името на програмата"),
 ]
@@ -424,11 +431,36 @@ def settings(conn) -> dict:
     return out
 
 
+def position_key(name) -> str:
+    """A position as contract rates are matched (review #12): spaces trimmed and collapsed, any case – Cyrillic
+    included (SQLite's lower() folds only ASCII, so the match is made here)."""
+    return " ".join((name or "").split()).casefold()
+
+
+def contract_rates(conn, contract_id) -> dict:
+    """{(position_key, hour type): rate} of a contract; the empty hour type is „regular“; the first row wins."""
+    out: dict = {}
+    if contract_id:
+        for r in conn.execute("SELECT position, hour_type, rate FROM a3_contract_rate WHERE contract_id=? ORDER BY id",
+                              (contract_id,)):
+            out.setdefault((position_key(r["position"]), r["hour_type"] or "regular"), r["rate"])
+    return out
+
+
+# review #9: the portal's security settings stay inside these (lowest, highest): 0 attempts would lock every
+# employer out, 1000 would remove the guess limit
+SETTING_BOUNDS = {"code_minutes": (5, 60), "code_attempts": (3, 10), "codes_per_hour": (1, 20), "device_days": (1, 180)}
+
+
 def int_setting(conn, key: str) -> int:
     try:
-        return int(setting(conn, key))
+        value = int(setting(conn, key))
     except ValueError:
-        return int(DEFAULTS[key])
+        value = int(DEFAULTS[key])
+    if key in SETTING_BOUNDS:                  # a value saved before the bounds is read inside them
+        lo, hi = SETTING_BOUNDS[key]
+        value = max(lo, min(hi, value))
+    return value
 
 
 def set_setting(conn, key: str, value: str, who: str = "") -> None:
@@ -494,7 +526,7 @@ def fmt_eur(value) -> str:
     d = value if isinstance(value, Decimal) else money(value)
     if d is None:
         return ""
-    q = d.quantize(Decimal("0.01"))
+    q = d.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)   # review #8: as every stored amount is rounded
     sign = "-" if q < 0 else ""
     whole, frac = f"{abs(q):.2f}".split(".")
     groups = []
