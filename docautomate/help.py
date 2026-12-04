@@ -20,8 +20,17 @@ PAGES: dict[str, dict] = {}
 ENDPOINTS: dict[str, str] = {}
 
 
-def C(key: str, label: str, text: str, super_only: bool = False) -> dict:
-    return {"key": key, "label": label, "text": text, "super": super_only}
+def C(key: str, label: str, text: str, super_only: bool = False, instance: str = "") -> dict:
+    """One help entry. `instance`: shown only in that instance (portal.instance_key()), e.g. a Стаф
+    Мениджмънт-only control; empty = every instance."""
+    return {"key": key, "label": label, "text": text, "super": super_only, "instance": instance}
+
+
+def _in_instance(c: dict) -> bool:
+    if not c.get("instance"):
+        return True
+    from .portal import instance_key
+    return c["instance"] == instance_key()
 
 
 def fields(form: list, skip: tuple = (), extra: dict | None = None) -> list[dict]:
@@ -55,7 +64,7 @@ def for_user(pid: str, is_super: bool) -> dict | None:
     if p is None:
         return None
     return {**{k: v for k, v in p.items() if k != "templates"},
-            "controls": [c for c in p["controls"] if is_super or not c["super"]]}
+            "controls": [c for c in p["controls"] if (is_super or not c["super"]) and _in_instance(c)]}
 
 
 # ---------------------------------------------------------------------------------------- menu (every page)
@@ -418,6 +427,16 @@ SCHED_HELP = {
 }
 
 
+def apostille_help() -> dict:
+    """„Дата апостил“: Стаф Мениджмънт only, so Staff Consulting never sees it."""
+    from . import schedule as sched
+    return C("apostille-date", dict(sched.SM_DATE_FIELDS)["apostille_date"],
+             "Денят, в който документите на работника са подадени за апостил. Попълва се сама с днешната дата, "
+             "когато статусът стане „Подаден за апостил“ (от таблицата, от профила, със „Следваща стъпка“ или "
+             "когато етапът на случая стане „Подаден за апостил“). Вече попълнена дата не се сменя – поправя се на "
+             "ръка. Формат дд.мм.гггг. Датата не сменя статуса.", instance=sched.SM_INSTANCE)
+
+
 def sched_fields() -> list[dict]:
     from . import schedule as sched
     out = []
@@ -501,6 +520,7 @@ page("candidate", "Профил на работник", templates=("candidate.ht
          C("s-assigned", "Отговорник (Assigned)", "Колегата, който води работника. Само активни потребители; "
            "неактивен отговорник остава отбелязан, докато не изберете друг."),
          *sched_fields(),
+         apostille_help(),
          C("s-save", "Запиши графика", "Записва статуса, отговорника, контакта, входящия номер и датите. Статусът "
            "се сменя веднага, без проверките на „Следваща стъпка“ и без документи."),
          C("addinfo", "Изчислени данни (Addition info)", "Изчислените автоматично данни: кога е създаден, последна "
@@ -693,6 +713,7 @@ page("schedule", "Справки (График)", templates=("schedule.html", "_
            "кои етапи минава работникът."),
          C("g-assigned", "Отговорник (клетка)", "Колегата, който води работника. Записва се веднага."),
          *sched_fields(),
+         apostille_help(),
          C("new", "+ Нов работник", "Отваря празен профил за нов работник."),
          C("card-file", "Снимка или файл в картата", "Отваря файла в нов раздел."),
          C("card-open", "Отвори профила", "Отваря целия профил на работника."),

@@ -27,6 +27,8 @@
     </select></td>
 {%- elif kind == 'text' -%}
     <td data-col="{{ key }}"><input class="cell" data-field="{{ key }}" value="{{ r[key] or '' }}" aria-label="{{ label }}" data-help="s:{{ key }}" title="{{ label }} – записва се веднага след промяна"></td>
+{%- elif kind == 'date' and key == 'apostille_date' -%}
+    <td data-col="{{ key }}"><input class="cell date" data-field="{{ key }}" value="{{ r[key]|bgdate }}" placeholder="дд.мм.гггг" aria-label="{{ label }}" data-help="apostille-date" title="{{ label }} (дд.мм.гггг) – записва се веднага. Попълва се сама с днешната дата, когато статусът стане „Подаден за апостил“; вече попълнена дата не се сменя"></td>
 {%- elif kind == 'date' -%}
     <td data-col="{{ key }}" class="{{ 'appcol' if key in app_only }}"><input class="cell date" data-field="{{ key }}" value="{{ r[key]|bgdate }}" placeholder="дд.мм.гггг" aria-label="{{ label }}" data-help="s:{{ key }}" title="{{ label }} (дд.мм.гггг) – записва се веднага"></td>
 {%- elif kind == 'days' -%}

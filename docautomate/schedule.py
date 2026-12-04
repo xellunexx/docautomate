@@ -14,10 +14,20 @@ STATUSES = (
 EXTRA_STATUSES = ("Отказ", "Уволнен", "Избягал")
 ALL_STATUSES = STATUSES + EXTRA_STATUSES
 
+# Стаф Мениджмънт (the instance with DOCAUTOMATE_PORTAL_KEY=stafconsult): the leased worker's documents are
+# apostilled, so its workers get „Подаден за апостил“ right after „Нов“ and the date column „Дата апостил“.
+# Staff Consulting keeps the lists above unchanged. The helpers below give the lists of the running instance.
+SM_INSTANCE = "stafconsult"
+APOSTILLE_STATUS = "Подаден за апостил"
+LEGALISATION_STATUS = "Изпратен легализация"
+SM_DATE_FIELDS = (("apostille_date", "Дата апостил"),)
+
 # задание раздел 07: (orange after more than N days, red after more than M days)
 THRESHOLDS = {
     "Нов": (14, 21),
     "Изпратен легализация": (7, 14),
+    # operator decision: the same expectation as legalisation until a different service level is given
+    "Подаден за апостил": (7, 14),
     "Готови документи": (7, 14),
     "Подаден Миграция": (40, 60),
     "Подаден АЗ": (14, 20),
@@ -82,6 +92,46 @@ GRID_COLUMNS = (
     ("residence_until", "Срок на пребиваване", "date", ""),
 )
 # columns that exist only in the program (not in the client's Airtable): the „Addition info“ shortcut
+
+
+def sm_instance() -> bool:
+    """True in the Стаф Мениджмънт instance."""
+    from .portal import instance_key
+    return instance_key() == SM_INSTANCE
+
+
+def main_statuses() -> tuple:
+    """The working statuses of the running instance, in order (SM: „Подаден за апостил“ after „Нов“, then
+    from „Изпратен легализация“ on)."""
+    if not sm_instance():
+        return STATUSES
+    return (STATUSES[0], APOSTILLE_STATUS) + STATUSES[STATUSES.index(LEGALISATION_STATUS):]
+
+
+def worker_statuses() -> tuple:
+    """Every status a worker can be set to in the running instance (main statuses plus the old extra ones)."""
+    return main_statuses() + EXTRA_STATUSES
+
+
+def date_fields() -> tuple:
+    """The editable date columns of the running instance (SM adds „Дата апостил“)."""
+    return DATE_FIELDS + (SM_DATE_FIELDS if sm_instance() else ())
+
+
+def grid_columns() -> tuple:
+    """The Справки columns of the running instance. SM: „Дата апостил“ right after the passport number (or
+    right after „Статус“ when the grid has no passport column)."""
+    if not sm_instance():
+        return GRID_COLUMNS
+    after = "passport_no" if any(c[0] == "passport_no" for c in GRID_COLUMNS) else "status"
+    out = []
+    for col in GRID_COLUMNS:
+        out.append(col)
+        if col[0] == after:
+            out += [(k, label, "date", "") for k, label in SM_DATE_FIELDS]
+    return tuple(out)
+
+
 APP_ONLY = frozenset({"visa_date", "arrival_date", "migration_reg_date", "lk_submit_date", "lk_pickup_date",
                       "days", "delay", "res"})
 
@@ -219,7 +269,8 @@ AT_PALETTE = {
     "blueLight1": "#9cc7ff", "orangeLight1": "#ffa981", "redBright": "#f82b60",
 }
 STATUS_COLOR = {
-    "Нов": "yellowLight2", "Изпратен легализация": "blueLight2", "Готови документи": "tealLight2",
+    "Нов": "yellowLight2", "Изпратен легализация": "blueLight2", "Подаден за апостил": "pinkLight2",
+    "Готови документи": "tealLight2",
     "Подаден Миграция": "cyanLight2", "Подаден АЗ": "blueLight2", "Получено разрешение": "orangeLight1",
     "Интервю за виза": "orangeLight2", "Преминал интервю": "redLight2", "Получена виза": "grayLight2",
     "Пристигане България": "purpleLight2", "Работещ": "greenLight2", "Отказ": "redBright",

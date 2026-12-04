@@ -428,8 +428,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                                ocr=mrz.ocr_available(), attach_groups=dbm.WORKER_ATTACHMENTS,
                                files=_attachments("worker", cid) if cid else {}, **_worker_choices(),
                                info=sched.addition_info(row) if row else None,
-                               statuses=sched.ALL_STATUSES, sched_text=sched.TEXT_FIELDS,
-                               sched_dates=sched.DATE_FIELDS,
+                               statuses=sched.worker_statuses(), sched_text=sched.TEXT_FIELDS,
+                               sched_dates=sched.DATE_FIELDS, sm_dates=dict(sched.date_fields()[len(sched.DATE_FIELDS):]),
                                history=d.execute("SELECT * FROM status_history WHERE candidate_id=?"
                                                  " ORDER BY id DESC", (cid or 0,)).fetchall(),
                                plan=worker_doc_plan(cid) if row else None,
@@ -438,7 +438,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                                step=worker_step(cid) if row else None, run=_pop_run(cid))
 
     # ------------------------------------------------------------ Справки (График)
-    sort_fields = {k for k, _ in sched.DATE_FIELDS} | {"created_at"}
+    sort_fields = {k for k, _ in sched.DATE_FIELDS + sched.SM_DATE_FIELDS} | {"created_at"}
 
     def _schedule_rows(d):
         """Filtered, sorted, grouped rows for the grid and its exports."""
@@ -487,7 +487,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         groups = []
         if group in group_keys:
             col = group_keys[group]
-            order = {s: i for i, s in enumerate(sched.ALL_STATUSES)} if group == "status" else None
+            order = {s: i for i, s in enumerate(sched.worker_statuses())} if group == "status" else None
             def gkey(x):
                 v = x["r"][col] or ""
                 return (order.get(v, 99), v) if order else (v == "", v)
@@ -516,11 +516,11 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             f_emps=f_emps, f_visa=f_visa, f_status=f_status, f_delay=f_delay, f_assigned=f_assigned,
             users=auth.active_users({x["r"]["assigned_user_id"] for x in rows}),
             employers=d.execute("SELECT id, name FROM employer ORDER BY name").fetchall(),
-            statuses=sched.ALL_STATUSES, main_statuses=sched.STATUSES, date_fields=sched.DATE_FIELDS,
-            chip_colors={"status": {v: sched.chip_color(v, "status") for v in sched.ALL_STATUSES},
+            statuses=sched.worker_statuses(), main_statuses=sched.main_statuses(), date_fields=sched.date_fields(),
+            chip_colors={"status": {v: sched.chip_color(v, "status") for v in sched.worker_statuses()},
                          "visa": {v: sched.chip_color(v, "visa") for v in dbm.VISA_TYPES}},
             attach_groups=dbm.WORKER_ATTACHMENTS, files=_worker_files(d),
-            visa_types=dbm.VISA_TYPES, grid_cols=sched.GRID_COLUMNS, app_only=sched.APP_ONLY,
+            visa_types=dbm.VISA_TYPES, grid_cols=sched.grid_columns(), app_only=sched.APP_ONLY,
             sync_on=airtable_sync.enabled(), sync_conflicts=airtable_sync.pending_conflicts(d),
             last_sync=airtable_sync.last_sync(d))
 
@@ -573,7 +573,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         """The export columns: the grid's columns in the grid's order (schedule.GRID_COLUMNS), without the
         ones hidden on the page (?hide=…, sent by the export links)."""
         hidden = set(request.args.getlist("hide")) - {"name_cyr"}
-        return [("ref_no", "№", "plain")] + [(k, label, kind) for k, label, kind, _ in sched.GRID_COLUMNS
+        return [("ref_no", "№", "plain")] + [(k, label, kind) for k, label, kind, _ in sched.grid_columns()
                                               if k not in hidden]
 
     def _grid_value(x, key, kind, files):
@@ -708,15 +708,20 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         d = get_db()
         by = auth.username() if by is None else by
         row = _one("SELECT * FROM candidate WHERE id=?", cid)
-        if new_status not in sched.ALL_STATUSES:
-            raise ValueError("невалиден статус")
+        # unchanged first: the worker-page form always posts the current status, which may be an old value
+        # that is not in the list – the rest of the form must still save
         if new_status == row["status"]:
             return False
+        if new_status not in sched.worker_statuses():
+            raise ValueError("невалиден статус")
         d.execute("UPDATE candidate SET status=?, status_changed_at=datetime('now','localtime'),"
                   " updated_at=datetime('now','localtime') WHERE id=?", (new_status, cid))
         d.execute("INSERT INTO status_history (candidate_id, old_status, new_status, changed_by) VALUES (?,?,?,?)",
                   (cid, row["status"], new_status, by))
         auth.log("update", "candidate", cid, auth.record_label("candidate", row), "status", row["status"], new_status)
+        if new_status == sched.APOSTILLE_STATUS:
+            from .apostille import fill_date
+            fill_date(d, cid, by)
         d.commit()
         return True
 
@@ -744,6 +749,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         _one("SELECT id FROM candidate WHERE id=?", cid)
         data = request.get_json(silent=True) or request.form.to_dict()
         values, errors = {}, {}
+        date_labels = dict(sched.date_fields())     # SM also accepts „Дата апостил“
         if "assigned_user_id" in data:
             current_assigned = get_db().execute("SELECT assigned_user_id FROM candidate WHERE id=?",
                                                 (cid,)).fetchone()[0]
@@ -763,11 +769,11 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                     values["visa_type"] = str(v).strip()
                 else:
                     errors["visa_type"] = "Тип виза: невалиден избор"
-            elif k in EDITABLE_DATES:
+            elif k in date_labels:
                 try:
                     values[k] = parse_date(str(v).strip())
                 except ValueError as exc:
-                    errors[k] = f"{sched.EDITABLE[k]}: {exc}"
+                    errors[k] = f"{date_labels[k]}: {exc}"
         if "status" in data and not errors:
             try:
                 set_status(cid, str(data["status"]).strip())
@@ -780,13 +786,13 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         row = get_db().execute("SELECT * FROM candidate WHERE id=?", (cid,)).fetchone()
         info = sched.addition_info(row)
         if request.is_json:
-            reported = ((set(values) | (set(data) & (EDITABLE_TEXT | EDITABLE_DATES | {"status", "visa_type"})))
+            reported = ((set(values) | (set(data) & (EDITABLE_TEXT | set(date_labels) | {"status", "visa_type"})))
                         - {"assigned_user_id"})
             return jsonify(ok=not errors, errors=errors, status=row["status"], delay=info["delay"],
                            assigned_user_id=row["assigned_user_id"],
                            days_in_status=info["days_in_status"], residence_days=info["residence_days"],
                            residence_band=info["residence_band"],
-                           values={k: (_iso_to_bg(row[k]) if k in EDITABLE_DATES else row[k]) for k in reported}), \
+                           values={k: (_iso_to_bg(row[k]) if k in date_labels else row[k]) for k in reported}), \
                 (200 if not errors else 422)
         for e in errors.values():
             flash(e, "error")

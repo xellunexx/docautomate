@@ -27,7 +27,7 @@ def _filters():
 def _choices():
     d = get_db()
     return {"employers": d.execute("SELECT id, name FROM employer ORDER BY name").fetchall(),
-            "statuses": sched.ALL_STATUSES, "users": auth.active_users(), "event_kinds": reports.EVENTS,
+            "statuses": sched.worker_statuses(), "users": auth.active_users(), "event_kinds": reports.EVENTS,
             "MONTHS_BG": MONTHS_BG, "DAYS_BG": DAYS_BG}
 
 
@@ -76,10 +76,11 @@ def register(app):
     def board():
         """Изглед по статуси: a column per status, cards with number, employer, Assigned and delay colour."""
         rows = reports.workers(get_db(), _filters())
-        cols = {s: [] for s in sched.ALL_STATUSES}
+        cols = {s: [] for s in sched.worker_statuses()}
         for r in rows:
             cols.setdefault(r["status"], []).append({"r": r, **sched.addition_info(r)})
-        cols = {s: v for s, v in cols.items() if v or s in sched.STATUSES}
+        main = sched.main_statuses()
+        cols = {s: v for s, v in cols.items() if v or s in main}
         return render_template("board.html", cols=cols, f=_filters(), **_choices())
 
     @app.get("/reports")

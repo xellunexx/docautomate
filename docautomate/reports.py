@@ -96,10 +96,11 @@ def permits(rows, start: date, end: date, today: date | None = None) -> dict:
 
 
 def by_status(rows) -> list[tuple[str, int]]:
-    counts = {s: 0 for s in sched.ALL_STATUSES}
+    counts = {s: 0 for s in sched.worker_statuses()}
     for r in rows:
         counts[r["status"]] = counts.get(r["status"], 0) + 1
-    return [(s, n) for s, n in counts.items() if n or s in sched.STATUSES]
+    main = sched.main_statuses()
+    return [(s, n) for s, n in counts.items() if n or s in main]
 
 
 def residence(rows, today: date | None = None) -> dict:
