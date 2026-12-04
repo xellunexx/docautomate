@@ -1,0 +1,39 @@
+{% extends 'base.html' %}
+{% block title %}Линк …{{ row.token_tail }} – {{ row.employer }}{% endblock %}
+{% block body %}
+{% include '_lease_nav.html' %}
+<p class="crumbs"><a href="{{ url_for('lease_admin.client', eid=row.employer_id) }}">{{ row.employer }}</a> / <a href="{{ url_for('lease_admin.contract', cid=row.contract_id) }}">договор № {{ row.contract_number }}</a> /</p>
+<div class="page-head"><div><h1>Линк …{{ row.token_tail }}</h1>
+  <p>{% if usable %}<span class="tag ok">работи</span>{% elif not row.active %}<span class="tag warn">спрян</span>{% else %}<span class="tag warn">не работи: договорът не е подписан или срокът е минал</span>{% endif %}
+  {% if row.email_confirmed_at %}<span class="muted small">имейлът е потвърден на {{ row.email_confirmed_at[:10]|bgdate }}</span>{% endif %}</p></div>
+  <div class="actions">
+    {% if row.active %}<form method="post" action="{{ url_for('lease_admin.link_action', lid=row.id, action='suspend') }}" class="inline" onsubmit="return confirm('Да спра ли линка? Работодателят веднага губи достъп.')">
+      <button class="btn danger" data-help="link-suspend" title="Спира линка веднага и прекратява всички отворени сесии. Може да се пусне пак">Спри</button></form>
+    {% else %}<form method="post" action="{{ url_for('lease_admin.link_action', lid=row.id, action='resume') }}" class="inline">
+      <button class="btn" data-help="link-resume" title="Пуска линка отново; работодателят пак потвърждава имейла си с код">Пусни отново</button></form>{% endif %}
+    <form method="post" action="{{ url_for('lease_admin.link_action', lid=row.id, action='renew') }}" class="inline" onsubmit="return confirm('Да подновя ли линка? Старият спира да работи веднага.')">
+      <button class="btn" data-help="link-renew" title="Прави нов линк на мястото на този; старият спира веднага, отворените сесии се прекратяват">Поднови</button></form>
+  </div>
+</div>
+{% if codes %}<div class="flash warn">Кодове за вход, които чакат да ги кажете на работодателя: {% for c in codes %}<strong class="mono">{{ c.code_plain }}</strong> (до {{ c.expires_at[11:16] }}){{ ', ' if not loop.last }}{% endfor %}</div>{% endif %}
+{% if errors %}<div class="flash error">{% for x in errors %}{{ x }}<br>{% endfor %}</div>{% endif %}
+<form method="post" class="panel">
+  <h2>Кои работници вижда (сега: {{ nvisible }})</h2>
+  <p class="help">Неактивните и скритите от портала работници не се виждат никога.</p>
+  <label class="check"><input type="radio" name="visibility" value="all" {{ 'checked' if row.visibility == 'all' }} data-help="vis-all" title="Всички активни работници"> Всички работници</label>
+  <label class="check"><input type="radio" name="visibility" value="professions" {{ 'checked' if row.visibility == 'professions' }} data-help="vis-professions" title="Само работниците с отметнатите професии"> Само избрани професии</label>
+  <div class="pick-list">{% for p in professions %}<label class="check"><input type="checkbox" name="profession" value="{{ p }}" {{ 'checked' if p in profs }} data-help="vis-profession" title="Професия, която този линк вижда"> {{ p }}</label>{% endfor %}</div>
+  <label class="check"><input type="radio" name="visibility" value="picked" {{ 'checked' if row.visibility == 'picked' }} data-help="vis-picked" title="Само отметнатите работници"> Само ръчно избрани</label>
+  <div class="pick-list">{% for st in workers %}<label class="check"><input type="checkbox" name="worker" value="{{ st.w.id }}" {{ 'checked' if st.w.id in picked }} data-help="vis-worker" title="Работник, когото този линк вижда"> {{ st.w.name_lat or st.w.name_cyr }} <span class="muted small">· {{ st.profession or '—' }} · {{ st.status.label }}</span></label>{% endfor %}</div>
+  <div class="grid-form">
+    <div class="field"><label for="l-email">Имейл за кода</label><input id="l-email" name="contact_email" type="email" value="{{ row.contact_email or '' }}" data-help="link-email"></div>
+    <div class="field"><label for="l-until">Валиден до</label><input id="l-until" name="valid_until" value="{{ row.valid_until|bgdate }}" placeholder="дд.мм.гггг" data-help="link-until"></div>
+  </div>
+  <div class="form-actions"><button class="btn primary" data-help="save-link" title="Записва кои работници вижда линкът, имейла и срока">Запиши</button></div>
+</form>
+<section class="panel">
+  <h2>Потвърдени устройства ({{ sessions|length }})</h2>
+  {% if sessions %}<ul>{% for s in sessions %}<li>потвърдено {{ s.verified_at|bgdate }} {{ s.verified_at[11:16] }}, последно {{ (s.last_seen or s.verified_at)|bgdate }}, адрес {{ s.ip or '—' }}</li>{% endfor %}</ul>
+  {% else %}<p class="muted">Няма.</p>{% endif %}
+</section>
+{% endblock %}

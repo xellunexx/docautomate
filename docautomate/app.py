@@ -18,6 +18,7 @@ from werkzeug.utils import secure_filename
 
 from . import db as dbm
 from . import ai_text, airtable_files, airtable_sync, auth, case_pipeline, dashboard, forms, mailer, mrz, pipeline, portal, profiles, render
+from . import lease_admin, lease_db, lease_portal  # a3: leasing (Staff Management instance only)
 from . import schedule as sched
 from . import help as help_
 from .grammar import parse_date
@@ -53,12 +54,15 @@ def create_app(data_dir: Path | None = None, testing: bool = False) -> Flask:
         SESSION_COOKIE_NAME=os.environ.get("DOCAUTOMATE_SESSION_COOKIE", "session").strip() or "session",
         MAX_CONTENT_LENGTH=30 * 1024 * 1024,
         TESTING=testing,
+        LEASING=lease_db.enabled(),  # a3: on in the Staff Management instance (docs/leasing.md, D1)
     )
     conn = dbm.connect(Path(app.config["DATABASE"]))
     dbm.init_db(conn)
     auth.init(conn)
     mailer.init(conn)
     airtable_files.init(conn)
+    if app.config["LEASING"]:
+        lease_db.init(conn)
     conn.commit()
     install_masters(conn, data_dir / "templates")
     conn.close()
@@ -68,6 +72,9 @@ def create_app(data_dir: Path | None = None, testing: bool = False) -> Flask:
     dashboard.register(app)
     help_.register(app)   # Помощ: panel, tour, „Какво е това?“, search, /help
     profiles.register(app)  # a2: worker profile pages and the employment chain
+    if app.config["LEASING"]:
+        lease_portal.register(app)  # a3: employer portal /naem (own cookie, no staff login)
+        lease_admin.register(app)   # a3: leasing for staff /leasing
     _register(app)
     if not testing and not os.environ.get("DOCAUTOMATE_NO_MAILER"):
         mailer.start_scheduler(app, lambda: dbm.connect(Path(app.config["DATABASE"])))

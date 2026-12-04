@@ -122,9 +122,18 @@ def _page_url(pid: str) -> str | None:
     return None
 
 
+def _served(pid: str) -> bool:
+    """The page exists in this instance (the leasing pages only where leasing is on)."""
+    from flask import current_app
+    eps = [e for e, p in ENDPOINTS.items() if p == pid]
+    return not eps or any(e in current_app.view_functions for e in eps)
+
+
 def index_for(is_super: bool) -> list[dict]:
     out = []
     for pid in PAGES:
+        if not _served(pid):
+            continue
         p = for_user(pid, is_super)
         out.append({k: v for k, v in {**p, "url": _page_url(pid)}.items() if k != "templates"})
     return out
@@ -977,3 +986,6 @@ page("setup", "Първи потребител",
          C("create", "Създай и влез", "Създава първия потребител (супер юзър) и влиза с него."),
      ])
 
+
+# a3: the leasing pages (staff /leasing and the employer portal /naem) register their help here
+from . import lease_help  # noqa: E402,F401

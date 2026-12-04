@@ -1,0 +1,67 @@
+{% extends 'base.html' %}
+{% block title %}{{ e.name }} – клиент{% endblock %}
+{% block body %}
+{% include '_lease_nav.html' %}
+<p class="crumbs"><a href="{{ url_for('lease_admin.clients') }}">Клиенти и договори</a> /</p>
+<div class="page-head"><div><h1>{{ e.name }}</h1>
+  <p class="muted">ЕИК {{ e.eik or '—' }} · {{ e.address or 'без седалище' }} · <a href="{{ url_for('employer', eid=e.id) }}">данни в „База Работодатели“</a></p></div>
+  <div class="actions"><a class="btn primary" href="{{ url_for('lease_admin.contract', employer=e.id) }}" data-help="new-contract" title="Нов договор за преотдаване с този клиент: номер, статус, срок на плащане и ставки">+ Нов договор</a></div>
+</div>
+{% if errors %}<div class="flash error">{% for k, v in errors.items() %}{{ v }}<br>{% endfor %}</div>{% endif %}
+<form method="post" class="panel grid-form">
+  <div class="field">
+    <label for="c-vat_no">{{ labels['vat_no'][0] }}</label>
+    <input id="c-vat_no" name="vat_no" value="{{ values.get('vat_no') or '' }}" data-help="c:vat_no">
+    <p class="help">{{ labels['vat_no'][1] }}</p>
+  </div>
+  <div class="field">
+    <label for="c-contact_name">{{ labels['contact_name'][0] }}</label>
+    <input id="c-contact_name" name="contact_name" value="{{ values.get('contact_name') or '' }}" data-help="c:contact_name">
+    <p class="help">{{ labels['contact_name'][1] }}</p>
+  </div>
+  <div class="field">
+    <label for="c-contact_email">{{ labels['contact_email'][0] }}</label>
+    <input id="c-contact_email" name="contact_email" value="{{ values.get('contact_email') or '' }}" data-help="c:contact_email" type="email">
+    <p class="help">{{ labels['contact_email'][1] }}</p>
+  </div>
+  <div class="field">
+    <label for="c-contact_phone">{{ labels['contact_phone'][0] }}</label>
+    <input id="c-contact_phone" name="contact_phone" value="{{ values.get('contact_phone') or '' }}" data-help="c:contact_phone">
+    <p class="help">{{ labels['contact_phone'][1] }}</p>
+  </div>
+  <div class="field wide">
+    <label for="c-public_label">{{ labels['public_label'][0] }}</label>
+    <input id="c-public_label" name="public_label" value="{{ values.get('public_label') or '' }}" data-help="c:public_label">
+    <p class="help">{{ labels['public_label'][1] }}</p>
+  </div>
+  <div class="field wide">
+    <label for="c-notes">{{ labels['notes'][0] }}</label>
+    <textarea id="c-notes" name="notes" rows="2" data-help="c:notes">{{ values.get('notes') or '' }}</textarea>
+    <p class="help">{{ labels['notes'][1] }}</p>
+  </div>
+  <div class="form-actions"><button class="btn primary" data-help="save-client" title="Записва данните на клиента">Запиши</button></div>
+</form>
+<section class="panel">
+  <h2>Договори</h2>
+  {% if contracts %}<table class="list"><thead><tr><th>Номер</th><th>Подписан</th><th>Статус</th><th>Срок на плащане</th></tr></thead><tbody>
+    {% for c in contracts %}<tr><td><a href="{{ url_for('lease_admin.contract', cid=c.id) }}">№ {{ c.number }}</a></td><td>{{ c.signed_date|bgdate or '—' }}</td>
+      <td><span class="tag {{ 'ok' if c.status == 'signed' else 'warn' if c.status == 'draft' }}">{{ statuses[c.status] }}</span></td><td>{{ c.payment_term_days or '—' }}{% if c.payment_term_days %} дни{% endif %}</td></tr>{% endfor %}
+  </tbody></table>{% else %}<p class="muted">Няма договори.</p>{% endif %}
+</section>
+<section class="panel">
+  <h2>Линкове към портала</h2>
+  {% if links %}<table class="list"><thead><tr><th>Линк</th><th>Договор</th><th>Състояние</th><th>Имейл</th></tr></thead><tbody>
+    {% for l in links %}<tr><td><a href="{{ url_for('lease_admin.link', lid=l.id) }}">…{{ l.token_tail }}</a></td><td>№ {{ l.contract_number }}</td>
+      <td>{% if not l.active %}<span class="tag warn">спрян</span>{% elif l.contract_status != 'signed' %}<span class="tag warn">договорът не е подписан</span>{% else %}<span class="tag ok">активен</span>{% endif %}</td>
+      <td>{{ l.contact_email or '—' }}{% if l.email_confirmed_at %} <span class="muted small">(потвърден)</span>{% endif %}</td></tr>{% endfor %}
+  </tbody></table>{% else %}<p class="muted">Няма линкове. Линк се прави от подписан договор.</p>{% endif %}
+</section>
+<section class="panel">
+  <h2>Резервации</h2>
+  {% if reservations %}<table class="list"><thead><tr><th>Работник</th><th>От</th><th>Статус</th><th></th></tr></thead><tbody>
+    {% for r in reservations %}{% set w = names.get(r.candidate_id) %}<tr><td>{{ w.name_lat if w else '—' }}</td><td>{{ r.start_date|bgdate }}</td>
+      <td>{{ res_labels[shown_status(r, today)] }}</td>
+      <td><a class="btn small" href="{{ url_for('lease_admin.reservation', rid=r.id) }}" data-help="open-reservation" title="Отваря резервацията">отвори</a></td></tr>{% endfor %}
+  </tbody></table>{% else %}<p class="muted">Няма резервации.</p>{% endif %}
+</section>
+{% endblock %}

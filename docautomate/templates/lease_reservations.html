@@ -1,0 +1,17 @@
+{% extends 'base.html' %}
+{% block title %}Резервации{% endblock %}
+{% block body %}
+{% include '_lease_nav.html' %}
+<h1>Резервации</h1>
+<p class="intro">Резервациите от портала. Чакаща резервация пази работника до деня в колоната „Пази се до“; ако не бъде потвърдена дотогава, изтича сама и работникът е пак свободен.</p>
+<nav class="lease-subtabs">{% for k, v in tabs %}<a href="{{ url_for('lease_admin.reservations', tab=k) }}" class="{{ 'on' if tab == k }}">{{ v }} ({{ counts[k] }})</a>{% endfor %}</nav>
+<section class="panel"><div class="table-wrap"><table class="list">
+  <thead><tr><th>Работник</th><th>Работодател</th><th>От</th><th>Продължителност</th><th>Работно време</th><th>Пази се до</th><th>Статус</th><th></th></tr></thead>
+  <tbody>{% for r, shown in rows %}{% set w = names.get(r.candidate_id) %}
+    <tr><td>{{ w.name_lat if w else '—' }}{% if r.preliminary %} <span class="tag warn">предварителна</span>{% endif %}</td><td>{{ r.employer }}</td>
+      <td>{{ r.start_date|bgdate }}</td><td>{{ duration_label(r.duration_n, r.duration_unit) }}</td>
+      <td>{{ r.work_from }}{% if r.work_to %}–{{ r.work_to }}{% endif %}</td><td>{{ r.hold_until|bgdate }}</td><td>{{ labels[shown] }}</td>
+      <td><a class="btn small" href="{{ url_for('lease_admin.reservation', rid=r.id) }}" data-help="open-reservation" title="Отваря резервацията">отвори</a></td></tr>
+  {% else %}<tr><td colspan="8" class="muted">Няма.</td></tr>{% endfor %}</tbody>
+</table></div></section>
+{% endblock %}

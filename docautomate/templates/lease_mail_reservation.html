@@ -1,0 +1,5 @@
+<p>Нова резервация от <strong>{{ employer }}</strong>:</p>
+<ul>{% for r in rows %}{% set w = names.get(r.candidate_id) %}
+  <li>{{ w.name_lat if w else '—' }} — от {{ r.start_date|bgdate }}, {{ duration_label(r.duration_n, r.duration_unit) }}{% if r.preliminary %} (предварителна){% endif %}; пази се до {{ r.hold_until|bgdate }}</li>
+{% endfor %}</ul>
+<p>Потвърдете или откажете в програмата: <a href="{{ base }}/leasing/reservations">Преотдаване → Резервации</a>. Ако никой не потвърди до последния ден, резервацията изтича сама.</p>

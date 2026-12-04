@@ -1,0 +1,9 @@
+{# Leasing sub-menu, on every /leasing page. Its help entries are in every leasing page (lease_help.LEASE_TABS). #}
+{% set ep = request.endpoint or '' %}
+<nav class="lease-tabs" aria-label="Преотдаване">
+  <a href="{{ url_for('lease_admin.home') }}" data-help="lease-tab-home" class="{{ 'on' if ep == 'lease_admin.home' }}" title="Какво чака действие: резервации за потвърждение, кодове за вход, известия">Известия{% if lease_nav and lease_nav.count %} <span class="badge">{{ lease_nav.count }}</span>{% endif %}</a>
+  <a href="{{ url_for('lease_admin.clients') }}" data-help="lease-tab-clients" class="{{ 'on' if ep in ('lease_admin.clients', 'lease_admin.client', 'lease_admin.contract', 'lease_admin.link', 'lease_admin.link_new', 'lease_admin.link_action') }}" title="Работодателите клиенти, договорите със ставките и личните линкове">Клиенти и договори</a>
+  <a href="{{ url_for('lease_admin.workers') }}" data-help="lease-tab-workers" class="{{ 'on' if ep in ('lease_admin.workers', 'lease_admin.worker') }}" title="Всички работници със статуса им и какво вижда работодателят в портала">Работници</a>
+  <a href="{{ url_for('lease_admin.reservations') }}" data-help="lease-tab-reservations" class="{{ 'on' if ep in ('lease_admin.reservations', 'lease_admin.reservation') }}" title="Резервациите от портала: потвърждаване или отказ">Резервации</a>
+  {% if current_user.is_super %}<a href="{{ url_for('lease_admin.settings') }}" data-help="lease-tab-settings" class="{{ 'on' if ep == 'lease_admin.settings' }}" title="Сроковете, ставките и другите числа на преотдаването (само супер юзър)">Настройки</a>{% endif %}
+</nav>

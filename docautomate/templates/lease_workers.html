@@ -1,0 +1,24 @@
+{% extends 'base.html' %}
+{% block title %}Работници – преотдаване{% endblock %}
+{% block body %}
+{% include '_lease_nav.html' %}
+<h1>Работници</h1>
+<p class="intro">Всички работници от „База Работници“ ({{ total }}) със статуса им за преотдаване. Статусът се смята от етапа на документите, резервациите и назначенията; тук се попълва какво вижда работодателят в портала.</p>
+<form method="get" class="filters panel">
+  <input type="search" name="q" value="{{ q }}" placeholder="име, професия или номер" aria-label="Търсене" data-help="w-search" title="Търси по име, професия или номер">
+  <select name="status" data-help="w-status" title="Само работниците с този статус" aria-label="Статус">
+    <option value="">Всички статуси</option>
+    {% for k, v in labels.items() %}<option value="{{ k }}" {{ 'selected' if f_status == k }}>{{ v }}</option>{% endfor %}
+  </select>
+  <button class="btn" data-help="w-apply" title="Прилага търсенето и филтъра">Покажи</button>
+</form>
+<section class="panel"><div class="table-wrap"><table class="list">
+  <thead><tr><th>№</th><th>Работник</th><th>Професия</th><th>Статус</th><th>Етап на документите</th><th>В портала</th></tr></thead>
+  <tbody>{% for st in rows %}
+    <tr><td>{{ st.w.ref_no or st.w.id }}</td>
+      <td><a href="{{ url_for('lease_admin.worker', cid=st.w.id) }}">{{ st.w.name_lat or '—' }}</a><br><span class="muted small">{{ st.w.name_cyr }}</span></td>
+      <td>{{ st.profession or '—' }}</td><td>{{ st.status.label }}</td><td>{{ st.w.stage or '—' }}</td>
+      <td>{% if st.profile.hidden %}<span class="tag warn">скрит</span>{% elif st.status.key == 'inactive' %}<span class="tag warn">не</span>{% else %}да{% endif %}</td></tr>
+  {% else %}<tr><td colspan="6" class="muted">Няма работници.</td></tr>{% endfor %}</tbody>
+</table></div></section>
+{% endblock %}

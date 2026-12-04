@@ -1,0 +1,46 @@
+{% extends 'base.html' %}
+{% block title %}{{ st.w.name_lat or st.w.name_cyr }} – профил в портала{% endblock %}
+{% block body %}
+{% include '_lease_nav.html' %}
+<p class="crumbs"><a href="{{ url_for('lease_admin.workers') }}">Работници</a> / <a href="{{ url_for('candidate', cid=st.w.id) }}">№ {{ st.w.ref_no or st.w.id }} в „База Работници“</a> /</p>
+<h1>{{ st.w.name_lat or st.w.name_cyr }}</h1>
+<p class="intro">Статус: <strong>{{ st.status.label }}</strong> · етап на документите: {{ st.w.stage or '—' }}{% if st.w.residence_until %} · пребиваване до {{ st.w.residence_until|bgdate }}{% endif %}. Името, рождената дата, страната и документите идват от „База Работници“; тук се попълва само какво още вижда работодателят.</p>
+{% if errors %}<div class="flash error">{% for x in errors %}{{ x }}<br>{% endfor %}</div>{% endif %}
+<form method="post" enctype="multipart/form-data" class="panel">
+  <div class="grid-form">
+    <div class="field"><label for="p-profession">{{ fields[0][1] }}</label><input id="p-profession" name="profession" value="{{ p.profession or '' }}" placeholder="{{ st.w.base_position }}" data-help="p:profession"><p class="help">{{ fields[0][2] }}</p></div>
+    <div class="field"><label for="p-experience">{{ fields[1][1] }}</label><input id="p-experience" name="experience" value="{{ p.experience or '' }}" data-help="p:experience"><p class="help">{{ fields[1][2] }}</p></div>
+    <div class="field"><label for="p-languages">{{ fields[2][1] }}</label><input id="p-languages" name="languages" value="{{ p.languages or '' }}" data-help="p:languages"><p class="help">{{ fields[2][2] }}</p></div>
+    <div class="field"><label for="p-video">{{ fields[3][1] }}</label><input id="p-video" name="video_url" value="{{ p.video_url or '' }}" type="url" data-help="p:video_url"><p class="help">{{ fields[3][2] }}</p></div>
+    <div class="field"><label for="p-photo">Снимка</label>
+      {% if p.photo_file %}<img class="lease-thumb" src="{{ url_for('lease_admin.worker_file', cid=st.w.id, kind='photo') }}" alt="Снимка">
+        <label class="check"><input type="checkbox" name="drop_photo" value="1" data-help="p:drop_photo" title="Маха снимката от портала"> махни снимката</label>{% endif %}
+      <input id="p-photo" type="file" name="photo" accept="image/jpeg,image/png" data-help="p:photo" title="Снимка за профила (JPG или PNG). Записва се наново като JPG без скрити данни">
+      <p class="help">Лицева снимка. Не качвайте паспорт или документ.</p></div>
+    <div class="field"><label for="p-cv">Автобиография (PDF)</label>
+      {% if p.cv_file %}<a href="{{ url_for('lease_admin.worker_file', cid=st.w.id, kind='cv') }}">изтегли сегашната</a>
+        <label class="check"><input type="checkbox" name="drop_cv" value="1" data-help="p:drop_cv" title="Маха автобиографията от портала"> махни я</label>{% endif %}
+      <input id="p-cv" type="file" name="cv" accept="application/pdf" data-help="p:cv" title="Автобиография във формат PDF, която работодателят може да изтегли">
+      <p class="help">Без паспортни данни, адрес и телефон.</p></div>
+  </div>
+  <label class="check"><input type="checkbox" name="hidden" value="1" {{ 'checked' if p.hidden }} data-help="p:hidden" title="Работникът не се вижда в портала, без да е неактивен"> скрит от портала</label>
+  <label class="check"><input type="checkbox" name="inactive" value="1" {{ 'checked' if p.inactive }} data-help="p:inactive" title="Неактивен: не се вижда и не може да се резервира (напуснал, изтекли документи и др.)"> неактивен</label>
+  <div class="field"><label for="p-reason">Причина (неактивен)</label><input id="p-reason" name="inactive_reason" value="{{ p.inactive_reason or '' }}" data-help="p:inactive_reason"></div>
+  <div class="form-actions"><button class="btn primary" data-help="save-profile" title="Записва профила в портала">Запиши</button></div>
+</form>
+<section class="panel"><h2>Какво вижда работодателят</h2>
+  <p><strong>{{ card.name }}</strong> · {{ card.profession or '—' }} · {{ card.born }} · {{ card.country }} · {{ card.status_label }}{% if card.docs_valid_to %} · документи до {{ card.docs_valid_to }}{% endif %}</p>
+  {% if card.history %}<p class="muted small">Работа преди България: {% for h in card.history %}{{ h.position_title or h.employer_name }}{% if h.location %}, {{ h.location }}{% endif %}{{ '; ' if not loop.last }}{% endfor %}</p>{% endif %}
+</section>
+<section class="panel"><h2>Резервации</h2>
+  {% if reservations %}<table class="list"><thead><tr><th>Работодател</th><th>От</th><th>Продължителност</th><th>Статус</th><th></th></tr></thead><tbody>
+  {% for r in reservations %}<tr><td>{{ r.employer }}</td><td>{{ r.start_date|bgdate }}</td><td>{{ duration_label(r.duration_n, r.duration_unit) }}</td><td>{{ res_labels[shown_status(r, today)] }}</td>
+    <td><a class="btn small" href="{{ url_for('lease_admin.reservation', rid=r.id) }}" data-help="open-reservation" title="Отваря резервацията">отвори</a></td></tr>{% endfor %}
+  </tbody></table>{% else %}<p class="muted">Няма.</p>{% endif %}
+</section>
+<section class="panel"><h2>Назначения</h2>
+  {% if assignments %}<table class="list"><thead><tr><th>Период</th><th>Фирма на обекта</th><th>Обект</th></tr></thead><tbody>
+  {% for a in assignments %}<tr><td>{{ a.start_date|bgdate }} – {{ a.end_date|bgdate or 'без край' }}{% if a.terminated_on %} (прекратено {{ a.terminated_on|bgdate }}){% endif %}</td><td>{{ a.client or '—' }}</td><td>{{ a.site or '—' }}</td></tr>{% endfor %}
+  </tbody></table>{% else %}<p class="muted">Няма.</p>{% endif %}
+</section>
+{% endblock %}

@@ -13,6 +13,7 @@ from functools import wraps
 from flask import abort, flash, g, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from . import lease_db
 from .db import get_db
 
 SCHEMA = """
@@ -48,11 +49,14 @@ CREATE INDEX IF NOT EXISTS ix_audit_at ON audit_log(at);
 ENTITY_LABELS = {"candidate": "Работник", "employer": "Работодател", "position": "Длъжност", "case": "Случай",
                  "attachment": "Прикачен файл", "a2_employment_history": "Предишна работа",
                  "a2_assignment": "Разпределение"}
+ENTITY_LABELS.update(lease_db.ENTITY_LABELS)  # a3: leasing rows in the same История на промените
 AUDITED = set(ENTITY_LABELS)
 # Columns not worth a history line (bookkeeping, set by the program).
 SKIP_FIELDS = {"updated_at", "created_at", "status_changed_at", "ref_no", "airtable_id", "passport_scan"}
 
 PUBLIC_ENDPOINTS = {"login", "setup", "static", "logout"}
+# a3: the employer portal has its own link + e-mail code + cookie (lease_portal.py); never a staff login
+PUBLIC_PREFIXES = ("lease_portal.",)
 
 
 def init(conn) -> None:
@@ -166,7 +170,8 @@ def register(app):
             g.user = get_db().execute("SELECT * FROM app_user WHERE id=? AND is_active=1", (uid,)).fetchone()
             if g.user is None:
                 session.clear()
-        if request.endpoint in PUBLIC_ENDPOINTS or request.endpoint is None:
+        if request.endpoint in PUBLIC_ENDPOINTS or request.endpoint is None or \
+                request.endpoint.startswith(PUBLIC_PREFIXES):
             return None
         if g.user is None:
             if not get_db().execute("SELECT 1 FROM app_user").fetchone():

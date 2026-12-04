@@ -1,0 +1,50 @@
+{% extends 'base.html' %}
+{% block title %}Договор {{ values.number or '' }} – {{ e.name }}{% endblock %}
+{% block body %}
+{% include '_lease_nav.html' %}
+<p class="crumbs"><a href="{{ url_for('lease_admin.clients') }}">Клиенти и договори</a> / <a href="{{ url_for('lease_admin.client', eid=e.id) }}">{{ e.name }}</a> /</p>
+<h1>{{ 'Договор № ' ~ row.number if row else 'Нов договор' }}</h1>
+<p class="intro">Договорът носи ставките за фактуриране (евро на час без ДДС) по длъжност и вид час и срока на плащане. Личният линк на работодателя се прави от подписан договор и работи, докато договорът е „Подписан“.</p>
+{% if errors %}<div class="flash error">{% for x in errors %}{{ x }}<br>{% endfor %}</div>{% endif %}
+<form method="post" class="panel">
+  <input type="hidden" name="employer" value="{{ e.id }}">
+  <div class="grid-form">
+    <div class="field"><label for="k-number">Номер на договора <span class="req" aria-label="задължително">*</span></label>
+      <input id="k-number" name="number" value="{{ values.number or '' }}" required data-help="k:number"></div>
+    <div class="field"><label for="k-signed">Дата на подписване</label>
+      <input id="k-signed" name="signed_date" value="{{ values.signed_date|bgdate }}" placeholder="дд.мм.гггг" data-help="k:signed_date"></div>
+    <div class="field"><label for="k-status">Статус</label>
+      <select id="k-status" name="status" data-help="k:status" title="Чернова – още не важи; Подписан – линкът работи; Прекратен – всички линкове спират">
+        {% for k, v in statuses %}<option value="{{ k }}" {{ 'selected' if values.status == k }}>{{ v }}</option>{% endfor %}
+      </select></div>
+    <div class="field"><label for="k-term">Срок на плащане (дни)</label>
+      <input id="k-term" name="payment_term_days" value="{{ values.payment_term_days if values.payment_term_days is not none else '' }}" inputmode="numeric" data-help="k:payment_term_days"></div>
+    <div class="field wide"><label for="k-notes">Бележки</label>
+      <textarea id="k-notes" name="notes" rows="2" data-help="k:notes">{{ values.notes or '' }}</textarea></div>
+  </div>
+  <h2>Ставки за фактуриране</h2>
+  <p class="help">Един ред за всяка длъжност; вид час „всички“ е ставката за редовни часове. Ред за друг вид час се попълва само ако за него е договорена различна цена. Празен ред не се записва.</p>
+  <table class="list rates"><thead><tr><th>Длъжност</th><th>Вид час</th><th>Евро на час без ДДС</th></tr></thead><tbody>
+    {% for r in rates + [{}, {}, {}] %}
+    <tr><td><input name="rate_position" value="{{ r.position or '' }}" list="professions" data-help="rate-position" aria-label="Длъжност"></td>
+      <td><select name="rate_type" data-help="rate-type" title="За кой вид час е ставката; „всички“ = редовните и всички, за които няма отделна ставка" aria-label="Вид час">
+        <option value="">всички</option>
+        {% for t in hour_types %}{% if t.key != 'regular' %}<option value="{{ t.key }}" {{ 'selected' if r.hour_type == t.key }}>{{ t.label }}</option>{% endif %}{% endfor %}
+      </select></td>
+      <td><input name="rate_value" value="{{ r.rate or '' }}" inputmode="decimal" data-help="rate-value" aria-label="Ставка"></td></tr>
+    {% endfor %}
+  </tbody></table>
+  <datalist id="professions">{% for p in professions %}<option value="{{ p }}">{% endfor %}</datalist>
+  <div class="form-actions"><button class="btn primary" data-help="save-contract" title="Записва договора и ставките">Запиши договора</button></div>
+</form>
+{% if row %}
+<section class="panel">
+  <div class="section-head"><h2>Линкове към портала</h2>
+    {% if row.status == 'signed' %}<form method="post" action="{{ url_for('lease_admin.link_new', cid=row.id) }}" class="inline">
+      <button class="btn primary" data-help="make-link" title="Прави нов личен линк за работодателя, показва го веднъж и го праща по имейл, ако има настроена поща">Генерирай линк</button></form>{% endif %}
+  </div>
+  {% if row.status != 'signed' %}<p class="muted">Линк се прави, когато договорът е „Подписан“.</p>{% endif %}
+  {% if links %}<ul>{% for l in links %}<li><a href="{{ url_for('lease_admin.link', lid=l.id) }}">линк …{{ l.token_tail }}</a> — {{ 'активен' if l.active else 'спрян' }}, създаден {{ l.created_at[:10]|bgdate }}</li>{% endfor %}</ul>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

@@ -6,6 +6,7 @@
 <title>{% block title %}{{ app_brand.name }}{% endblock %} · {{ app_brand.name }}</title>
 <link rel="preload" href="{{ url_for('static', filename='fonts/golos-text-cyrillic-wght-normal.woff2') }}" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+{% if lease_nav is defined %}<link rel="stylesheet" href="{{ url_for('static', filename='lease.css') }}">{% endif %}
 </head>
 <body>
 <header class="top{{ ' has-nav' if current_user }}">
@@ -42,6 +43,10 @@
        title="{{ layout_help['nav-board'] }}">По статуси</a>
     <a href="{{ url_for('assignment_board') }}" data-help="nav-assignments" class="{{ 'on' if ep in ('assignment_board', 'assignment_edit', 'assignment_new') }}"
        title="{{ layout_help['nav-assignments'] }}">Разпределения</a>
+    {% if lease_nav is defined %}
+    <a href="{{ url_for('lease_admin.home') }}" data-help="nav-leasing" class="{{ 'on' if ep.startswith('lease_admin.') }}"
+       title="{{ layout_help['nav-leasing'] }}">Преотдаване{% if lease_nav.count %} <span class="badge">{{ lease_nav.count }}</span>{% endif %}</a>
+    {% endif %}
     <a href="{{ url_for('reports_page') }}" data-help="nav-reports" class="{{ 'on' if ep == 'reports_page' }}"
        title="{{ layout_help['nav-reports'] }}">Рапорти</a>
     <a href="{{ url_for('cases') }}" data-help="nav-cases" class="{{ 'on' if ep.startswith('case') and ep != 'case_types' }}"

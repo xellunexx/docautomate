@@ -1,0 +1,17 @@
+{% extends 'base.html' %}
+{% block title %}Личен линк – {{ link.employer }}{% endblock %}
+{% block body %}
+{% include '_lease_nav.html' %}
+<p class="crumbs"><a href="{{ url_for('lease_admin.client', eid=link.employer_id) }}">{{ link.employer }}</a> /</p>
+<h1>{{ 'Подновен линк' if renewed else 'Нов линк' }} за {{ link.employer }}</h1>
+<div class="panel">
+  <p><strong>Копирайте линка сега.</strong> Програмата пази само отпечатък от него и след тази страница ще показва само края му (…{{ link.token_tail }}).</p>
+  <p><input class="name-input mono" value="{{ url }}" readonly data-help="link-url" aria-label="Личен линк" onclick="this.select()"></p>
+  {% if renewed %}<p class="flash warn">Старият линк вече не работи и всички отворени сесии са прекратени.</p>{% endif %}
+  {% if sent %}<p class="flash ok">Линкът е изпратен на {{ link.contact_email }}.</p>
+  {% elif not link.contact_email %}<p class="flash warn">Клиентът няма имейл за портала: линкът не е изпратен. Пратете го сами.</p>
+  {% elif not mail_ok %}<p class="flash warn">Няма настроена поща: линкът не е изпратен. Пратете го сами на {{ link.contact_email }}.</p>{% endif %}
+  <p class="help">При първо отваряне на всяко устройство работодателят потвърждава имейла си с еднократен код.</p>
+  <a class="btn primary" href="{{ url_for('lease_admin.link', lid=link.id) }}" data-help="link-settings" title="Кои работници вижда този линк, спиране и подновяване">Настройки на линка</a>
+</div>
+{% endblock %}

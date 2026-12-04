@@ -127,6 +127,20 @@ def send(conn, kind: str, period: str, today: date | None = None, log_kind: str 
     if not configured(conn):
         return False, "Няма настроена поща или получател."
     subject, html = build(conn, kind, today)
+    return deliver(conn, to, subject, html, log_kind or kind, period)
+
+
+def sender_ready(conn) -> bool:
+    """A mailbox to send from is set (recipients aside): leasing writes to employers, not only to super users."""
+    s = settings(conn)
+    return bool(s.get("smtp_host") and s.get("mail_from"))
+
+
+def deliver(conn, to: list[str], subject: str, html: str, kind: str, period: str) -> tuple[bool, str]:
+    """Send one HTML message through the configured mailbox and keep the outcome in mail_log."""
+    s = settings(conn)
+    if not sender_ready(conn) or not to:
+        return False, "Няма настроена поща или получател."
     msg = EmailMessage()
     msg["Subject"], msg["From"], msg["To"] = subject, s["mail_from"], ", ".join(to)
     msg.set_content("Отворете писмото в програма за поща, която показва HTML.")
@@ -148,7 +162,7 @@ def send(conn, kind: str, period: str, today: date | None = None, log_kind: str 
     except Exception as exc:  # network, login, refused recipient…
         ok, error = False, str(exc)[:500]
     conn.execute("INSERT INTO mail_log (kind, period, recipients, ok, error) VALUES (?,?,?,?,?)",
-                 (log_kind or kind, period, ", ".join(to), 1 if ok else 0, error))
+                 (kind, period, ", ".join(to), 1 if ok else 0, error))
     conn.commit()
     return ok, error
 

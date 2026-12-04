@@ -1,0 +1,710 @@
+"""Leasing for staff (/leasing): clients, contracts and their rates, links, the workers' portal profile,
+reservations (confirm into an assignment or refuse) and the settings.
+
+Roles (docs/leasing.md, D3): every staff user does the operational work; the settings (and in Stage 3 the
+margin report) are for the super user only.
+"""
+from __future__ import annotations
+
+import io
+import json
+import secrets
+from datetime import date, timedelta
+from pathlib import Path
+
+from flask import (Blueprint, abort, current_app, flash, g, redirect, render_template, request, send_from_directory,
+                   url_for)
+
+from . import auth, lease_db, lease_notify, lease_reserve, lease_source, lease_status, lease_workers
+from .db import get_db
+from .grammar import parse_date
+
+bp = Blueprint("lease_admin", __name__, url_prefix="/leasing")
+
+
+def register(app) -> None:
+    app.register_blueprint(bp)
+
+    @app.context_processor
+    def _lease_nav():
+        from flask import has_request_context
+        if not has_request_context() or not auth.current_user():
+            return {}
+        try:
+            count = lease_notify.staff_notices(get_db(), date.today())["count"]
+        except Exception:  # noqa: BLE001  (a menu badge must never break a page)
+            count = 0
+        return {"lease_nav": {"count": count}}
+
+
+def files_dir() -> Path:
+    p = Path(current_app.config["DATA_DIR"]) / "lease"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def _one(sql, *args):
+    row = get_db().execute(sql, args).fetchone()
+    if row is None:
+        abort(404)
+    return row
+
+
+def _changes(db, entity, entity_id, label, before: dict, after: dict) -> None:
+    for k, v in after.items():
+        old = "" if before.get(k) is None else str(before.get(k))
+        new = "" if v is None else str(v)
+        if old != new:
+            lease_db.journal(db, "update", entity, entity_id, label, k, old, new)
+
+
+# ---------------------------------------------------------------- home: notices
+
+@bp.get("")
+def home():
+    db = get_db()
+    today = date.today()
+    notices = lease_notify.staff_notices(db, today)
+    sts = lease_workers.states(db, today)
+    counts = {}
+    for st in sts.values():
+        counts[st.status.key] = counts.get(st.status.key, 0) + 1
+    names = {cid: st.w for cid, st in sts.items()}
+    return render_template("lease_home.html", n=notices, counts=counts, labels=lease_status.LABELS, names=names,
+                           today=today, duration_label=lease_reserve.duration_label, mail_ok=lease_notify.mail_ready(db))
+
+
+# ---------------------------------------------------------------- clients
+
+CLIENT_FIELDS = [
+    ("vat_no", "ДДС номер", "Номер по ДДС на фирмата, за фактурите. Празно, ако фирмата не е регистрирана по ДДС"),
+    ("contact_name", "Лице за контакт", "Човекът при работодателя, с когото се уговарят резервациите и часовете"),
+    ("contact_email", "Имейл за портала", "На този имейл отиват линкът и кодът за вход в портала"),
+    ("contact_phone", "Телефон за контакт", "Телефонът на лицето за контакт"),
+    ("public_label", "Описание за другите работодатели", "Как другите работодатели виждат тази фирма в историята на "
+     "работника, напр. „Хотел, Слънчев бряг“. Името на фирмата се показва само ако в настройките е избрано „с име“"),
+    ("notes", "Бележки", "Само за вас; не се показват в портала"),
+]
+
+
+@bp.get("/clients")
+def clients():
+    db = get_db()
+    rows = db.execute(
+        "SELECT e.id, e.name, e.eik, cl.contact_name, cl.contact_email, cl.public_label,"
+        " (SELECT count(*) FROM a3_contract c WHERE c.employer_id=e.id) AS ncontracts,"
+        " (SELECT count(*) FROM a3_contract c WHERE c.employer_id=e.id AND c.status='signed') AS nsigned,"
+        " (SELECT count(*) FROM a3_link l JOIN a3_contract c ON c.id=l.contract_id"
+        "   WHERE l.employer_id=e.id AND l.active=1 AND c.status='signed') AS nlinks"
+        " FROM employer e LEFT JOIN a3_client cl ON cl.employer_id=e.id"
+        " WHERE cl.employer_id IS NOT NULL OR EXISTS (SELECT 1 FROM a3_contract c WHERE c.employer_id=e.id)"
+        " ORDER BY e.name").fetchall()
+    taken = {r["id"] for r in rows}
+    others = [e for e in db.execute("SELECT id, name FROM employer ORDER BY name") if e["id"] not in taken]
+    return render_template("lease_clients.html", rows=rows, others=others)
+
+
+@bp.post("/clients/add")
+def client_add():
+    db = get_db()
+    eid = request.form.get("employer_id", type=int)
+    e = _one("SELECT id, name, email, phone FROM employer WHERE id=?", eid or 0)
+    if not db.execute("SELECT 1 FROM a3_client WHERE employer_id=?", (eid,)).fetchone():
+        db.execute("INSERT INTO a3_client (employer_id, contact_email, contact_phone) VALUES (?,?,?)",
+                   (eid, e["email"] or "", e["phone"] or ""))
+        lease_db.journal(db, "create", "a3_client", eid, e["name"])
+        db.commit()
+    return redirect(url_for(".client", eid=eid))
+
+
+@bp.route("/clients/<int:eid>", methods=["GET", "POST"])
+def client(eid):
+    db = get_db()
+    e = _one("SELECT * FROM employer WHERE id=?", eid)
+    row = db.execute("SELECT * FROM a3_client WHERE employer_id=?", (eid,)).fetchone()
+    values = dict(row) if row else {"contact_email": e["email"], "contact_phone": e["phone"]}
+    errors = {}
+    if request.method == "POST":
+        new = {k: request.form.get(k, "").strip() for k, _, _ in CLIENT_FIELDS}
+        if new["contact_email"] and "@" not in new["contact_email"]:
+            errors["contact_email"] = "Имейл за портала: невалиден адрес"
+        if not errors:
+            if row is None:
+                db.execute("INSERT INTO a3_client (employer_id) VALUES (?)", (eid,))
+                lease_db.journal(db, "create", "a3_client", eid, e["name"])
+            db.execute(f"UPDATE a3_client SET {', '.join(k + '=?' for k in new)}, updated_at=datetime('now','localtime')"
+                       " WHERE employer_id=?", [*new.values(), eid])
+            _changes(db, "a3_client", eid, e["name"], dict(row) if row else {}, new)
+            db.commit()
+            flash("Данните на клиента са записани.", "ok")
+            return redirect(url_for(".client", eid=eid))
+        values = {**values, **new}
+    contracts = db.execute("SELECT * FROM a3_contract WHERE employer_id=? ORDER BY id DESC", (eid,)).fetchall()
+    links = db.execute("SELECT l.*, c.number AS contract_number, c.status AS contract_status FROM a3_link l"
+                       " JOIN a3_contract c ON c.id=l.contract_id WHERE l.employer_id=? ORDER BY l.id DESC",
+                       (eid,)).fetchall()
+    reservations = db.execute("SELECT * FROM a3_reservation WHERE employer_id=? ORDER BY id DESC LIMIT 50",
+                              (eid,)).fetchall()
+    names = {w.id: w for w in lease_source.workers(db, [r["candidate_id"] for r in reservations])}
+    return render_template("lease_client.html", e=e, values=values, errors=errors,
+                           labels={k: (lbl, h) for k, lbl, h in CLIENT_FIELDS},
+                           contracts=contracts, links=links, reservations=reservations, names=names,
+                           statuses=dict(lease_db.CONTRACT_STATUSES), today=date.today(),
+                           shown_status=lease_reserve.shown_status, res_labels=lease_db.RESERVATION_STATUSES)
+
+
+# ---------------------------------------------------------------- contracts and rates
+
+def _rate_rows(form) -> tuple[list[dict], list[str]]:
+    rows, errors = [], []
+    positions, types, rates = form.getlist("rate_position"), form.getlist("rate_type"), form.getlist("rate_value")
+    seen = set()
+    for i, (p, t, v) in enumerate(zip(positions, types, rates), start=1):
+        p, t, v = p.strip(), t.strip(), v.strip()
+        if not p and not v:
+            continue
+        if not p or not v:
+            errors.append(f"Ставки, ред {i}: попълнете и длъжност, и ставка")
+            continue
+        try:
+            amount = lease_db.money(v)
+        except ValueError:
+            errors.append(f"Ставки, ред {i}: „{v}“ не е сума")
+            continue
+        if amount is None or amount < 0:
+            errors.append(f"Ставки, ред {i}: ставката трябва да е положително число")
+            continue
+        key = (p.lower(), t)
+        if key in seen:
+            errors.append(f"Ставки, ред {i}: „{p}“ е въведена два пъти за същия вид час")
+            continue
+        seen.add(key)
+        rows.append({"position": p, "hour_type": t, "rate": str(amount)})
+    return rows, errors
+
+
+@bp.route("/contracts/new", methods=["GET", "POST"])
+@bp.route("/contracts/<int:cid>", methods=["GET", "POST"])
+def contract(cid=None):
+    db = get_db()
+    row = _one("SELECT * FROM a3_contract WHERE id=?", cid) if cid else None
+    eid = row["employer_id"] if row else request.values.get("employer", type=int)
+    e = _one("SELECT id, name FROM employer WHERE id=?", eid or 0)
+    values = dict(row) if row else {"status": "draft",
+                                    "payment_term_days": lease_db.setting(db, "default_payment_term_days") or ""}
+    rates = [dict(r) for r in db.execute("SELECT * FROM a3_contract_rate WHERE contract_id=? ORDER BY position,"
+                                         " hour_type", (cid,))] if cid else []
+    errors = []
+    if request.method == "POST":
+        f = request.form
+        new = {"number": f.get("number", "").strip(), "status": f.get("status", "draft"),
+               "notes": f.get("notes", "").strip()}
+        if new["status"] not in dict(lease_db.CONTRACT_STATUSES):
+            errors.append("Статус: невалиден избор")
+        try:
+            new["signed_date"] = parse_date(f.get("signed_date", ""))
+        except ValueError:
+            errors.append("Дата на подписване: очаква се дд.мм.гггг")
+        term = f.get("payment_term_days", "").strip()
+        if term and not term.isdigit():
+            errors.append("Срок на плащане: цял брой дни")
+        new["payment_term_days"] = int(term) if term.isdigit() else None
+        if not new["number"]:
+            errors.append("Номер на договора: задължително поле")
+        if new["status"] == "signed" and not new.get("signed_date"):
+            errors.append("Подписан договор: попълнете датата на подписване")
+        new_rates, rate_errors = _rate_rows(f)
+        errors += rate_errors
+        if not errors:
+            if row is None:
+                cid = db.execute("INSERT INTO a3_contract (employer_id, number, status, signed_date, payment_term_days,"
+                                 " notes) VALUES (?,?,?,?,?,?)",
+                                 (eid, new["number"], new["status"], new["signed_date"], new["payment_term_days"],
+                                  new["notes"])).lastrowid
+                lease_db.journal(db, "create", "a3_contract", cid, f"договор {new['number']} — {e['name']}", "status",
+                                 "", dict(lease_db.CONTRACT_STATUSES)[new["status"]])
+                if not db.execute("SELECT 1 FROM a3_client WHERE employer_id=?", (eid,)).fetchone():
+                    db.execute("INSERT INTO a3_client (employer_id) VALUES (?)", (eid,))
+            else:
+                db.execute("UPDATE a3_contract SET number=?, status=?, signed_date=?, payment_term_days=?, notes=?,"
+                           " updated_at=datetime('now','localtime') WHERE id=?",
+                           (new["number"], new["status"], new["signed_date"], new["payment_term_days"], new["notes"],
+                            cid))
+                _changes(db, "a3_contract", cid, f"договор {new['number']} — {e['name']}", dict(row), new)
+            old_rates = {(r["position"], r["hour_type"]): r["rate"] for r in rates}
+            fresh = {(r["position"], r["hour_type"]): r["rate"] for r in new_rates}
+            if old_rates != fresh:
+                db.execute("DELETE FROM a3_contract_rate WHERE contract_id=?", (cid,))
+                for r in new_rates:
+                    db.execute("INSERT INTO a3_contract_rate (contract_id, position, hour_type, rate) VALUES (?,?,?,?)",
+                               (cid, r["position"], r["hour_type"], r["rate"]))
+                lease_db.journal(db, "update", "a3_contract", cid, f"договор {new['number']} — {e['name']}", "ставки",
+                                 _rates_text(old_rates), _rates_text(fresh))
+            db.commit()
+            flash("Договорът е записан.", "ok")
+            return redirect(url_for(".contract", cid=cid))
+        values = {**values, **new, "signed_date": f.get("signed_date", "")}
+        rates = new_rates
+    links = db.execute("SELECT * FROM a3_link WHERE contract_id=? ORDER BY id DESC", (cid,)).fetchall() if cid else []
+    professions = sorted({st.profession for st in lease_workers.states(db, date.today()).values() if st.profession})
+    return render_template("lease_contract.html", e=e, row=row, values=values, rates=rates, errors=errors,
+                           statuses=lease_db.CONTRACT_STATUSES, hour_types=lease_db.hour_types(db), links=links,
+                           professions=professions, today=date.today())
+
+
+def _rates_text(rates: dict) -> str:
+    return "; ".join(f"{p}{' / ' + t if t else ''}: {v}" for (p, t), v in sorted(rates.items()))
+
+
+# ---------------------------------------------------------------- links
+
+def _new_token() -> str:
+    return secrets.token_urlsafe(32)
+
+
+def _link_url(token: str) -> str:
+    db = get_db()
+    base = lease_notify.base_url(db)
+    path = url_for("lease_portal.enter", token=token)
+    return (base + path) if base else url_for("lease_portal.enter", token=token, _external=True)
+
+
+def _show_new_link(link_id: int, token: str, renewed: bool):
+    """The full link is shown once, right after it is made; afterwards only its last characters."""
+    db = get_db()
+    link = _one("SELECT l.*, e.name AS employer FROM a3_link l JOIN employer e ON e.id=l.employer_id WHERE l.id=?",
+                link_id)
+    url = _link_url(token)
+    sent = False
+    if link["contact_email"]:
+        sent = lease_notify.send_later(f"Вашият линк към {lease_db.portal_name(db)}", "lease_mail_link.html",
+                                       [link["contact_email"]], "lease_link", str(link_id), url=url,
+                                       brand=lease_db.portal_name(db), employer=link["employer"])
+    return render_template("lease_link_created.html", link=link, url=url, sent=sent, renewed=renewed,
+                           mail_ok=lease_notify.mail_ready(db))
+
+
+@bp.post("/contracts/<int:cid>/link")
+def link_new(cid):
+    db = get_db()
+    c = _one("SELECT c.*, e.name AS employer FROM a3_contract c JOIN employer e ON e.id=c.employer_id WHERE c.id=?",
+             cid)
+    if c["status"] != "signed":
+        flash("Линк се прави само за подписан договор. Сменете статуса на „Подписан“ и запишете.", "error")
+        return redirect(url_for(".contract", cid=cid))
+    client = db.execute("SELECT contact_email FROM a3_client WHERE employer_id=?", (c["employer_id"],)).fetchone()
+    token = _new_token()
+    lid = db.execute("INSERT INTO a3_link (contract_id, employer_id, token_hash, token_tail, contact_email, created_by)"
+                     " VALUES (?,?,?,?,?,?)",
+                     (cid, c["employer_id"], _sha(token), token[-6:], (client["contact_email"] if client else ""),
+                      auth.username())).lastrowid
+    lease_db.journal(db, "create", "a3_link", lid, f"линк …{token[-6:]} — {c['employer']}", "", "",
+                     "нов линк (вижда: всички)")
+    db.commit()
+    return _show_new_link(lid, token, renewed=False)
+
+
+def _sha(token: str) -> str:
+    from .lease_portal import sha
+    return sha(token)
+
+
+VISIBILITY = (("all", "Всички работници"), ("professions", "Само избрани професии"), ("picked", "Само ръчно избрани"))
+
+
+@bp.route("/links/<int:lid>", methods=["GET", "POST"])
+def link(lid):
+    db = get_db()
+    today = date.today()
+    row = _one("SELECT l.*, e.name AS employer, c.number AS contract_number, c.status AS contract_status"
+               " FROM a3_link l JOIN employer e ON e.id=l.employer_id JOIN a3_contract c ON c.id=l.contract_id"
+               " WHERE l.id=?", lid)
+    label = f"линк …{row['token_tail']} — {row['employer']}"
+    sts = lease_workers.states(db, today)
+    _mode, profs, picked = lease_workers.link_rules(db, row)
+    errors = []
+    if request.method == "POST":
+        f = request.form
+        vis = f.get("visibility", "all")
+        if vis not in dict(VISIBILITY):
+            errors.append("Кои работници вижда: невалиден избор")
+        email = f.get("contact_email", "").strip()
+        if email and "@" not in email:
+            errors.append("Имейл: невалиден адрес")
+        try:
+            valid_until = parse_date(f.get("valid_until", ""))
+        except ValueError:
+            errors.append("Валиден до: очаква се дд.мм.гггг")
+            valid_until = row["valid_until"]
+        new_profs = {p for p in f.getlist("profession") if p.strip()}
+        new_picked = set()
+        for raw in f.getlist("worker"):
+            if raw.isdigit() and int(raw) in sts:
+                new_picked.add(int(raw))
+        if vis == "professions" and not new_profs:
+            errors.append("Изберете поне една професия или друг начин")
+        if vis == "picked" and not new_picked:
+            errors.append("Изберете поне един работник или друг начин")
+        if not errors:
+            db.execute("UPDATE a3_link SET visibility=?, contact_email=?, valid_until=?,"
+                       " updated_at=datetime('now','localtime') WHERE id=?", (vis, email, valid_until, lid))
+            _changes(db, "a3_link", lid, label, dict(row), {"visibility": vis, "contact_email": email,
+                                                            "valid_until": valid_until})
+            if new_profs != profs:
+                db.execute("DELETE FROM a3_link_profession WHERE link_id=?", (lid,))
+                db.executemany("INSERT INTO a3_link_profession (link_id, profession) VALUES (?,?)",
+                               [(lid, p) for p in sorted(new_profs)])
+                lease_db.journal(db, "update", "a3_link", lid, label, "професии", ", ".join(sorted(profs)),
+                                 ", ".join(sorted(new_profs)))
+            if new_picked != picked:
+                db.execute("DELETE FROM a3_link_worker WHERE link_id=?", (lid,))
+                db.executemany("INSERT INTO a3_link_worker (link_id, candidate_id) VALUES (?,?)",
+                               [(lid, w) for w in sorted(new_picked)])
+                lease_db.journal(db, "update", "a3_link", lid, label, "работници", _refs(sts, picked),
+                                 _refs(sts, new_picked))
+            db.commit()
+            flash("Линкът е записан. Работодателят вижда промяната веднага.", "ok")
+            return redirect(url_for(".link", lid=lid))
+        profs, picked = new_profs, new_picked
+    sessions = db.execute("SELECT * FROM a3_portal_session WHERE link_id=? AND verified_at IS NOT NULL"
+                          " AND expires_at>datetime('now','localtime') ORDER BY last_seen DESC", (lid,)).fetchall()
+    codes = db.execute("SELECT * FROM a3_portal_code WHERE link_id=? AND delivery='staff' AND used_at IS NULL"
+                       " AND expires_at>=datetime('now','localtime') AND attempts<? ORDER BY id DESC",
+                       (lid, lease_db.int_setting(db, "code_attempts"))).fetchall()
+    visible_now = lease_workers.visible(db, row, sts) if not errors else {}
+    workers = sorted((st for st in sts.values() if st.status.key != "inactive"), key=lambda s: s.w.name_lat)
+    return render_template("lease_link.html", row=row, errors=errors, visibility=VISIBILITY, profs=profs,
+                           picked=picked, professions=sorted({s.profession for s in sts.values() if s.profession}),
+                           workers=workers, sessions=sessions, codes=codes, nvisible=len(visible_now),
+                           usable=row["active"] and row["contract_status"] == "signed" and (
+                               not row["valid_until"] or row["valid_until"] >= today.isoformat()))
+
+
+def _refs(sts, ids) -> str:
+    return ", ".join(f"№ {sts[i].w.ref_no or i}" if i in sts else str(i) for i in sorted(ids))
+
+
+@bp.post("/links/<int:lid>/<action>")
+def link_action(lid, action):
+    db = get_db()
+    row = _one("SELECT l.*, e.name AS employer FROM a3_link l JOIN employer e ON e.id=l.employer_id WHERE l.id=?", lid)
+    label = f"линк …{row['token_tail']} — {row['employer']}"
+    if action == "suspend":
+        db.execute("UPDATE a3_link SET active=0, updated_at=datetime('now','localtime') WHERE id=?", (lid,))
+        db.execute("DELETE FROM a3_portal_session WHERE link_id=?", (lid,))   # ends every open session at once
+        lease_db.journal(db, "update", "a3_link", lid, label, "active", "активен", "спрян")
+        db.commit()
+        flash("Линкът е спрян. Работодателят вече не може да влезе; отворените сесии са прекратени.", "ok")
+    elif action == "resume":
+        db.execute("UPDATE a3_link SET active=1, updated_at=datetime('now','localtime') WHERE id=?", (lid,))
+        lease_db.journal(db, "update", "a3_link", lid, label, "active", "спрян", "активен")
+        db.commit()
+        flash("Линкът е пуснат отново. Работодателят потвърждава имейла си с нов код.", "ok")
+    elif action == "renew":
+        token = _new_token()
+        db.execute("UPDATE a3_link SET token_hash=?, token_tail=?, active=1, updated_at=datetime('now','localtime')"
+                   " WHERE id=?", (_sha(token), token[-6:], lid))
+        db.execute("DELETE FROM a3_portal_session WHERE link_id=?", (lid,))
+        lease_db.journal(db, "update", "a3_link", lid, label, "линк", f"…{row['token_tail']}",
+                         f"…{token[-6:]} (подновен; старият не работи)")
+        db.commit()
+        return _show_new_link(lid, token, renewed=True)
+    else:
+        abort(404)
+    return redirect(url_for(".link", lid=lid))
+
+
+# ---------------------------------------------------------------- workers (portal profile)
+
+@bp.get("/workers")
+def workers():
+    db = get_db()
+    today = date.today()
+    sts = lease_workers.states(db, today)
+    f_status = request.args.get("status", "")
+    q = request.args.get("q", "").strip().lower()
+    rows = []
+    for st in sorted(sts.values(), key=lambda s: (s.w.name_lat or s.w.name_cyr).lower()):
+        if f_status and st.status.key != f_status:
+            continue
+        if q and q not in f"{st.w.name_lat} {st.w.name_cyr} {st.profession} {st.w.ref_no}".lower():
+            continue
+        rows.append(st)
+    return render_template("lease_workers.html", rows=rows, labels=lease_status.LABELS, f_status=f_status, q=q,
+                           total=len(sts))
+
+
+PROFILE_FIELDS = [
+    ("profession", "Професия в портала", "Как работодателите търсят работника, напр. Готвач, Камериерка. Празно = "
+     "длъжността му в „База Работници“"),
+    ("experience", "Опит", "Кратко, напр. „7 г. в кухня“. Вижда се в профила в портала"),
+    ("languages", "Езици", "Напр. „хинди, английски (основно)“. Вижда се в профила в портала"),
+    ("video_url", "Видео представяне (адрес)", "Връзка към видео, което работодателят може да отвори. Само адрес, "
+     "започващ с https://"),
+]
+
+
+@bp.route("/workers/<int:cid>", methods=["GET", "POST"])
+def worker(cid):
+    db = get_db()
+    today = date.today()
+    st = lease_workers.state(db, cid, today)
+    if st is None:
+        abort(404)
+    p = st.profile
+    errors = []
+    if request.method == "POST":
+        f = request.form
+        new = {k: f.get(k, "").strip() for k, _, _ in PROFILE_FIELDS}
+        new["hidden"] = 1 if f.get("hidden") else 0
+        new["inactive"] = 1 if f.get("inactive") else 0
+        new["inactive_reason"] = f.get("inactive_reason", "").strip()
+        if new["video_url"] and not new["video_url"].startswith("https://"):
+            errors.append("Видео представяне: адресът трябва да започва с https://")
+        photo, cv = request.files.get("photo"), request.files.get("cv")
+        stored = {}
+        if photo and photo.filename:
+            try:
+                stored["photo_file"] = _store_photo(cid, photo)
+            except ValueError as exc:
+                errors.append(str(exc))
+        if cv and cv.filename:
+            try:
+                stored["cv_file"] = _store_pdf(cid, cv)
+            except ValueError as exc:
+                errors.append(str(exc))
+        if f.get("drop_photo"):
+            stored["photo_file"] = ""
+        if f.get("drop_cv"):
+            stored["cv_file"] = ""
+        if not errors:
+            new.update(stored)
+            if not db.execute("SELECT 1 FROM a3_worker WHERE candidate_id=?", (cid,)).fetchone():
+                db.execute("INSERT INTO a3_worker (candidate_id) VALUES (?)", (cid,))
+            db.execute(f"UPDATE a3_worker SET {', '.join(k + '=?' for k in new)}, updated_at=datetime('now','localtime')"
+                       " WHERE candidate_id=?", [*new.values(), cid])
+            label = f"№ {st.w.ref_no or cid} {st.w.name_lat or st.w.name_cyr}"
+            _changes(db, "a3_worker", cid, label, p, new)
+            for key in ("photo_file", "cv_file"):
+                if key in stored and p.get(key) and p.get(key) != stored[key]:
+                    (files_dir() / p[key]).unlink(missing_ok=True)
+            db.commit()
+            flash("Профилът в портала е записан.", "ok")
+            return redirect(url_for(".worker", cid=cid))
+        p = {**p, **new}
+    reservations = db.execute("SELECT r.*, e.name AS employer FROM a3_reservation r JOIN employer e"
+                              " ON e.id=r.employer_id WHERE r.candidate_id=? ORDER BY r.id DESC", (cid,)).fetchall()
+    assignments = db.execute(
+        "SELECT a.*, t.site, t.terminated_on, e.name AS client FROM a2_assignment a"
+        " LEFT JOIN a3_assignment t ON t.assignment_id=a.id LEFT JOIN employer e ON e.id=a.client_employer_id"
+        " WHERE a.candidate_id=? ORDER BY a.start_date DESC", (cid,)).fetchall()
+    card = lease_workers.portal_cards(db, {cid: st}, today, with_cv=True)[0]
+    return render_template("lease_worker.html", st=st, p=p, errors=errors, fields=PROFILE_FIELDS,
+                           reservations=reservations, assignments=assignments, card=card, today=today,
+                           shown_status=lease_reserve.shown_status, res_labels=lease_db.RESERVATION_STATUSES,
+                           duration_label=lease_reserve.duration_label)
+
+
+def _store_photo(cid: int, upload) -> str:
+    """Re-encode as JPEG: whatever was uploaded, what is served is a plain picture without hidden data."""
+    from PIL import Image, UnidentifiedImageError
+    try:
+        img = Image.open(upload.stream)
+        img.load()
+    except (UnidentifiedImageError, OSError) as exc:
+        raise ValueError("Снимка: файлът не е снимка (JPG или PNG)") from exc
+    img = img.convert("RGB")
+    img.thumbnail((800, 800))
+    name = f"{cid}-photo-{secrets.token_hex(8)}.jpg"
+    img.save(files_dir() / name, "JPEG", quality=85)
+    return name
+
+
+def _store_pdf(cid: int, upload) -> str:
+    data = upload.read()
+    if not data.startswith(b"%PDF-"):
+        raise ValueError("Автобиография: качете файл PDF")
+    name = f"{cid}-cv-{secrets.token_hex(8)}.pdf"
+    (files_dir() / name).write_bytes(data)
+    return name
+
+
+@bp.get("/workers/<int:cid>/<kind>")
+def worker_file(cid, kind):
+    column = {"photo": "photo_file", "cv": "cv_file"}.get(kind)
+    if column is None:
+        abort(404)
+    row = get_db().execute(f"SELECT {column} FROM a3_worker WHERE candidate_id=?", (cid,)).fetchone()
+    if not row or not row[0]:
+        abort(404)
+    return send_from_directory(files_dir(), row[0], as_attachment=(kind == "cv"), max_age=0)
+
+
+# ---------------------------------------------------------------- reservations
+
+RES_TABS = (("pending", "Чакащи"), ("confirmed", "Потвърдени"), ("closed", "Изтекли, отказани, отменени"))
+
+
+@bp.get("/reservations")
+def reservations():
+    db = get_db()
+    today = date.today()
+    tab = request.args.get("tab", "pending")
+    tab = tab if tab in dict(RES_TABS) else "pending"
+    rows = db.execute("SELECT r.*, e.name AS employer FROM a3_reservation r JOIN employer e ON e.id=r.employer_id"
+                      " ORDER BY r.id DESC").fetchall()
+    out = []
+    for r in rows:
+        shown = lease_reserve.shown_status(r, today)
+        group = "pending" if shown == "pending" else "confirmed" if shown == "confirmed" else "closed"
+        if group == tab:
+            out.append((r, shown))
+    names = {w.id: w for w in lease_source.workers(db, [r["candidate_id"] for r, _ in out])}
+    counts = {k: 0 for k, _ in RES_TABS}
+    for r in rows:
+        shown = lease_reserve.shown_status(r, today)
+        counts["pending" if shown == "pending" else "confirmed" if shown == "confirmed" else "closed"] += 1
+    return render_template("lease_reservations.html", rows=out, tab=tab, tabs=RES_TABS, names=names, counts=counts,
+                           labels=lease_db.RESERVATION_STATUSES, duration_label=lease_reserve.duration_label)
+
+
+def _employer_of_record(db, w) -> int | None:
+    configured = lease_db.setting(db, "employer_of_record_id")
+    if configured.isdigit() and db.execute("SELECT 1 FROM employer WHERE id=?", (int(configured),)).fetchone():
+        return int(configured)
+    return w.base_employer_id
+
+
+def _contract_rate(db, contract_id, position: str):
+    if not contract_id:
+        return None
+    row = db.execute("SELECT rate FROM a3_contract_rate WHERE contract_id=? AND hour_type IN ('', 'regular')"
+                     " AND lower(trim(position))=lower(trim(?)) ORDER BY hour_type LIMIT 1",
+                     (contract_id, position)).fetchone()
+    return row["rate"] if row else None
+
+
+@bp.route("/reservations/<int:rid>", methods=["GET", "POST"])
+def reservation(rid):
+    db = get_db()
+    today = date.today()
+    r = _one("SELECT r.*, e.name AS employer, c.number AS contract_number FROM a3_reservation r"
+             " JOIN employer e ON e.id=r.employer_id LEFT JOIN a3_contract c ON c.id=r.contract_id WHERE r.id=?", rid)
+    st = lease_workers.state(db, r["candidate_id"], today, with_holds=False)   # the worker apart from holds
+    start, end = lease_reserve.period_of(r)
+    profession = st.profession if st else ""
+    values = {"employer_of_record_id": _employer_of_record(db, st.w) if st else None, "position": profession,
+              "site": "", "start_date": start.isoformat(), "end_date": end.isoformat(), "work_from": r["work_from"],
+              "work_to": r["work_to"], "pay_rate": lease_db.setting(db, "default_pay_rate"),
+              "bill_rate": _contract_rate(db, r["contract_id"], profession) or "", "notes": r["note"]}
+    errors = []
+    if request.method == "POST":
+        f = request.form
+        values = {k: f.get(k, "").strip() for k in values}
+        eor = f.get("employer_of_record_id", type=int)
+        if not eor or not db.execute("SELECT 1 FROM employer WHERE id=?", (eor,)).fetchone():
+            errors.append("Работодател по трудов договор: изберете фирма")
+        s_date = e_date = None
+        try:
+            s_date, e_date = lease_status.d(parse_date(values["start_date"])), lease_status.d(parse_date(values["end_date"]))
+        except ValueError:
+            pass
+        if not s_date or not e_date:
+            errors.append("Начало и край: очаква се дд.мм.гггг")
+        pay = bill = None
+        try:
+            pay, bill = lease_db.money(values["pay_rate"]), lease_db.money(values["bill_rate"])
+        except ValueError:
+            errors.append("Ставките трябва да са числа, напр. 3,20")
+        if pay is None or bill is None:
+            errors.append("Попълнете и двете ставки: на работника и за фактуриране")
+        from .lease_portal import _hhmm
+        wf, wt = _hhmm(values["work_from"]), _hhmm(values["work_to"])
+        if wf is None or wt is None:
+            errors.append("Работно време: чч:мм")
+        if not values["position"]:
+            errors.append("Длъжност: задължително поле")
+        if not errors:
+            aid, err = lease_reserve.confirm(
+                db, rid, employer_of_record_id=eor, position=values["position"], site=values["site"], start=s_date,
+                end=e_date, work_from=wf, work_to=wt, pay_rate=pay, bill_rate=bill, notes=values["notes"], today=today)
+            if err:
+                errors.append(err)
+            else:
+                flash("Резервацията е потвърдена и вече е назначение.", "ok")
+                return redirect(url_for(".reservation", rid=rid))
+        values["employer_of_record_id"] = eor
+    sites = [x["address"] for x in db.execute("SELECT address FROM employer_address WHERE employer_id=?"
+                                              " ORDER BY sort_order, id", (r["employer_id"],))]
+    return render_template(
+        "lease_reservation.html", r=r, st=st, shown=lease_reserve.shown_status(r, today), errors=errors,
+        values=values, labels=lease_db.RESERVATION_STATUSES, start=start, end=end, sites=sites,
+        employers=db.execute("SELECT id, name FROM employer ORDER BY name").fetchall(),
+        duration_label=lease_reserve.duration_label)
+
+
+@bp.post("/reservations/<int:rid>/refuse")
+def reservation_refuse(rid):
+    db = get_db()
+    _one("SELECT id FROM a3_reservation WHERE id=?", rid)
+    err = lease_reserve.refuse(db, rid, reason=request.form.get("reason", "").strip()[:300], today=date.today())
+    flash(err[:1].upper() + err[1:] + "." if err else "Резервацията е отказана. Работникът е свободен.",
+          "error" if err else "ok")
+    return redirect(url_for(".reservation", rid=rid))
+
+
+# ---------------------------------------------------------------- settings (super user)
+
+@bp.route("/settings", methods=["GET", "POST"])
+@auth.super_required
+def settings():
+    db = get_db()
+    s = lease_db.settings(db)
+    stages = lease_source.stages(db)
+    errors = []
+    if request.method == "POST":
+        f = request.form
+        new = {}
+        for key, label, kind, _default, _help in lease_db.SETTINGS:
+            if kind == "stages":
+                new[key] = "\n".join(x for x in stages if x in f.getlist(key))
+                continue
+            raw = f.get(key, "").strip()
+            if kind == "int":
+                if not raw.isdigit():
+                    errors.append(f"{label}: цяло число")
+                    continue
+            elif kind == "money" and raw:
+                try:
+                    if lease_db.money(raw) is None or lease_db.money(raw) < 0:
+                        raise ValueError
+                    raw = str(lease_db.money(raw))
+                except ValueError:
+                    errors.append(f"{label}: число, напр. 3,20")
+                    continue
+            elif kind.startswith("choice:") and raw not in kind[7:].split("/"):
+                errors.append(f"{label}: невалиден избор")
+                continue
+            elif kind == "dates":
+                days = []
+                for line in lease_db.lines(raw):
+                    try:
+                        days.append(parse_date(line))
+                    except ValueError:
+                        errors.append(f"{label}: „{line}“ не е дата (дд.мм.гггг)")
+                raw = "\n".join(sorted(set(days)))
+            elif kind == "employer" and raw and not (raw.isdigit() and db.execute(
+                    "SELECT 1 FROM employer WHERE id=?", (int(raw),)).fetchone()):
+                errors.append(f"{label}: невалиден избор")
+                continue
+            new[key] = raw
+        if not errors:
+            for k, v in new.items():
+                lease_db.set_setting(db, k, v)
+            db.commit()
+            flash("Настройките са записани.", "ok")
+            return redirect(url_for(".settings"))
+        s = {**s, **new}
+    return render_template("lease_settings.html", s=s, settings=lease_db.SETTINGS, stages=stages, errors=errors,
+                           employers=db.execute("SELECT id, name FROM employer ORDER BY name").fetchall(),
+                           choice_labels={"generalised": "обобщено", "name": "с име", "date": "дата", "age": "възраст"})

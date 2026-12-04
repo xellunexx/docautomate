@@ -1,0 +1,49 @@
+{% extends 'base.html' %}
+{% block title %}Резервация {{ r.id }}{% endblock %}
+{% block body %}
+{% include '_lease_nav.html' %}
+<p class="crumbs"><a href="{{ url_for('lease_admin.reservations') }}">Резервации</a> /</p>
+<h1>Резервация: {{ st.w.name_lat if st else '—' }} → {{ r.employer }}</h1>
+<div class="panel facts">
+  <div><span class="muted small">Статус</span><br><strong>{{ labels[shown] }}</strong>{% if r.preliminary %} <span class="tag warn">предварителна</span>{% endif %}</div>
+  <div><span class="muted small">Желано начало</span><br>{{ start|bgdate }}</div>
+  <div><span class="muted small">Продължителност</span><br>{{ duration_label(r.duration_n, r.duration_unit) }} (до {{ end|bgdate }})</div>
+  <div><span class="muted small">Работно време</span><br>{{ r.work_from or '—' }}{% if r.work_to %}–{{ r.work_to }}{% endif %}</div>
+  <div><span class="muted small">Пази се до</span><br>{{ r.hold_until|bgdate }}</div>
+  <div><span class="muted small">Договор</span><br>{{ ('№ ' ~ r.contract_number) if r.contract_number else '—' }}</div>
+  <div><span class="muted small">Направена</span><br>{{ r.created_at|bgdate }} {{ r.created_at[11:16] }}, {{ r.created_by }}</div>
+  {% if r.decided_at %}<div><span class="muted small">Решение</span><br>{{ r.decided_at|bgdate }}, {{ r.decided_by }}{% if r.decision_note %}: {{ r.decision_note }}{% endif %}</div>{% endif %}
+</div>
+{% if r.note %}<p class="panel preline"><span class="muted small">Бележка от работодателя</span><br>{{ r.note }}</p>{% endif %}
+{% if st %}<p>Работникът (без резервациите): <strong>{{ st.status.label }}</strong> · етап на документите: {{ st.w.stage or '—' }} · <a href="{{ url_for('lease_admin.worker', cid=st.w.id) }}">профил</a></p>{% endif %}
+{% if r.assignment_id %}<p class="flash ok">Потвърдена: назначение от {{ start|bgdate }}.</p>{% endif %}
+{% if shown == 'pending' %}
+{% if errors %}<div class="flash error">{% for x in errors %}{{ x }}<br>{% endfor %}</div>{% endif %}
+<form method="post" class="panel">
+  <h2>Потвърди като назначение</h2>
+  <div class="grid-form">
+    <div class="field wide"><label for="a-eor">Работодател по трудов договор</label>
+      <select id="a-eor" name="employer_of_record_id" data-help="as:employer_of_record_id" title="Фирмата, с която работникът има трудов договор при това назначение">
+        <option value="">— изберете —</option>
+        {% for e in employers %}<option value="{{ e.id }}" {{ 'selected' if values.employer_of_record_id|string == e.id|string }}>{{ e.name }}</option>{% endfor %}
+      </select></div>
+    <div class="field"><label for="a-position">Длъжност</label><input id="a-position" name="position" value="{{ values.position or '' }}" data-help="as:position"></div>
+    <div class="field wide"><label for="a-site">Обект / адрес</label><input id="a-site" name="site" value="{{ values.site or '' }}" list="sites" data-help="as:site">
+      <datalist id="sites">{% for s in sites %}<option value="{{ s }}">{% endfor %}</datalist></div>
+    <div class="field"><label for="a-start">Начало</label><input id="a-start" name="start_date" value="{{ values.start_date|bgdate }}" placeholder="дд.мм.гггг" data-help="as:start_date"></div>
+    <div class="field"><label for="a-end">Край (работа осигурена до)</label><input id="a-end" name="end_date" value="{{ values.end_date|bgdate }}" placeholder="дд.мм.гггг" data-help="as:end_date"></div>
+    <div class="field"><label for="a-from">Работно време от</label><input id="a-from" name="work_from" value="{{ values.work_from or '' }}" placeholder="чч:мм" data-help="as:work_from"></div>
+    <div class="field"><label for="a-to">до</label><input id="a-to" name="work_to" value="{{ values.work_to or '' }}" placeholder="чч:мм" data-help="as:work_to"></div>
+    <div class="field"><label for="a-pay">Ставка на работника (евро/ч)</label><input id="a-pay" name="pay_rate" value="{{ values.pay_rate or '' }}" inputmode="decimal" data-help="as:pay_rate"></div>
+    <div class="field"><label for="a-bill">Ставка за фактуриране (евро/ч без ДДС)</label><input id="a-bill" name="bill_rate" value="{{ values.bill_rate or '' }}" inputmode="decimal" data-help="as:bill_rate"></div>
+    <div class="field wide"><label for="a-notes">Бележки</label><textarea id="a-notes" name="notes" rows="2" data-help="as:notes">{{ values.notes or '' }}</textarea></div>
+  </div>
+  <div class="form-actions"><button class="btn primary" data-help="confirm" title="Прави назначение от резервацията. Отказва, ако работникът има друго назначение в този период">Потвърди</button></div>
+</form>
+<form method="post" action="{{ url_for('lease_admin.reservation_refuse', rid=r.id) }}" class="panel inline-form">
+  <label for="refuse-reason">Причина за отказ</label>
+  <input id="refuse-reason" name="reason" class="name-input" data-help="refuse-reason">
+  <button class="btn danger" data-help="refuse" title="Отказва резервацията; работникът става свободен веднага">Откажи</button>
+</form>
+{% endif %}
+{% endblock %}
