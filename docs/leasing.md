@@ -66,10 +66,12 @@ Stage 3 decisions (this lane; reversible):
 - **All money arithmetic is in `lease_calc`** (the L2 contract, built by this lane per the operator note): Decimal
   only, each line rounded once (half up), totals are sums of rounded lines. `lease_pay` only gathers the inputs
   and stores the results.
-- **No statutory value is built in.** Contributions (employee, employer), income tax, minimum and maximum
-  insurable income and VAT are settings typed as percents or euros; the hour types' pay and billing
-  coefficients too. While a rate the month needs is empty the payroll is not computed, the export refuses and a
-  pro forma without VAT is refused. The values to confirm with the accountant are listed in `docs/lease-calc.md`.
+- **Statutory values are defaults, never fixed** (turn 4, Q8). Contributions (employee, employer), income tax,
+  the maximum insurable income and VAT are settings typed as percents or euros; the hour types' pay and billing
+  coefficients too. Their defaults are the values in force on 2026-12-04, fetched from official sources
+  (`docs/lease-calc.md` § 4, each with act, article, source and dates); the minimum insurable income and the night
+  coefficient stay empty (§ 4.3). While a rate the month needs is empty the payroll is not computed, the export
+  refuses and a pro forma without VAT is refused.
 - **Payroll**: one payslip per worker and month over all his leasing assignments in the month, each part at that
   assignment's pay rate × the hour type's coefficient. A worker with hours on an assignment without a pay rate is
   flagged and not computed (no default is guessed).
@@ -206,9 +208,10 @@ Staff (prefix `/leasing`, behind the normal login of the Staff Management instan
 |---|---|---|
 | hold_working_days | 2 | spec 4.4 (mockups say 5 — Q2: answered, one point back to the operator, §9) |
 | holidays | empty | never invent holidays |
-| hour types (key, label, pay coefficient, billing coefficient) | Редовни (1), Извънредни, Нощни, Празнични — coefficients empty | spec 5.2 + mockup 6; no statutory value from memory |
-| employee_contribution_pct, employer_contribution_pct, income_tax_pct (percent); min_insurable_income, max_insurable_income (euro) | empty | to confirm with the accountant; payroll is not computed without them |
-| vat_pct | empty | to confirm with the accountant; no pro forma without it |
+| hour types (key, label, pay coefficient, billing coefficient) | Редовни (1), Извънредни (1,5 / 1,5), Нощни (empty), Празнични (2 / 2) | spec 5.2 + mockup 6; КТ чл. 262 and 264; night work is an amount per hour (НСОРЗ чл. 8); billing = pay is an assumption (`docs/lease-calc.md` § 4) |
+| employee_contribution_pct, employer_contribution_pct, income_tax_pct (percent); max_insurable_income (euro) | 13,78; 19,02; 10; 2 300 | statutory on 2026-12-04 (`docs/lease-calc.md` § 4); 19,02 assumes activity 78 |
+| min_insurable_income (euro) | empty | the law's minimum is per profession group and per day worked; one monthly number would over-charge a part month (`docs/lease-calc.md` § 4.3) |
+| vat_pct | 20 | ЗДДС чл. 66 |
 | (payment term) | — | not a setting: the contract carries it; due date = issue date + term |
 | notice_days | 30 | spec 5.1 |
 | hours_confirm_days (days after the month for the employer's confirmation) | 5 | mockup 6 (05.12 for November) |
@@ -276,7 +279,7 @@ document; this list replaces them. Stage = where it is built. Status is filled i
 | A44 | 5.2 | Entry by the admin, Excel import (template per employer), the employer in the portal | 2 | done — staff grid, Excel template + import (all or nothing), employer grid in the portal |
 | A45 | 5.2 | Employer confirms weekly and monthly; confirmed is locked; only the admin changes it, with a reason in the journal | 2 | done — week and month confirmation, lock, staff change with reason in the journal; dispute note; a month whose invoice is approved or issued is locked for staff, the Excel import and the employer alike — corrections go through the accounting program (review #2) |
 | A46 | 5.3 | Pay from hours and hourly rate | 3 | done — `lease_calc.payslip` from `lease_pay.payroll` (`test_payroll_waits_for_the_rates_then_computes_each_worker_and_exports`) |
-| A47 | 5.3 | Contributions and tax from gross at the current rates, as settings | 3 | done — rates are settings (percent / euro); empty → not computed; no statutory value built in |
+| A47 | 5.3 | Contributions and tax from gross at the current rates, as settings | 3 | done — rates are settings (percent / euro); empty → not computed; defaults are the statutory values on 2026-12-04, with sources (turn 4, `docs/lease-calc.md` § 4) |
 | A48 | 5.3 | Deductions per worker: accommodation, transport, advances, other; monthly or once | 3 | done — /leasing/deductions; net never negative, the rest shown as „Неудържано“ |
 | A49 | 5.3 | Monthly payroll per worker (hours by type, gross, contributions, tax, deductions, net) + Excel/CSV export | 3 | done — /leasing/payroll with Excel and CSV export |
 | A50 | 5.4 | Invoice = confirmed hours × billing rate, per hour type where rates differ | 3 | done — lines per worker × hour type; agreed rate per type, else regular × billing coefficient (marked *); a type with neither an agreed rate nor a billing coefficient stops the pro forma, naming the worker and the type (review #3); positions are matched trimmed and in any case (review #12) |

@@ -2,8 +2,9 @@
 accepted, unchanged hours → the tax invoice's number and dates → payments), the employer's „Фактури“ page and its
 PDFs (scoped by employer), exports, and the reports for the super user only.
 
-The rates here (10 %, 20 %, 10 %, VAT 20 %, coefficient 1,5) are invented test values, not the statutory ones:
-the program does not know those and refuses to compute until they are typed in the settings. All data is invented."""
+The rates here (10 %, 20 %, 10 %, VAT 20 %, coefficient 1,5) are invented test values typed over the statutory
+defaults (turn 4, docs/lease-calc.md), so the arithmetic stays easy to follow; an emptied rate still stops the payroll.
+All data is invented."""
 import csv
 import io
 from datetime import date, timedelta
@@ -69,6 +70,7 @@ def test_payroll_waits_for_the_rates_then_computes_each_worker_and_exports(lapp,
     ns = seed(lapp)
     _aid, first, _last = month_of_work(lapp, ns)
     m = ym(first)
+    rates(lapp, employee_contribution_pct="")          # turn 4: the rates have defaults; an emptied one still stops
     page = staff.get(f"/leasing/payroll?m={m}").get_data(as_text=True)
     assert "Ведомостта не може да се смята" in page and "осигуровки" in page.lower()
     r = staff.get(f"/leasing/payroll/export.csv?m={m}", follow_redirects=True)
