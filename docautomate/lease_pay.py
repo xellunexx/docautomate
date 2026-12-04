@@ -444,16 +444,20 @@ def _h(v) -> str:
     return lease_ops.fmt_h(lease_calc.dec(v))
 
 
-def invoice_pdf(conn, row) -> bytes:
+def invoice_doc(conn, row) -> dict:
+    """The words of the invoice PDF. It is a data document, not the tax invoice (Q12; review #4): the tax invoice
+    is issued in the accounting program, so an issued invoice's PDF says „Данни за фактура № …“."""
     labels_ = labels(conn)
     brand = lease_db.portal_name(conn)
     lines = conn.execute("SELECT * FROM a3_invoice_line WHERE invoice_id=? ORDER BY id", (row["id"],)).fetchall()
     vat_pct = f"{lease_calc.as_percent(row['vat_rate']):f}".replace(".", ",")
-    title = (f"Фактура № {row['number']}" if row["status"] == "issued" else "Проформа") + f" – {month_label(row['period'])}"
+    title = ((f"Данни за фактура № {row['number']}" if row["status"] == "issued" else "Проформа")
+             + f" – {month_label(row['period'])}")
     intro = [f"Доставчик: {brand}", f"Получател: {row['employer']}"]
     if row["status"] == "issued":
         intro.append(f"Дата: {lease_status.bg(lease_status.d(row['issue_date']))} · падеж: "
                      f"{lease_status.bg(lease_status.d(row['due_date']))}")
+        intro.append("Данъчната фактура се издава от счетоводната програма.")
     else:
         intro.append("Проформа – не е данъчна фактура.")
     rows = [[ln["worker"], ln["position"], labels_.get(ln["hour_type"], ln["hour_type"]), _h(ln["hours"]),
@@ -463,7 +467,13 @@ def invoice_pdf(conn, row) -> bytes:
             f"Общо: {lease_db.fmt_eur(row['gross'])} евро"]
     if any(ln["fallback"] for ln in lines):
         foot.append("* редовната ставка по договора, умножена по коефициента за вида часове (няма отделна договорена ставка)")
-    return _pdf(title, intro, ["Работник", "Длъжност", "Вид", "Часове", "Ставка, евро", "Сума, евро"], rows, foot)
+    return {"title": title, "intro": intro, "head": ["Работник", "Длъжност", "Вид", "Часове", "Ставка, евро", "Сума, евро"],
+            "rows": rows, "foot": foot}
+
+
+def invoice_pdf(conn, row) -> bytes:
+    doc = invoice_doc(conn, row)
+    return _pdf(doc["title"], doc["intro"], doc["head"], doc["rows"], doc["foot"])
 
 
 def annex_data(conn, row) -> dict:

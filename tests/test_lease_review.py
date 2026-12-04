@@ -160,3 +160,17 @@ def test_3_overtime_without_an_agreed_rate_or_a_billing_coefficient_stops_the_pr
         ("regular", "10.00", "800.00", 0), ("overtime", "16.00", "64.00", 0)]
     conn.close()
 
+
+# ---------------------------------------------------------------------------------------- 4: the PDF's title
+
+def test_4_the_pdf_of_an_issued_invoice_says_it_holds_the_data_not_the_tax_invoice(lapp, staff):
+    from docautomate import lease_pay
+    ns = seed(lapp)
+    _aid, iid, _first, a = invoiced(lapp, staff, ns)
+    conn = db(lapp)
+    doc = lease_pay.invoice_doc(conn, lease_pay.invoice_row(conn, iid))
+    conn.close()
+    assert doc["title"].startswith("Данни за фактура № 0000000777")
+    assert "Данъчната фактура се издава от счетоводната програма." in doc["intro"]
+    assert a.get(f"/naem/fakturi/{iid}.pdf").status_code == 200
+
