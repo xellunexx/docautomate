@@ -8,5 +8,8 @@
   <a href="{{ url_for('lease_admin.assignments') }}" data-help="lease-tab-assignments" class="{{ 'on' if ep in ('lease_admin.assignments', 'lease_admin.assignment') }}" title="Кой работник при кой работодател е и до кога: списък и календар">Кой къде работи</a>
   <a href="{{ url_for('lease_admin.hours') }}" data-help="lease-tab-hours" class="{{ 'on' if ep in ('lease_admin.hours', 'lease_admin.hours_grid') }}" title="Отработените часове по работодател и месец">Часове</a>
   <a href="{{ url_for('lease_admin.ratings') }}" data-help="lease-tab-ratings" class="{{ 'on' if ep == 'lease_admin.ratings' }}" title="Оценките от работодателите">Оценки</a>
+  <a href="{{ url_for('lease_admin.payroll') }}" data-help="lease-tab-payroll" class="{{ 'on' if ep in ('lease_admin.payroll', 'lease_admin.deductions') }}" title="Ведомостта за месеца, удръжките и разходите">Заплати</a>
+  <a href="{{ url_for('lease_admin.invoices') }}" data-help="lease-tab-invoices" class="{{ 'on' if ep in ('lease_admin.invoices', 'lease_admin.invoice') }}" title="Проформи, фактури и плащания">Фактури</a>
+  {% if current_user.is_super %}<a href="{{ url_for('lease_admin.reports') }}" data-help="lease-tab-reports" class="{{ 'on' if ep == 'lease_admin.reports' }}" title="Марж, свободни до 30/60 дни, неплатени фактури (само супер юзър)">Отчети</a>{% endif %}
   {% if current_user.is_super %}<a href="{{ url_for('lease_admin.settings') }}" data-help="lease-tab-settings" class="{{ 'on' if ep == 'lease_admin.settings' }}" title="Сроковете, ставките и другите числа на преотдаването (само супер юзър)">Настройки</a>{% endif %}
 </nav>

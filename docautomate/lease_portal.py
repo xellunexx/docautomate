@@ -9,6 +9,7 @@ a CSRF token; state changes are POST only.
 from __future__ import annotations
 
 import hashlib
+import io
 import hmac
 import secrets
 from datetime import date, datetime, timedelta
@@ -18,7 +19,8 @@ from pathlib import Path
 from flask import (Blueprint, abort, current_app, g, make_response, redirect, render_template, request,
                    send_from_directory, url_for)
 
-from . import lease_db, lease_notify, lease_ops, lease_reserve, lease_source, lease_status, lease_workers
+from . import (lease_calc, lease_db, lease_notify, lease_ops, lease_reserve, lease_source, lease_status,
+               lease_workers)
 from .db import get_db
 from .portal import LEASE_COOKIE, LEASE_PREFIX
 
@@ -642,3 +644,51 @@ def hours_grid(aid):
     return render_template("lease_portal_hours_grid.html", a=a, ym=ym, prev=lease_ops.shift_month(ym, -1),
                            next=lease_ops.shift_month(ym, 1), gr=lease_ops.grid(db, a, ym), errors=errors,
                            fmt_h=lease_ops.fmt_h, active="hours")
+
+
+# ---------------------------------------------------------------- Stage 3: „Фактури“ (mockup 7)
+
+@bp.get("/fakturi")
+def invoices():
+    from . import lease_pay
+    db = get_db()
+    today = date.today()
+    rows = lease_pay.invoices(db, today, client_id=g.portal["employer_id"])
+    open_ = [x for x in rows if x["pay"] and x["pay"]["state"] != "paid"]
+    proforma = next((x for x in rows if x["r"]["status"] in ("proforma", "approved")), None)
+    rates = db.execute("SELECT position, rate FROM a3_contract_rate WHERE contract_id=? AND hour_type='' ORDER BY position",
+                       (g.portal["contract_id"],)).fetchall()
+    return render_template(
+        "lease_portal_invoices.html", rows=rows, proforma=proforma, rates=rates, active="invoices",
+        to_pay=lease_calc.total(x["pay"]["left"] for x in open_),
+        next_due=min(open_, key=lambda x: x["r"]["due_date"] or "9999") if open_ else None,
+        fmt=lambda v: lease_db.fmt_eur(v) if v not in (None, "") else "0,00",
+        fmt_h=lambda v: lease_ops.fmt_h(lease_db.money(v)))
+
+
+def _my_invoice(iid: int):
+    from . import lease_pay
+    r = lease_pay.invoice_row(get_db(), iid, client_id=g.portal["employer_id"])
+    if r is None or r["status"] == "cancelled":
+        abort(404)
+    return r
+
+
+@bp.get("/fakturi/<int:iid>.pdf")
+def invoice_pdf(iid):
+    from flask import send_file
+
+    from . import lease_pay
+    r = _my_invoice(iid)
+    return send_file(io.BytesIO(lease_pay.invoice_pdf(get_db(), r)), mimetype="application/pdf",
+                     download_name=f"faktura-{r['period']}.pdf")
+
+
+@bp.get("/fakturi/<int:iid>/chasove.pdf")
+def invoice_annex(iid):
+    from flask import send_file
+
+    from . import lease_pay
+    r = _my_invoice(iid)
+    return send_file(io.BytesIO(lease_pay.annex_pdf(get_db(), r)), mimetype="application/pdf",
+                     download_name=f"chasove-{r['period']}.pdf")

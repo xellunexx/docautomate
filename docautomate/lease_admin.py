@@ -15,7 +15,8 @@ from pathlib import Path
 from flask import (Blueprint, abort, current_app, flash, g, redirect, render_template, request, send_from_directory,
                    url_for)
 
-from . import auth, lease_db, lease_notify, lease_ops, lease_reserve, lease_source, lease_status, lease_workers
+from . import (auth, lease_calc, lease_db, lease_notify, lease_ops, lease_pay, lease_reserve, lease_source,
+               lease_status, lease_workers)
 from .db import get_db
 from .grammar import parse_date
 
@@ -150,7 +151,8 @@ def client(eid):
                            labels={k: (lbl, h) for k, lbl, h in CLIENT_FIELDS},
                            contracts=contracts, links=links, reservations=reservations, names=names,
                            statuses=dict(lease_db.CONTRACT_STATUSES), today=date.today(),
-                           shown_status=lease_reserve.shown_status, res_labels=lease_db.RESERVATION_STATUSES)
+                           shown_status=lease_reserve.shown_status, res_labels=lease_db.RESERVATION_STATUSES,
+                           invoices=lease_pay.invoices(db, date.today(), client_id=eid), fmt=_fmt)
 
 
 # ---------------------------------------------------------------- contracts and rates
@@ -682,6 +684,14 @@ def settings():
                 except ValueError:
                     errors.append(f"{label}: число, напр. 3,20")
                     continue
+            elif kind == "percent" and raw:
+                try:
+                    if lease_db.money(raw) is None or not (0 <= lease_db.money(raw) < 100):
+                        raise ValueError
+                    raw = str(lease_db.money(raw))
+                except ValueError:
+                    errors.append(f"{label}: процент от 0 до 100, напр. 13,78")
+                    continue
             elif kind.startswith("choice:") and raw not in kind[7:].split("/"):
                 errors.append(f"{label}: невалиден избор")
                 continue
@@ -698,14 +708,16 @@ def settings():
                 errors.append(f"{label}: невалиден избор")
                 continue
             new[key] = raw
+        types = _hour_types_from(f, lease_db.hour_types(db), errors)
         if not errors:
             for k, v in new.items():
                 lease_db.set_setting(db, k, v)
+            lease_db.set_setting(db, "hour_types", json.dumps(types, ensure_ascii=False))
             db.commit()
             flash("Настройките са записани.", "ok")
             return redirect(url_for(".settings"))
         s = {**s, **new}
-    return render_template("lease_settings.html", s=s, settings=lease_db.SETTINGS, stages=stages, errors=errors,
+    return render_template("lease_settings.html", hour_types=lease_db.hour_types(db), s=s, settings=lease_db.SETTINGS, stages=stages, errors=errors,
                            employers=db.execute("SELECT id, name FROM employer ORDER BY name").fetchall(),
                            choice_labels={"generalised": "обобщено", "name": "с име", "date": "дата", "age": "възраст",
                                           "off": "не", "on": "да"})
@@ -948,3 +960,239 @@ def rating_comment(aid, action):
         db.commit()
         flash("Коментарът е скрит от портала." if action == "hide" else "Коментарът се вижда отново.", "ok")
     return redirect(url_for(".ratings"))
+
+
+def _hour_types_from(form, current: list, errors: list) -> list:
+    """The hour types' labels and coefficients from the settings form (ht-<key>-label/pay/bill)."""
+    out = []
+    for t in current:
+        k = t["key"]
+        label = (form.get(f"ht-{k}-label", t["label"]) or "").strip() or t["label"]
+        row = {"key": k, "label": label}
+        for part, name in (("pay", "pay_coef"), ("bill", "bill_coef")):
+            raw = (form.get(f"ht-{k}-{part}", t.get(name, "")) or "").strip()
+            if k == "regular" and part == "pay":
+                raw = "1"                       # the regular rate itself; lease_calc requires 1
+            try:
+                v = lease_db.money(raw)
+                if v is not None and v <= 0:
+                    raise ValueError
+            except ValueError:
+                errors.append(f"{label}: коефициентът е число над 0, напр. 1,5")
+                v = None
+            row[name] = "" if v is None else str(v)
+        out.append(row)
+    return out
+
+
+# ---------------------------------------------------------------- Stage 3: payroll, deductions, invoices, reports
+
+def _fmt(v) -> str:
+    return lease_db.fmt_eur(v) if v not in (None, "") else ""
+
+
+@bp.get("/payroll")
+def payroll():
+    db = get_db()
+    today = date.today()
+    ym = lease_ops.month_of(request.args.get("m") or lease_ops.shift_month(today.strftime("%Y-%m"), -1), today)
+    return render_template("lease_payroll.html", pr=lease_pay.payroll(db, ym, today), ym=ym,
+                           month=lease_pay.month_label(ym), prev=lease_ops.shift_month(ym, -1),
+                           next=lease_ops.shift_month(ym, 1), fmt=_fmt, fmt_h=lease_ops.fmt_h)
+
+
+@bp.get("/payroll/export.<fmt>")
+def payroll_export(fmt):
+    if fmt not in ("csv", "xlsx"):
+        abort(404)
+    db = get_db()
+    today = date.today()
+    ym = lease_ops.month_of(request.args.get("m"), today)
+    pr = lease_pay.payroll(db, ym, today)
+    if pr["problems"]:
+        flash("Ведомостта не може да се смята: " + "; ".join(pr["problems"]), "error")
+        return redirect(url_for(".payroll", m=ym))
+    from flask import send_file
+    if fmt == "csv":
+        return send_file(io.BytesIO(lease_pay.payroll_csv(db, pr)), as_attachment=True,
+                         download_name=f"vedomost-{ym}.csv", mimetype="text/csv")
+    return send_file(io.BytesIO(lease_pay.payroll_xlsx(db, pr)), as_attachment=True, download_name=f"vedomost-{ym}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+def _month_field(value) -> str | None:
+    v = (value or "").strip()
+    if not v:
+        return None
+    try:
+        return date.fromisoformat(v + "-01").strftime("%Y-%m")
+    except ValueError:
+        return ""
+
+
+@bp.route("/deductions", methods=["GET", "POST"])
+def deductions():
+    db = get_db()
+    today = date.today()
+    errors = []
+    workers = lease_source.workers(db)
+    known = {w.id for w in workers}
+    if request.method == "POST":
+        f = request.form
+        what = f.get("what")
+        cid = f.get("worker", type=int)
+        if cid not in known:
+            errors.append("Работник: изберете от списъка")
+        try:
+            amount = lease_db.money(f.get("amount"))
+        except ValueError:
+            amount = None
+        if amount is None or amount <= 0:
+            errors.append("Сума: положително число, напр. 200,00")
+        if what == "deduction":
+            kind, mode = f.get("kind"), f.get("mode")
+            frm, to = _month_field(f.get("from_month")), _month_field(f.get("to_month"))
+            if kind not in lease_pay.DEDUCTION_LABELS or mode not in ("monthly", "once"):
+                errors.append("Вид: невалиден избор")
+            if not frm or to == "" or (to and to < frm):
+                errors.append("Месеци: „от“ е задължителен, „до“ не може да е преди него")
+            if not errors:
+                did = db.execute("INSERT INTO a3_deduction (candidate_id, kind, label, amount, mode, from_month, to_month,"
+                                 " created_by) VALUES (?,?,?,?,?,?,?,?)",
+                                 (cid, kind, f.get("label", "").strip(), str(amount), mode, frm,
+                                  None if mode == "once" else to, auth.username())).lastrowid
+                lease_db.journal(db, "create", "a3_deduction", did, f"удръжка: работник {cid}", "сума", "",
+                                 f"{lease_pay.DEDUCTION_LABELS[kind]} {lease_db.fmt_eur(amount)} евро, "
+                                 + ("еднократно " + frm if mode == "once" else f"всеки месец от {frm}" + (f" до {to}" if to else "")))
+        elif what == "cost":
+            kind, month = f.get("kind"), _month_field(f.get("month"))
+            if kind not in lease_pay.COST_LABELS:
+                errors.append("Вид: невалиден избор")
+            if not month:
+                errors.append("Месец: задължително")
+            if not errors:
+                xid = db.execute("INSERT INTO a3_cost (candidate_id, month, kind, amount, note, created_by) VALUES (?,?,?,?,?,?)",
+                                 (cid, month, kind, str(amount), f.get("note", "").strip(), auth.username())).lastrowid
+                lease_db.journal(db, "create", "a3_cost", xid, f"разход на фирмата: работник {cid}", "сума", "",
+                                 f"{lease_pay.COST_LABELS[kind]} {lease_db.fmt_eur(amount)} евро за {month}")
+        else:
+            abort(400)
+        if not errors:
+            db.commit()
+            flash("Записано.", "ok")
+            return redirect(url_for(".deductions"))
+    names = {w.id: f"№ {w.ref_no or w.id} {w.name_lat or w.name_cyr}" for w in workers}
+    return render_template("lease_deductions.html", errors=errors, workers=workers, names=names,
+                           kinds=lease_pay.DEDUCTION_LABELS, cost_kinds=lease_pay.COST_LABELS, ym=today.strftime("%Y-%m"),
+                           deductions=db.execute("SELECT * FROM a3_deduction ORDER BY id DESC").fetchall(),
+                           costs=db.execute("SELECT * FROM a3_cost ORDER BY month DESC, id DESC").fetchall(), fmt=_fmt)
+
+
+@bp.post("/deductions/<int:did>/stop")
+def deduction_stop(did):
+    db = get_db()
+    d = _one("SELECT * FROM a3_deduction WHERE id=?", did)
+    last = lease_ops.shift_month(date.today().strftime("%Y-%m"), -1)
+    if d["mode"] != "monthly" or d["to_month"]:
+        abort(400)
+    db.execute("UPDATE a3_deduction SET to_month=? WHERE id=?", (max(last, d["from_month"]), did))
+    lease_db.journal(db, "update", "a3_deduction", did, f"удръжка {did}", "до месец", "", max(last, d["from_month"]))
+    db.commit()
+    flash("Удръжката е спряна.", "ok")
+    return redirect(url_for(".deductions"))
+
+
+@bp.get("/invoices")
+def invoices():
+    db = get_db()
+    today = date.today()
+    return render_template("lease_invoices.html", rows=lease_pay.invoices(db, today), clients=_clients(db), errors=[],
+                           ym=lease_ops.shift_month(today.strftime("%Y-%m"), -1), fmt=_fmt, fmt_h=lambda v: lease_ops.fmt_h(lease_db.money(v)))
+
+
+@bp.post("/invoices/new")
+def invoice_new():
+    db = get_db()
+    today = date.today()
+    client = request.form.get("client", type=int)
+    _one("SELECT id FROM employer WHERE id=?", client)
+    ym = lease_ops.month_of(request.form.get("m"), today)
+    iid, err = lease_pay.make_proforma(db, client, ym, today)
+    if err:
+        db.rollback()
+        flash(err, "error")
+        return redirect(url_for(".invoices"))
+    db.commit()
+    flash("Проформата е готова.", "ok")
+    return redirect(url_for(".invoice", iid=iid))
+
+
+@bp.route("/invoices/<int:iid>", methods=["GET", "POST"])
+def invoice(iid):
+    db = get_db()
+    today = date.today()
+    r = lease_pay.invoice_row(db, iid)
+    if r is None:
+        abort(404)
+    errors = []
+    if request.method == "POST":
+        f = request.form
+        action = f.get("action")
+        if action == "approve":
+            err = lease_pay.approve(db, iid, today)
+        elif action == "issue":
+            err = lease_pay.record_tax_invoice(db, iid, f.get("number", ""), _date(f.get("issue_date")), _date(f.get("due_date")))
+        elif action == "pay":
+            err = lease_pay.add_payment(db, iid, _date(f.get("paid_on")), f.get("amount", ""), f.get("note", ""))
+        else:
+            abort(400)
+        if err:
+            db.rollback()
+            errors.append(err)
+        else:
+            db.commit()
+            flash("Записано.", "ok")
+            return redirect(url_for(".invoice", iid=iid))
+        r = lease_pay.invoice_row(db, iid)
+    return render_template(
+        "lease_invoice.html", r=r, errors=errors, month=lease_pay.month_label(r["period"]),
+        label=lease_pay.INVOICE_STATUSES[r["status"]], labels=lease_pay.labels(db),
+        lines=db.execute("SELECT * FROM a3_invoice_line WHERE invoice_id=? ORDER BY id", (iid,)).fetchall(),
+        pay=lease_pay.paid_state(db, r, today) if r["status"] == "issued" else None,
+        accepted=lease_ops.month_accepted(db, r["employer_id"], r["period"], today),
+        own_numbering=lease_db.setting(db, "own_invoice_numbering") == "on",
+        vat_pct=f"{lease_calc.as_percent(r['vat_rate'] or '0'):f}".replace(".", ","), fmt=_fmt,
+        fmt_h=lambda v: lease_ops.fmt_h(lease_db.money(v)))
+
+
+@bp.get("/invoices/<int:iid>/<kind>.pdf")
+def invoice_file(iid, kind):
+    if kind not in ("pdf", "annex"):
+        abort(404)
+    db = get_db()
+    r = lease_pay.invoice_row(db, iid)
+    if r is None:
+        abort(404)
+    data = lease_pay.invoice_pdf(db, r) if kind == "pdf" else lease_pay.annex_pdf(db, r)
+    from flask import send_file
+    name = f"{'faktura' if kind == 'pdf' else 'chasove'}-{r['period']}-{iid}.pdf"
+    return send_file(io.BytesIO(data), mimetype="application/pdf", download_name=name)
+
+
+@bp.get("/reports")
+@auth.super_required
+def reports():
+    db = get_db()
+    today = date.today()
+    last = lease_ops.shift_month(today.strftime("%Y-%m"), -1)
+    m_to = lease_ops.month_of(request.args.get("to") or last, today)
+    m_from = lease_ops.month_of(request.args.get("from") or lease_ops.shift_month(m_to, -2), today)
+    if m_from > m_to:
+        m_from = m_to
+    months, m = [], m_from
+    while m <= m_to and len(months) < 24:
+        months.append(m)
+        m = lease_ops.shift_month(m, 1)
+    return render_template("lease_reports.html", rep=lease_pay.margin_report(db, months, today), m_from=m_from,
+                           m_to=m_to, freeing=[(n, lease_pay.freeing(db, today, n)) for n in (30, 60)],
+                           unpaid=lease_pay.unpaid(db, today), fmt=_fmt)

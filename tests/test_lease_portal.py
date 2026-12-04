@@ -509,18 +509,25 @@ def test_catalogue_counters_filters_and_price(lapp):
     assert "Свободна" in a.get(f"/naem/rabotnik/{ns.sunita}").get_data(as_text=True)
 
 
+def settings_form(**over):
+    """A complete leasing settings form (every setting the page posts), with `over` replacing values."""
+    form = {"hold_working_days": "5", "holidays": "", "soon_days": "30", "notice_days": "30",
+            "hours_confirm_days": "5", "unconfirmed_hours_accepted": "off",
+            "previous_employer_display": "generalised", "birth_display": "age",
+            "docs_ready_stages": ["Пристигане България", "Работещ"], "inactive_stages": ["Отказ", "Уволнен", "Избягал"],
+            "employer_of_record_id": "", "default_pay_rate": "", "employee_contribution_pct": "",
+            "employer_contribution_pct": "", "income_tax_pct": "", "min_insurable_income": "",
+            "max_insurable_income": "", "vat_pct": "", "own_invoice_numbering": "off", "invoice_next_number": "1",
+            "code_minutes": "10", "code_attempts": "5", "codes_per_hour": "5", "device_days": "30",
+            "portal_name": "Тест Наем"}
+    return {**form, **over}
+
+
 def test_settings_drive_the_portal_text_and_only_the_super_user_edits_them(lapp, staff):
     ns = seed(lapp)
     a = portal(lapp, ns.ta)
     assert "държи работника за вас 2 работни дни" in a.get("/naem/").get_data(as_text=True)
-    form = {k: v for k, v in [("hold_working_days", "5"), ("holidays", ""), ("soon_days", "30"), ("notice_days", "30"),
-                              ("hours_confirm_days", "5"), ("unconfirmed_hours_accepted", "off"),
-                              ("previous_employer_display", "generalised"), ("birth_display", "age"),
-                              ("docs_ready_stages", ["Пристигане България", "Работещ"]),
-                              ("inactive_stages", ["Отказ", "Уволнен", "Избягал"]), ("employer_of_record_id", ""),
-                              ("default_pay_rate", ""), ("code_minutes", "10"), ("code_attempts", "5"),
-                              ("codes_per_hour", "5"), ("device_days", "30"), ("portal_name", "Тест Наем")]}
-    assert staff.post("/leasing/settings", data=form).status_code == 302
+    assert staff.post("/leasing/settings", data=settings_form()).status_code == 302
     page = a.get("/naem/").get_data(as_text=True)
     assert "държи работника за вас 5 работни дни" in page and "Тест Наем" in page
     assert "32 г." in page or "31 г." in page or "33 г." in page                   # age instead of the date

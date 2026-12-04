@@ -43,7 +43,36 @@ def lease_pages(app, staff_client):  # noqa: F811
         r = staff_client.get(url)
         assert r.status_code == 200, url
         out.append((pid, url, r.get_data(as_text=True)))
-    for pid, url in [("lease_portal_workers", "/naem/"), ("lease_portal_workers", "/naem/?view=b"),
+    # Stage 3: the payroll first without the rates (its „Настройки“ link), then with them; a deduction and a cost;
+    # a pro forma, and (made directly) an approved and an issued invoice, so each invoice form is on a page
+    out.append(("lease_payroll", "/leasing/payroll (no rates)",
+                staff_client.get(f"/leasing/payroll?m={ym}").get_data(as_text=True)))
+    from test_lease_pay import rates
+    rates(app)
+    staff_client.post("/leasing/deductions", data={"what": "deduction", "worker": str(ns.anil), "kind": "accommodation",
+                                                   "amount": "50", "mode": "monthly", "from_month": ym, "to_month": ""})
+    staff_client.post("/leasing/deductions", data={"what": "cost", "worker": str(ns.anil), "kind": "transport",
+                                                   "amount": "20", "month": ym, "note": ""})
+    staff_client.post("/leasing/invoices/new", data={"client": str(ns.a), "m": ym})
+    conn = db(app)
+    pro = conn.execute("SELECT id FROM a3_invoice").fetchone()[0]
+    prev = (first - timedelta(days=1)).strftime("%Y-%m")
+    appr = conn.execute("INSERT INTO a3_invoice (employer_id, period, status, vat_rate) VALUES (?,?,'approved','0.2')",
+                        (ns.a, prev)).lastrowid
+    iss = conn.execute("INSERT INTO a3_invoice (employer_id, period, status, vat_rate, gross, number, issue_date, due_date)"
+                       " VALUES (?,?,'issued','0.2','120.00','0000000001',?,?)",
+                       (ns.b, ym, last.isoformat(), (last + timedelta(days=15)).isoformat())).lastrowid
+    conn.commit()
+    conn.close()
+    for pid, url in [("lease_payroll", f"/leasing/payroll?m={ym}"), ("lease_deductions", "/leasing/deductions"),
+                     ("lease_invoices", "/leasing/invoices"), ("lease_invoice", f"/leasing/invoices/{pro}"),
+                     ("lease_invoice", f"/leasing/invoices/{appr}"), ("lease_invoice", f"/leasing/invoices/{iss}"),
+                     ("lease_reports", f"/leasing/reports?from={ym}&to={ym}"), ("lease_client", f"/leasing/clients/{ns.a}")]:
+        r = staff_client.get(url)
+        assert r.status_code == 200, url
+        out.append((pid, url, r.get_data(as_text=True)))
+    for pid, url in [("lease_portal_invoices", "/naem/fakturi"),
+                     ("lease_portal_workers", "/naem/"), ("lease_portal_workers", "/naem/?view=b"),
                      ("lease_portal_worker", f"/naem/rabotnik/{ns.ramesh}"),
                      ("lease_portal_worker", f"/naem/rabotnik/{ns.mohammed}"),
                      ("lease_portal_reservations", "/naem/rezervacii"), ("lease_portal_at_us", "/naem/pri-nas"),

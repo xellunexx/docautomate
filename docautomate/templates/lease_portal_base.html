@@ -19,6 +19,7 @@
     <a href="{{ url_for('lease_portal.reservations') }}" class="{{ 'on' if active == 'reservations' }}" data-help="pn-reservations" title="Вашите резервации и тяхното състояние">Моите резервации</a>
     <a href="{{ url_for('lease_portal.at_us') }}" class="{{ 'on' if active == 'at_us' }}" data-help="pn-at-us" title="Кой работи при вас, на кой обект и до кога">Работници при нас</a>
     <a href="{{ url_for('lease_portal.hours') }}" class="{{ 'on' if active == 'hours' }}" data-help="pn-hours" title="Часовете за месеца: проверка, въвеждане и потвърждение">Отработени часове</a>
+    <a href="{{ url_for('lease_portal.invoices') }}" class="{{ 'on' if active == 'invoices' }}" data-help="pn-invoices" title="Фактурите и приложенията с часовете">Фактури</a>
     {% block portal_nav_more %}{% endblock %}
   </nav>
   {% endif %}
