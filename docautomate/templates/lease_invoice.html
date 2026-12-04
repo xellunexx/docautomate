@@ -5,8 +5,8 @@
 <p><a href="{{ url_for('lease_admin.invoices') }}" data-help="iv-back" title="Обратно към фактурите">← Фактури</a></p>
 <h1>{{ 'Фактура № ' ~ r.number if r.status == 'issued' else 'Проформа' }} – {{ r.employer }}, {{ month }}</h1>
 <p class="intro">{{ label }}{% if pay %} · {{ pay.label }}: платено {{ fmt(pay.paid) }}, остават {{ fmt(pay.left) }} евро{% endif %} · без ДДС {{ fmt(r.net) }} · ДДС {{ vat_pct }}% {{ fmt(r.vat) }} · <strong>общо {{ fmt(r.gross) }} евро</strong> · часове {{ fmt_h(r.hours) }}{% if not accepted %} · <span class="tag warn">часовете още не са потвърдени</span>{% endif %}</p>
-<p><a class="btn small" href="{{ url_for('lease_admin.invoice_file', iid=r.id, kind='pdf') }}" data-help="iv-pdf" title="Проформата или данните на фактурата като PDF">PDF</a>
-  <a class="btn small" href="{{ url_for('lease_admin.invoice_file', iid=r.id, kind='annex') }}" data-help="iv-annex" title="Приложение с часовете по работник и ден">Приложение (часове)</a></p>
+<p><a class="btn small" href="{{ url_for('lease_admin.invoice_file', iid=r.id, kind='pdf') }}" target="_blank" rel="noopener" data-help="iv-pdf" title="Проформата или данните на фактурата като PDF – отваря се в нов раздел">PDF</a>
+  <a class="btn small" href="{{ url_for('lease_admin.invoice_file', iid=r.id, kind='annex') }}" target="_blank" rel="noopener" data-help="iv-annex" title="Приложение с часовете по работник и ден – отваря се в нов раздел">Приложение (часове)</a></p>
 {% if errors %}<div class="flash error">{% for e in errors %}<p>{{ e }}</p>{% endfor %}</div>{% endif %}
 <section class="panel"><table class="list">
   <thead><tr><th>Работник</th><th>Длъжност</th><th>Вид</th><th>Часове</th><th>Ставка</th><th>Сума</th></tr></thead>
