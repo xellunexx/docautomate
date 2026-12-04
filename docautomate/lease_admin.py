@@ -15,7 +15,7 @@ from pathlib import Path
 from flask import (Blueprint, abort, current_app, flash, g, redirect, render_template, request, send_from_directory,
                    url_for)
 
-from . import auth, lease_db, lease_notify, lease_reserve, lease_source, lease_status, lease_workers
+from . import auth, lease_db, lease_notify, lease_ops, lease_reserve, lease_source, lease_status, lease_workers
 from .db import get_db
 from .grammar import parse_date
 
@@ -707,4 +707,244 @@ def settings():
         s = {**s, **new}
     return render_template("lease_settings.html", s=s, settings=lease_db.SETTINGS, stages=stages, errors=errors,
                            employers=db.execute("SELECT id, name FROM employer ORDER BY name").fetchall(),
-                           choice_labels={"generalised": "обобщено", "name": "с име", "date": "дата", "age": "възраст"})
+                           choice_labels={"generalised": "обобщено", "name": "с име", "date": "дата", "age": "възраст",
+                                          "off": "не", "on": "да"})
+
+
+# ---------------------------------------------------------------- Stage 2: „Кой къде работи“ (spec 5.1)
+
+def _date(value) -> date | None:
+    try:
+        return lease_status.d(parse_date((value or "").strip())) if (value or "").strip() else None
+    except ValueError:
+        return None
+
+
+def _clients(db):
+    return db.execute("SELECT DISTINCT e.id, e.name FROM employer e JOIN a2_assignment a ON a.client_employer_id=e.id"
+                      " JOIN a3_assignment t ON t.assignment_id=a.id ORDER BY e.name").fetchall()
+
+
+BOARD_FILTERS = [("current", "Активни и планирани"), ("active", "Активни"), ("planned", "Планирани"),
+                 ("finished", "Приключили"), ("terminated", "Прекратени"), ("all", "Всички")]
+
+
+@bp.get("/assignments")
+def assignments():
+    db = get_db()
+    today = date.today()
+    view = request.args.get("view", "list") if request.args.get("view") in ("list", "calendar") else "list"
+    by = request.args.get("by", "worker") if request.args.get("by") in ("worker", "employer") else "worker"
+    f_status = request.args.get("status", "current")
+    f_status = f_status if f_status in dict(BOARD_FILTERS) else "current"
+    client = request.args.get("client", type=int)
+    ym = lease_ops.month_of(request.args.get("m"), today)
+    cal = None
+    if view == "calendar":
+        first, last = lease_ops.month_bounds(ym)
+        rows = lease_ops.assignments(db, today, client_id=client, overlapping=(first, last))
+        month_days = list(lease_ops.days(first, last))
+        lines: dict = {}
+        for a in rows:
+            key = (a["name"], a["candidate_id"]) if by == "worker" else (a["client_name"] or "—", a["client_employer_id"] or 0)
+            line = lines.setdefault(key, {d: [] for d in month_days})
+            for d in month_days:
+                if a["start"] <= d and (a["eff_end"] is None or d <= a["eff_end"]):
+                    line[d].append(a)
+        cal = {"days": month_days, "lines": sorted(lines.items(), key=lambda kv: kv[0][0].lower()), "today": today}
+        rows = []
+    else:
+        rows = lease_ops.assignments(db, today, client_id=client)
+        if f_status == "current":
+            rows = [a for a in rows if a["status"] in ("active", "planned")]
+        elif f_status != "all":
+            rows = [a for a in rows if a["status"] == f_status]
+    return render_template("lease_assignments.html", rows=rows, cal=cal, view=view, by=by, f_status=f_status,
+                           filters=BOARD_FILTERS, client=client, clients=_clients(db), ym=ym,
+                           prev=lease_ops.shift_month(ym, -1), next=lease_ops.shift_month(ym, 1),
+                           soon=lease_db.int_setting(db, "notice_days"))
+
+
+@bp.route("/assignments/<int:aid>", methods=["GET", "POST"])
+def assignment(aid):
+    db = get_db()
+    today = date.today()
+    a = lease_ops.assignment(db, aid, today)
+    if a is None:
+        abort(404)
+    errors = []
+    if request.method == "POST":
+        f = request.form
+        action = f.get("action", "")
+        err = ""
+        if action == "terms":
+            err = lease_ops.update_terms(db, aid, {k: f.get(k, "") for k in
+                                                   ("site", "work_from", "work_to", "pay_rate", "bill_rate")}, today)
+            done = "Условията са записани."
+        elif action == "extend":
+            new_end = _date(f.get("new_end"))
+            err = "Нова крайна дата: дд.мм.гггг" if new_end is None else \
+                lease_ops.extend(db, aid, new_end, today, f.get("note", "").strip())
+            done = "Назначението е удължено."
+        elif action == "terminate":
+            on = _date(f.get("terminated_on"))
+            err = "Дата на прекратяване: дд.мм.гггг" if on is None else \
+                lease_ops.terminate(db, aid, on, f.get("terminated_reason", ""), today)
+            done = "Назначението е прекратено."
+        else:
+            abort(400)
+        if err:
+            db.rollback()
+            errors.append(err[:1].upper() + err[1:])
+        else:
+            db.commit()
+            flash(done, "ok")
+            return redirect(url_for(".assignment", aid=aid))
+        a = lease_ops.assignment(db, aid, today)
+    extensions = db.execute("SELECT * FROM a3_extension WHERE assignment_id=? ORDER BY id DESC", (aid,)).fetchall()
+    rating = db.execute("SELECT * FROM a3_rating WHERE assignment_id=?", (aid,)).fetchone()
+    return render_template("lease_assignment.html", a=a, errors=errors, extensions=extensions, rating=rating,
+                           total=lease_ops.fmt_h(lease_ops.total_hours(db, aid)), statuses=lease_ops.EXTENSION_STATUSES,
+                           ym=today.strftime("%Y-%m"))
+
+
+@bp.post("/extensions/<int:xid>/<action>")
+def extension_decide(xid, action):
+    if action not in ("approve", "refuse"):
+        abort(404)
+    db = get_db()
+    x = _one("SELECT * FROM a3_extension WHERE id=?", xid)
+    err = lease_ops.decide_extension(db, xid, action == "approve", request.form.get("note", ""), date.today())
+    if err:
+        db.rollback()
+        flash(err[:1].upper() + err[1:], "error")
+    else:
+        db.commit()
+        flash("Удължаването е одобрено." if action == "approve" else "Заявката е отказана.", "ok")
+    return redirect(url_for(".assignment", aid=x["assignment_id"]))
+
+
+# ---------------------------------------------------------------- Stage 2: hours (spec 5.2)
+
+@bp.get("/hours")
+def hours():
+    db = get_db()
+    today = date.today()
+    clients = _clients(db)
+    client = request.args.get("client", type=int)
+    if client is None and clients:
+        client = clients[0]["id"]
+    ym = lease_ops.month_of(request.args.get("m"), today)
+    summary = periods = None
+    if client:
+        summary = lease_ops.month_summary(db, client, ym, today)
+        periods = lease_ops.periods(db, client, ym, today)
+    return render_template("lease_hours.html", clients=clients, client=client, ym=ym, s=summary, p=periods,
+                           prev=lease_ops.shift_month(ym, -1), next=lease_ops.shift_month(ym, 1),
+                           fmt_h=lease_ops.fmt_h, statuses=lease_ops.PERIOD_STATUSES)
+
+
+@bp.route("/hours/<int:aid>", methods=["GET", "POST"])
+def hours_grid(aid):
+    db = get_db()
+    today = date.today()
+    a = lease_ops.assignment(db, aid, today)
+    if a is None or not a["leasing"]:
+        abort(404)
+    ym = lease_ops.month_of(request.values.get("m"), today)
+    errors, reason = [], request.form.get("reason", "")
+    if request.method == "POST":
+        cells, errors = lease_ops.cells_from_form(request.form, a, ym, lease_db.hour_types(db))
+        if not errors:
+            errors = lease_ops.check_hours(db, a, cells, staff=True, reason=reason)
+        if not errors:
+            n = lease_ops.write_hours(db, a, cells, source="admin", reason=reason)
+            db.commit()
+            flash(f"Записано: {n} дни." if n else "Нищо не е променено.", "ok")
+            return redirect(url_for(".hours_grid", aid=aid, m=ym))
+    return render_template("lease_hours_grid.html", a=a, ym=ym, gr=lease_ops.grid(db, a, ym), errors=errors,
+                           reason=reason, prev=lease_ops.shift_month(ym, -1), next=lease_ops.shift_month(ym, 1),
+                           fmt_h=lease_ops.fmt_h)
+
+
+@bp.get("/hours/template")
+def hours_template():
+    db = get_db()
+    client = request.args.get("client", type=int)
+    e = _one("SELECT id, name FROM employer WHERE id=?", client)
+    ym = lease_ops.month_of(request.args.get("m"), date.today())
+    data = lease_ops.excel_template(db, e["id"], ym, date.today())
+    from flask import send_file
+    return send_file(io.BytesIO(data), as_attachment=True, download_name=f"chasove-{e['id']}-{ym}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@bp.post("/hours/import")
+def hours_import():
+    db = get_db()
+    today = date.today()
+    client = request.form.get("client", type=int)
+    _one("SELECT id FROM employer WHERE id=?", client)
+    ym = lease_ops.month_of(request.form.get("m"), today)
+    reason = request.form.get("reason", "")
+    upload = request.files.get("file")
+    back = redirect(url_for(".hours", client=client, m=ym))
+    if not upload or not upload.filename:
+        flash("Изберете файл (.xlsx).", "error")
+        return back
+    data = upload.read(5 * 1024 * 1024 + 1)
+    if len(data) > 5 * 1024 * 1024:
+        flash("Файлът е над 5 MB.", "error")
+        return back
+    by_aid, errors = lease_ops.read_import(db, client, ym, data, today)
+    mine = {a["id"]: a for a in lease_ops.assignments(db, today, client_id=client, leasing_only=True)}
+    if not errors:
+        for aid, cells in by_aid.items():
+            errors += [f"{mine[aid]['name']}: {e}" for e in
+                       lease_ops.check_hours(db, mine[aid], cells, staff=True, reason=reason)]
+    if errors:
+        flash("Нищо не е записано. " + "; ".join(errors[:12]) + (" …" if len(errors) > 12 else ""), "error")
+        return back
+    n = sum(lease_ops.write_hours(db, mine[aid], cells, source="import", reason=reason) for aid, cells in by_aid.items())
+    db.commit()
+    flash(f"Внесено от Excel: {n} дни с промени.", "ok")
+    return back
+
+
+@bp.post("/hours/periods/<int:pid>/reopen")
+def hours_reopen(pid):
+    db = get_db()
+    p = _one("SELECT * FROM a3_hours_period WHERE id=?", pid)
+    err = lease_ops.reopen_period(db, pid, request.form.get("reason", ""))
+    if err:
+        flash(err[:1].upper() + err[1:], "error")
+    else:
+        db.commit()
+        flash("Периодът е отворен отново.", "ok")
+    return redirect(url_for(".hours", client=p["employer_id"], m=p["start"][:7]))
+
+
+# ---------------------------------------------------------------- Stage 2: ratings (spec 4.5)
+
+@bp.get("/ratings")
+def ratings():
+    db = get_db()
+    today = date.today()
+    rows = db.execute("SELECT * FROM a3_rating ORDER BY rated_at DESC").fetchall()
+    by_aid = {a["id"]: a for a in lease_ops.assignments(db, today, ids=[r["assignment_id"] for r in rows])} if rows else {}
+    return render_template("lease_ratings.html", rows=rows, by_aid=by_aid)
+
+
+@bp.post("/ratings/<int:aid>/<action>")
+def rating_comment(aid, action):
+    if action not in ("hide", "show"):
+        abort(404)
+    db = get_db()
+    _one("SELECT 1 FROM a3_rating WHERE assignment_id=?", aid)
+    err = lease_ops.set_comment_hidden(db, aid, action == "hide", request.form.get("reason", ""))
+    if err:
+        flash(err, "error")
+    else:
+        db.commit()
+        flash("Коментарът е скрит от портала." if action == "hide" else "Коментарът се вижда отново.", "ok")
+    return redirect(url_for(".ratings"))

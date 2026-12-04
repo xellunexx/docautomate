@@ -1,0 +1,44 @@
+{% extends 'base.html' %}
+{% block title %}Отработени часове{% endblock %}
+{% block body %}
+{% include '_lease_nav.html' %}
+<h1>Отработени часове</h1>
+<p class="intro">Часовете по работодател и месец. Въвеждат се от служител (по дни), от Excel по шаблона на работодателя или от самия работодател в портала. Работодателят ги потвърждава за седмицата и за месеца; потвърдените дни са заключени и се сменят само с причина, която влиза в историята.</p>
+<form method="get" class="filters">
+  <label>Работодател <select name="client" data-help="hs-client" title="Чии часове">{% for c in clients %}<option value="{{ c.id }}" {{ 'selected' if client == c.id }}>{{ c.name }}</option>{% endfor %}</select></label>
+  <input type="hidden" name="m" value="{{ ym }}">
+  <button class="btn" data-help="hs-apply" title="Показва часовете на избрания работодател">Покажи</button>
+  <a class="btn small" href="{{ url_for('lease_admin.hours', client=client, m=prev) }}" data-help="hs-prev" title="Предишният месец">‹</a>
+  <strong>{{ ym[5:] }}.{{ ym[:4] }}</strong>
+  <a class="btn small" href="{{ url_for('lease_admin.hours', client=client, m=next) }}" data-help="hs-next" title="Следващият месец">›</a>
+</form>
+{% if s %}
+<section class="panel">
+<p>Месец: <strong>{{ p.month.label }}</strong>{% if p.month.status == 'open' %} (срок за работодателя: {{ p.deadline|bgdate }}){% endif %}
+  {% if p.month.row and p.month.status == 'disputed' %}<br>Несъответствие: „{{ p.month.row.dispute_note }}“{% endif %}</p>
+<div class="table-wrap"><table class="list">
+  <thead><tr><th>Работник</th><th>Работни дни</th>{% for t in s.types %}<th>{{ t.label }}</th>{% endfor %}<th>Общо</th><th></th></tr></thead>
+  <tbody>{% for x in s.rows %}
+    <tr><td>{{ x.a.name }}<br><span class="muted small">{{ x.a.position_title }}{% if x.a.site %} · {{ x.a.site }}{% endif %}</span></td><td>{{ x.days }}</td>
+      {% for t in s.types %}<td>{{ fmt_h(x.per[t.key]) }}</td>{% endfor %}<td><strong>{{ fmt_h(x.total) }}</strong></td>
+      <td><a class="btn small" href="{{ url_for('lease_admin.hours_grid', aid=x.a.id, m=ym) }}" data-help="hs-grid" title="Въвеждане по дни">по дни</a></td></tr>
+  {% else %}<tr><td colspan="{{ s.types|length + 4 }}" class="muted">Няма назначения при този работодател през месеца.</td></tr>{% endfor %}</tbody>
+  {% if s.rows %}<tfoot><tr><th>Общо</th><th></th>{% for t in s.types %}<th>{{ fmt_h(s.totals[t.key]) }}</th>{% endfor %}<th>{{ fmt_h(s.total) }}</th><th></th></tr></tfoot>{% endif %}
+</table></div></section>
+<section class="panel"><h2>Excel</h2>
+  <p><a class="btn" href="{{ url_for('lease_admin.hours_template', client=client, m=ym) }}" data-help="hs-template" title="Шаблон с ред за всеки работник и ден; попълнените часове са вътре">Свали шаблона (Excel)</a></p>
+  <form method="post" action="{{ url_for('lease_admin.hours_import') }}" enctype="multipart/form-data" class="form-grid">
+    <input type="hidden" name="client" value="{{ client }}"><input type="hidden" name="m" value="{{ ym }}">
+    <div class="field"><label for="file">Попълнен шаблон (.xlsx)</label><input type="file" id="file" name="file" accept=".xlsx" required data-help="hs-file" title="Шаблонът от бутона горе, попълнен"></div>
+    <div class="field"><label for="reason">Причина (ако се сменят потвърдени дни)</label><input id="reason" name="reason" data-help="hs-reason" title="Задължително, ако файлът сменя потвърдени часове"></div>
+    <div class="actions"><button class="btn primary" data-help="hs-import" title="Внася часовете; при грешка не се записва нищо">Внеси</button></div>
+  </form></section>
+<section class="panel"><h2>Потвърждения</h2>
+<table class="list"><thead><tr><th>Период</th><th>Състояние</th><th>Кой и кога</th><th></th></tr></thead>
+<tbody>{% for x in [p.month] + p.weeks %}
+  <tr><td>{{ 'месец' if x.kind == 'month' else 'седмица' }} {{ x.start|bgdate }} – {{ x.end|bgdate }}</td><td>{{ x.label }}{% if x.row and x.status == 'disputed' %}: „{{ x.row.dispute_note }}“{% endif %}</td>
+    <td>{% if x.row and x.status == 'confirmed' %}{{ x.row.confirmed_by }}, {{ x.row.confirmed_at }}{% endif %}</td>
+    <td>{% if x.row and x.status != 'open' %}<form method="post" action="{{ url_for('lease_admin.hours_reopen', pid=x.row.id) }}" class="inline"><input name="reason" placeholder="причина" required data-help="hs-reopen-reason" title="Задължително; влиза в историята"><button class="btn small" data-help="hs-reopen" title="Отключва периода (или отбелязва несъответствието като решено)">Отвори отново</button></form>{% endif %}</td></tr>
+{% endfor %}</tbody></table></section>
+{% elif not clients %}<p class="panel muted">Още няма назначения от преотдаване.</p>{% endif %}
+{% endblock %}

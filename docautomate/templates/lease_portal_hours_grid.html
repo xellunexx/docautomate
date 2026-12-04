@@ -1,0 +1,25 @@
+{% extends 'lease_portal_base.html' %}
+{% block title %}Часове – {{ a.name }}{% endblock %}
+{% block body %}
+<p><a href="{{ url_for('lease_portal.hours', m=ym) }}" class="lp-back" data-help="hg-back" title="Обратно към часовете за месеца">← Отработени часове</a></p>
+<h1>{{ a.name }}</h1>
+<p class="lp-lead">{{ a.position_title }}{% if a.site %} · {{ a.site }}{% endif %} · {{ a.start|bgdate }} – {{ a.eff_end|bgdate if a.eff_end else 'без край' }}</p>
+<div class="lp-card lp-month">
+  <a class="btn small" href="{{ url_for('lease_portal.hours_grid', aid=a.id, m=prev) }}" data-help="hg-prev" title="Предишният месец">‹</a>
+  <strong>Месец {{ ym[5:] }}.{{ ym[:4] }}</strong>
+  <a class="btn small" href="{{ url_for('lease_portal.hours_grid', aid=a.id, m=next) }}" data-help="hg-next" title="Следващият месец">›</a>
+</div>
+{% if errors %}<div class="lp-card lp-errors">{% for e in errors %}<p>{{ e }}</p>{% endfor %}</div>{% endif %}
+<form method="post" class="lp-card"><input type="hidden" name="csrf" value="{{ P.csrf }}"><input type="hidden" name="m" value="{{ ym }}">
+<table class="lp-table hours-grid">
+  <thead><tr><th>Ден</th>{% for t in gr.types %}<th>{{ t.label }}</th>{% endfor %}<th></th></tr></thead>
+  <tbody>{% for r in gr.rows %}{% if r.inside %}
+    <tr class="{{ 'weekend' if r.weekend }}"><td>{{ r.day|bgdate }}</td>
+      {% for t in gr.types %}<td>{% if r.locked %}{{ fmt_h(r.cells[t.key]) }}{% else %}<input name="h-{{ r.day.isoformat() }}-{{ t.key }}" value="{{ fmt_h(r.cells[t.key]) if r.cells[t.key] else '' }}" inputmode="decimal" size="4" data-help="hg-cell" title="Часове за деня; празно = 0">{% endif %}</td>{% endfor %}
+      <td class="muted small">{{ 'потвърдени' if r.locked }}</td></tr>
+  {% endif %}{% endfor %}</tbody>
+  <tfoot><tr><th>Общо</th>{% for t in gr.types %}<th>{{ fmt_h(gr.totals[t.key]) }}</th>{% endfor %}<th>{{ fmt_h(gr.total) }}</th></tr></tfoot>
+</table>
+<button class="btn primary" data-help="hg-save" title="Записва часовете; потвърдените дни не се променят">Запиши часовете</button>
+</form>
+{% endblock %}

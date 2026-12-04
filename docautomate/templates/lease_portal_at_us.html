@@ -1,0 +1,41 @@
+{% extends 'lease_portal_base.html' %}
+{% block title %}Работници при нас{% endblock %}
+{% block body %}
+<h1>Работници при нас</h1>
+<p class="lp-lead">Кой работи при вас, на кой обект и до кога е осигурена работата.</p>
+<div class="lp-counters">
+  <div class="lp-counter"><strong>{{ working }}</strong><span>работят сега</span></div>
+  <div class="lp-counter"><strong>{{ ending }}</strong><span>приключва до {{ soon }} дни</span></div>
+</div>
+<section class="lp-card">
+<table class="lp-table">
+  <thead><tr><th>Работник</th><th>Обект</th><th>Работно време</th><th>Период</th><th>Часове този месец</th><th>Действие</th></tr></thead>
+  <tbody>{% for a in live %}
+    <tr><td><strong>{{ a.name }}</strong><br><span class="muted small">{{ a.position_title }}</span></td>
+      <td>{{ a.site or '—' }}</td>
+      <td>{% if a.work_from %}{{ a.work_from }}{% if a.work_to %}–{{ a.work_to }}{% endif %}{% else %}—{% endif %}</td>
+      <td>{{ a.start|bgdate }} – {{ a.eff_end|bgdate if a.eff_end else 'без край' }}<br>
+        <span class="muted small">{% if a.status == 'planned' %}започва на {{ a.start|bgdate }}{% elif a.days_left is not none %}остават {{ a.days_left }} дни{% endif %}</span></td>
+      <td><a href="{{ url_for('lease_portal.hours_grid', aid=a.id) }}" data-help="au-hours" title="Часовете на работника по дни за този месец">{{ fmt_h(month_h.get(a.id)) }} ч</a></td>
+      <td>{% set x = pending_x.get(a.id) %}{% if x %}<span class="lp-chip st-reserved">Удължаване до {{ x.new_end|bgdate }} чака потвърждение</span>
+        {% else %}<details class="lp-extend"><summary class="btn small" data-help="au-extend" title="Заявка за нова крайна дата на назначението">Удължи</summary>
+          <form method="post" action="{{ url_for('lease_portal.extend', aid=a.id) }}" class="lp-form"><input type="hidden" name="csrf" value="{{ P.csrf }}">
+            <label>Нова крайна дата<input type="date" name="new_end" min="{{ min_end(a).isoformat() }}" required data-help="au-new-end" title="До кога искате работника"></label>
+            <label>Бележка (по желание)<input name="note" maxlength="500" data-help="au-note" title="Например друг обект или работно време"></label>
+            <button class="btn primary small" data-help="au-send-extend" title="Изпраща заявката; удължаването важи след потвърждение">Изпрати заявката</button></form></details>{% endif %}</td></tr>
+  {% else %}<tr><td colspan="6" class="muted">Няма работници при вас в момента.</td></tr>{% endfor %}</tbody>
+</table>
+</section>
+<h2 id="done">Приключили – оценете работника</h2>
+{% for a in done %}{% set r = ratings.get(a.id) %}
+<article class="lp-card lp-rate">
+  <div><strong>{{ a.name }}</strong><br><span class="muted small">{{ a.position_title }}{{ ' · ' if a.position_title }}{{ a.start|bgdate }} – {{ a.eff_end|bgdate }} · {{ fmt_h(total_h.get(a.id)) }} часа</span></div>
+  {% if r %}<div><span class="lp-stars">{% for i in range(5) %}{{ '★' if i < r.stars else '☆' }}{% endfor %}</span> {{ r.stars }}/5{% if r.comment %}<br><span class="small">„{{ r.comment }}“</span>{% endif %}</div>
+  {% else %}<form method="post" action="{{ url_for('lease_portal.rate', aid=a.id) }}" class="lp-form lp-rate-form"><input type="hidden" name="csrf" value="{{ P.csrf }}">
+    <fieldset class="lp-star-pick"><legend>Оценка</legend>{% for i in range(5, 0, -1) %}<label><input type="radio" name="stars" value="{{ i }}" required data-help="au-stars" title="Оценка от 1 до 5"> {{ i }}</label>{% endfor %}</fieldset>
+    <label>Коментар (по желание)<textarea name="comment" rows="2" maxlength="1000" data-help="au-comment" title="Какво бихте казали на следващия работодател"></textarea></label>
+    <button class="btn primary small" data-help="au-rate" title="Записва оценката; вижда се в профила на работника">Изпрати оценка</button></form>{% endif %}
+</article>
+{% else %}<p class="lp-card muted">Още няма приключили назначения.</p>{% endfor %}
+<p class="muted small">Оценката се показва в профила на работника за други работодатели.</p>
+{% endblock %}

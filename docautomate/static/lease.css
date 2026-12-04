@@ -114,3 +114,26 @@ body.lease-portal { display: block; background: #f3f6fb; min-height: 100vh; }
   .lp-p-head { flex-wrap: wrap; }
   .lp-main { padding: 18px 14px 40px; }
 }
+
+/* Stage 2: board calendar, hours, ratings */
+.cal td.on { background: var(--accent-soft); }
+.cal td.on.st-planned { background: #eef6e9; }
+.cal td.on.st-finished, .cal td.on.st-terminated { background: var(--sunken); color: var(--muted, #777); }
+.cal th.today { outline: 2px solid var(--accent, #2b6cb0); }
+.cal tbody th { text-align: left; font-weight: 500; }
+tr.warn-row td { background: #fff4e5; }
+.hours-grid tr.weekend td { background: var(--sunken); }
+.hours-grid tr.outside td { color: var(--muted, #999); }
+.lp-month { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.lp-month p { flex-basis: 100%; margin: 0; }
+.lp-hours td, .lp-hours th { text-align: right; }
+.lp-hours td:first-child, .lp-hours th:first-child { text-align: left; }
+.lp-extend summary { list-style: none; cursor: pointer; }
+.lp-extend summary::-webkit-details-marker { display: none; }
+.lp-extend[open] form { margin-top: 8px; min-width: 220px; }
+.lp-rate { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
+.lp-rate-form { display: grid; gap: 8px; min-width: 260px; }
+.lp-star-pick { display: flex; gap: 10px; border: 0; padding: 0; margin: 0; }
+.lp-star-pick legend { font-size: .85rem; margin-bottom: 4px; }
+.lp-errors { border-left: 4px solid #c53030; }
+.lp-errors p { margin: 2px 0; }

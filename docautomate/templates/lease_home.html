@@ -3,7 +3,7 @@
 {% block body %}
 {% include '_lease_nav.html' %}
 <h1>Преотдаване – известия</h1>
-<p class="intro">Какво чака действие сега: резервации за потвърждение и кодове за вход, които трябва да кажете на работодател по телефона. Списъкът се смята наново при всяко отваряне.</p>
+<p class="intro">Какво чака действие сега: резервации за потвърждение, заявки за удължаване, несъответствия в часовете, назначения и документи, които свършват до {{ n.days }} дни, и кодове за вход, които трябва да кажете на работодател по телефона. Списъкът се смята наново при всяко отваряне.</p>
 <div class="stats">
   {% for key, label in labels.items() %}<div class="kpi"><strong>{{ counts.get(key, 0) }}</strong><br><span class="muted small">{{ label }}</span></div>{% endfor %}
 </div>
@@ -21,6 +21,26 @@
     {% endfor %}</tbody>
   </table></div>
   {% else %}<p class="muted">Няма чакащи резервации.</p>{% endif %}
+</section>
+<section class="panel">
+  <h2>Заявки за удължаване ({{ n.extensions|length }})</h2>
+  {% if n.extensions %}<ul>{% for x in n.extensions %}<li>{{ x.employer }} иска удължаване до {{ x.new_end|bgdate }}{% if x.note %} („{{ x.note }}“){% endif %} — <a href="{{ url_for('lease_admin.assignment', aid=x.assignment_id) }}" data-help="open-assignment" title="Отваря назначението: одобряване или отказ">отвори</a></li>{% endfor %}</ul>
+  {% else %}<p class="muted">Няма.</p>{% endif %}
+</section>
+<section class="panel">
+  <h2>Несъответствия в часовете ({{ n.disputes|length }})</h2>
+  {% if n.disputes %}<ul>{% for d in n.disputes %}<li>{{ d.employer }}, {{ 'седмица' if d.kind == 'week' else 'месец' }} от {{ d.start|bgdate }}: „{{ d.dispute_note }}“ — <a href="{{ url_for('lease_admin.hours', client=d.employer_id, m=d.start[:7]) }}" data-help="open-hours" title="Отваря часовете на работодателя за месеца">часове</a></li>{% endfor %}</ul>
+  {% else %}<p class="muted">Няма.</p>{% endif %}
+</section>
+<section class="panel">
+  <h2>Свършват до {{ n.days }} дни ({{ n.ending|length }})</h2>
+  {% if n.ending %}<ul>{% for a in n.ending %}<li>№ {{ a.ref_no or a.candidate_id }} {{ a.name }} при {{ a.client_name or '—' }} — до {{ a.eff_end|bgdate }} (остават {{ a.days_left }} дни) — <a href="{{ url_for('lease_admin.assignment', aid=a.id) }}" data-help="open-assignment" title="Отваря назначението: удължаване или прекратяване">отвори</a></li>{% endfor %}</ul>
+  {% else %}<p class="muted">Няма.</p>{% endif %}
+</section>
+<section class="panel">
+  <h2>Изтичащ срок на пребиваване ({{ n.expiring|length }})</h2>
+  {% if n.expiring %}<ul>{% for x in n.expiring %}<li>№ {{ x.a.ref_no or x.a.candidate_id }} {{ x.a.name }} (при {{ x.a.client_name or '—' }}) — {{ 'изтече' if x.passed else 'изтича' }} на {{ x.until|bgdate }}</li>{% endfor %}</ul>
+  {% else %}<p class="muted">Няма.</p>{% endif %}
 </section>
 <section class="panel">
   <h2>Кодове за вход, които трябва да кажете ({{ n.codes|length }})</h2>

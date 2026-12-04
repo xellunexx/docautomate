@@ -1,0 +1,47 @@
+{% extends 'base.html' %}
+{% block title %}Назначение{% endblock %}
+{% block body %}
+{% include '_lease_nav.html' %}
+<p><a href="{{ url_for('lease_admin.assignments') }}" data-help="am-back" title="Обратно към „Кой къде работи“">← Кой къде работи</a></p>
+<h1>№ {{ a.ref_no or a.candidate_id }} {{ a.name }} – {{ a.client_name or '—' }}</h1>
+<p class="intro">{{ a.position_title or '—' }} · {{ a.start|bgdate }} – {{ a.eff_end|bgdate if a.eff_end else 'без край' }} · <strong>{{ a.status_label }}</strong>{% if a.terminated_on %} ({{ a.terminated_reason }}){% endif %} · работодател по трудов договор: {{ a.eor_name or '—' }} · отработени часове общо: {{ total }}</p>
+{% if errors %}<div class="flash error">{% for e in errors %}<p>{{ e }}</p>{% endfor %}</div>{% endif %}
+{% if not a.leasing %}
+<p class="panel">Това назначение не е от преотдаване. Сменя се от профила на работника: <a href="{{ url_for('assignment_edit', aid=a.id) }}" data-help="am-a2" title="Редакция на разпределението в профила на работника">редакция</a>.</p>
+{% else %}
+<section class="panel"><h2>Условия</h2>
+<form method="post" class="form-grid"><input type="hidden" name="action" value="terms">
+  <div class="field"><label for="site">Обект / адрес</label><input id="site" name="site" value="{{ a.site }}" data-help="am-site" title="Къде работи работникът"></div>
+  <div class="field"><label for="work_from">Работно време от</label><input id="work_from" name="work_from" value="{{ a.work_from }}" placeholder="08:00" data-help="am-from" title="Начало на работния ден"></div>
+  <div class="field"><label for="work_to">до</label><input id="work_to" name="work_to" value="{{ a.work_to }}" placeholder="17:00" data-help="am-to" title="Край на работния ден"></div>
+  <div class="field"><label for="pay_rate">Ставка на работника (евро/ч)</label><input id="pay_rate" name="pay_rate" value="{{ a.pay_rate|replace('.', ',') }}" inputmode="decimal" data-help="am-pay" title="Колко получава работникът на час; работодателят не я вижда"></div>
+  <div class="field"><label for="bill_rate">Ставка за фактуриране (евро/ч)</label><input id="bill_rate" name="bill_rate" value="{{ a.bill_rate|replace('.', ',') }}" inputmode="decimal" data-help="am-bill" title="Колко плаща работодателят на час редовен труд"></div>
+  <div class="actions"><button class="btn primary" data-help="am-save" title="Записва условията; всяка промяна влиза в историята">Запиши</button></div>
+</form></section>
+{% if a.status in ('active', 'planned') %}
+<section class="panel"><h2>Удължаване</h2>
+<form method="post" class="form-grid"><input type="hidden" name="action" value="extend">
+  <div class="field"><label for="new_end">Нова крайна дата</label><input id="new_end" name="new_end" placeholder="дд.мм.гггг" required data-help="am-new-end" title="До кога се удължава назначението"></div>
+  <div class="field"><label for="note">Бележка</label><input id="note" name="note" data-help="am-ext-note" title="По желание: защо или по чия заявка"></div>
+  <div class="actions"><button class="btn" data-help="am-extend" title="Сменя крайната дата; отказва се, ако се застъпва с друго назначение">Удължи</button></div>
+</form></section>
+<section class="panel"><h2>Прекратяване</h2>
+<form method="post" class="form-grid"><input type="hidden" name="action" value="terminate">
+  <div class="field"><label for="terminated_on">Последен работен ден</label><input id="terminated_on" name="terminated_on" placeholder="дд.мм.гггг" required data-help="am-term-on" title="Последният ден, в който работникът работи тук"></div>
+  <div class="field"><label for="terminated_reason">Причина</label><input id="terminated_reason" name="terminated_reason" required data-help="am-term-reason" title="Задължително; влиза в историята"></div>
+  <div class="actions"><button class="btn danger" data-help="am-terminate" title="Прекратява назначението от тази дата">Прекрати</button></div>
+</form></section>
+{% endif %}
+<section class="panel"><h2>Заявки за удължаване от работодателя</h2>
+<table class="list"><thead><tr><th>Подадена</th><th>Нова крайна дата</th><th>Бележка</th><th>Състояние</th><th></th></tr></thead>
+<tbody>{% for x in extensions %}
+  <tr><td>{{ x.requested_at[:10]|bgdate }}</td><td>{{ x.new_end|bgdate }}</td><td>{{ x.note }}</td><td>{{ statuses[x.status] }}{% if x.decision_note %}: {{ x.decision_note }}{% endif %}</td>
+    <td>{% if x.status == 'pending' %}<form method="post" action="{{ url_for('lease_admin.extension_decide', xid=x.id, action='approve') }}" class="inline"><button class="btn small primary" data-help="am-x-approve" title="Удължава назначението до исканата дата">Одобри</button></form>
+      <form method="post" action="{{ url_for('lease_admin.extension_decide', xid=x.id, action='refuse') }}" class="inline"><input name="note" placeholder="причина" required data-help="am-x-reason" title="Задължително при отказ"><button class="btn small" data-help="am-x-refuse" title="Отказва заявката">Откажи</button></form>{% endif %}</td></tr>
+{% else %}<tr><td colspan="5" class="muted">Няма.</td></tr>{% endfor %}</tbody></table></section>
+<section class="panel"><h2>Часове и оценка</h2>
+<p><a class="btn small" href="{{ url_for('lease_admin.hours_grid', aid=a.id, m=ym) }}" data-help="am-hours" title="Часовете по дни за месеца">Часове по дни</a></p>
+<p>{% if rating %}Оценка от работодателя: {{ rating.stars }}/5{% if rating.comment %} – „{{ rating.comment }}“{% if rating.hidden %} (скрит){% endif %}{% endif %}{% else %}Още няма оценка.{% endif %}</p>
+</section>
+{% endif %}
+{% endblock %}

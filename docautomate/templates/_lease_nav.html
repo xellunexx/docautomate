@@ -5,5 +5,8 @@
   <a href="{{ url_for('lease_admin.clients') }}" data-help="lease-tab-clients" class="{{ 'on' if ep in ('lease_admin.clients', 'lease_admin.client', 'lease_admin.contract', 'lease_admin.link', 'lease_admin.link_new', 'lease_admin.link_action') }}" title="Работодателите клиенти, договорите със ставките и личните линкове">Клиенти и договори</a>
   <a href="{{ url_for('lease_admin.workers') }}" data-help="lease-tab-workers" class="{{ 'on' if ep in ('lease_admin.workers', 'lease_admin.worker') }}" title="Всички работници със статуса им и какво вижда работодателят в портала">Работници</a>
   <a href="{{ url_for('lease_admin.reservations') }}" data-help="lease-tab-reservations" class="{{ 'on' if ep in ('lease_admin.reservations', 'lease_admin.reservation') }}" title="Резервациите от портала: потвърждаване или отказ">Резервации</a>
+  <a href="{{ url_for('lease_admin.assignments') }}" data-help="lease-tab-assignments" class="{{ 'on' if ep in ('lease_admin.assignments', 'lease_admin.assignment') }}" title="Кой работник при кой работодател е и до кога: списък и календар">Кой къде работи</a>
+  <a href="{{ url_for('lease_admin.hours') }}" data-help="lease-tab-hours" class="{{ 'on' if ep in ('lease_admin.hours', 'lease_admin.hours_grid') }}" title="Отработените часове по работодател и месец">Часове</a>
+  <a href="{{ url_for('lease_admin.ratings') }}" data-help="lease-tab-ratings" class="{{ 'on' if ep == 'lease_admin.ratings' }}" title="Оценките от работодателите">Оценки</a>
   {% if current_user.is_super %}<a href="{{ url_for('lease_admin.settings') }}" data-help="lease-tab-settings" class="{{ 'on' if ep == 'lease_admin.settings' }}" title="Сроковете, ставките и другите числа на преотдаването (само супер юзър)">Настройки</a>{% endif %}
 </nav>

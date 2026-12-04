@@ -12,12 +12,13 @@ import hashlib
 import hmac
 import secrets
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 from flask import (Blueprint, abort, current_app, g, make_response, redirect, render_template, request,
                    send_from_directory, url_for)
 
-from . import lease_db, lease_notify, lease_reserve, lease_source, lease_status, lease_workers
+from . import lease_db, lease_notify, lease_ops, lease_reserve, lease_source, lease_status, lease_workers
 from .db import get_db
 from .portal import LEASE_COOKIE, LEASE_PREFIX
 
@@ -489,3 +490,155 @@ def cancel(rid):
     _notice("Резервацията е отменена." if not err else err[:1].upper() + err[1:] + ".")
     db.commit()
     return redirect(url_for(".reservations"))
+
+
+# ---------------------------------------------------------------- Stage 2: „Работници при нас“, extension, rating
+
+def _mine(db, aid: int, today: date) -> dict:
+    """The employer's own leasing assignment, else 404 (another employer's id never answers)."""
+    a = lease_ops.assignment(db, aid, today, client_id=g.portal["employer_id"])
+    if a is None or not a["leasing"]:
+        abort(404)
+    return a
+
+
+def _iso(value: str) -> date | None:
+    try:
+        return date.fromisoformat((value or "").strip())
+    except ValueError:
+        return None
+
+
+@bp.get("/pri-nas")
+def at_us():
+    db = get_db()
+    today = date.today()
+    emp = g.portal["employer_id"]
+    mine = lease_ops.assignments(db, today, client_id=emp, leasing_only=True)
+    first, last = lease_ops.month_bounds(today.strftime("%Y-%m"))
+    month_h: dict[int, Decimal] = {}
+    for (aid, _d, _t), h in lease_ops.hours_of(db, [a["id"] for a in mine], first, last).items():
+        month_h[aid] = month_h.get(aid, Decimal(0)) + h
+    live = [a for a in mine if a["status"] in ("active", "planned")]
+    done = sorted((a for a in mine if lease_ops.can_rate(a)), key=lambda a: a["eff_end"], reverse=True)
+    ids = [a["id"] for a in mine] or [0]
+    marks = ",".join("?" * len(ids))
+    ratings = {r["assignment_id"]: r for r in db.execute(
+        f"SELECT * FROM a3_rating WHERE assignment_id IN ({marks})", ids)}
+    pending_x = {r["assignment_id"]: r for r in db.execute(
+        "SELECT * FROM a3_extension WHERE employer_id=? AND status='pending'", (emp,))}
+    soon = lease_db.int_setting(db, "notice_days")
+    return render_template(
+        "lease_portal_at_us.html", live=live, done=done, ratings=ratings, pending_x=pending_x, month_h=month_h,
+        total_h={a["id"]: lease_ops.total_hours(db, a["id"]) for a in done}, soon=soon, active="at_us",
+        working=sum(1 for a in live if a["status"] == "active"),
+        ending=sum(1 for a in live if a["days_left"] is not None and a["days_left"] <= soon and a["status"] == "active"),
+        min_end=lambda a: (a["end"] or today) + timedelta(days=1), fmt_h=lease_ops.fmt_h)
+
+
+@bp.post("/naznachenie/<int:aid>/udalzhi")
+def extend(aid):
+    db = get_db()
+    today = date.today()
+    a = _mine(db, aid, today)
+    new_end = _iso(request.form.get("new_end", ""))
+    if new_end is None:
+        _notice("Изберете новата крайна дата.")
+    else:
+        err = lease_ops.request_extension(db, aid, g.portal["employer_id"], new_end,
+                                          request.form.get("note", "")[:500], today, who())
+        if err:
+            _notice(err[:1].upper() + err[1:] + ".")
+        else:
+            _notice(f"Заявката за удължаване на {a['name']} до {lease_status.bg(new_end)} е изпратена. "
+                    f"{lease_db.portal_name(db)} ще я потвърди.")
+            lease_notify.send_later(
+                f"Заявка за удължаване от {g.portal['employer_name']}", "lease_mail_extension.html",
+                lease_notify.staff_recipients(db), "lease_extension", str(aid), a=a, new_end=new_end,
+                note=request.form.get("note", "")[:500], employer=g.portal["employer_name"],
+                base=lease_notify.base_url(db))
+    db.commit()
+    return redirect(url_for(".at_us"))
+
+
+@bp.post("/naznachenie/<int:aid>/otsenka")
+def rate(aid):
+    db = get_db()
+    today = date.today()
+    a = _mine(db, aid, today)
+    err = lease_ops.rate(db, aid, g.portal["employer_id"], request.form.get("stars"),
+                         request.form.get("comment", ""), today, who())
+    _notice(err[:1].upper() + err[1:] + "." if err else f"Благодарим! Оценката за {a['name']} е записана.")
+    db.commit()
+    return redirect(url_for(".at_us") + "#done")
+
+
+# ---------------------------------------------------------------- Stage 2: „Отработени часове“
+
+@bp.get("/chasove")
+def hours():
+    db = get_db()
+    today = date.today()
+    default = lease_ops.shift_month(today.strftime("%Y-%m"), -1) if today.day <= 15 else today.strftime("%Y-%m")
+    ym = lease_ops.month_of(request.args.get("m") or default, today)
+    emp = g.portal["employer_id"]
+    return render_template("lease_portal_hours.html", ym=ym, prev=lease_ops.shift_month(ym, -1),
+                           next=lease_ops.shift_month(ym, 1), s=lease_ops.month_summary(db, emp, ym, today),
+                           p=lease_ops.periods(db, emp, ym, today), fmt_h=lease_ops.fmt_h, active="hours")
+
+
+def _period_args():
+    kind = request.form.get("kind", "")
+    start = _iso(request.form.get("start", ""))
+    if kind not in lease_ops.PERIOD_KINDS or start is None:
+        abort(400)
+    return kind, start
+
+
+@bp.post("/chasove/potvardi")
+def hours_confirm():
+    db = get_db()
+    kind, start = _period_args()
+    err = lease_ops.confirm_period(db, g.portal["employer_id"], kind, start, date.today(), who())
+    _notice(err[:1].upper() + err[1:] + "." if err else "Часовете са потвърдени. По тях се издава фактурата.")
+    db.commit()
+    return redirect(url_for(".hours", m=start.strftime("%Y-%m")))
+
+
+@bp.post("/chasove/nesaotvetstvie")
+def hours_dispute():
+    db = get_db()
+    kind, start = _period_args()
+    note = request.form.get("note", "")
+    err = lease_ops.dispute_period(db, g.portal["employer_id"], kind, start, note, who())
+    if not err:
+        lease_notify.send_later(
+            f"Несъответствие в часовете от {g.portal['employer_name']}", "lease_mail_dispute.html",
+            lease_notify.staff_recipients(db), "lease_dispute", f"{kind}:{start.isoformat()}",
+            employer=g.portal["employer_name"], period_kind=lease_ops.PERIOD_KINDS[kind],
+            bounds=lease_ops.period_bounds(kind, start), note=note[:2000], base=lease_notify.base_url(db))
+    _notice(err[:1].upper() + err[1:] + "." if err else f"Изпратено. {lease_db.portal_name(db)} ще провери часовете.")
+    db.commit()
+    return redirect(url_for(".hours", m=start.strftime("%Y-%m")))
+
+
+@bp.route("/chasove/<int:aid>", methods=["GET", "POST"])
+def hours_grid(aid):
+    db = get_db()
+    today = date.today()
+    a = _mine(db, aid, today)
+    ym = lease_ops.month_of(request.values.get("m"), today)
+    errors = []
+    if request.method == "POST":
+        types = lease_db.hour_types(db)
+        cells, errors = lease_ops.cells_from_form(request.form, a, ym, types)
+        if not errors:
+            errors = lease_ops.check_hours(db, a, cells, staff=False, reason="")
+        if not errors:
+            n = lease_ops.write_hours(db, a, cells, source="employer", who=who())
+            _notice(f"Записано: {n} дни." if n else "Нищо не е променено.")
+            db.commit()
+            return redirect(url_for(".hours_grid", aid=aid, m=ym))
+    return render_template("lease_portal_hours_grid.html", a=a, ym=ym, prev=lease_ops.shift_month(ym, -1),
+                           next=lease_ops.shift_month(ym, 1), gr=lease_ops.grid(db, a, ym), errors=errors,
+                           fmt_h=lease_ops.fmt_h, active="hours")

@@ -514,6 +514,7 @@ def test_settings_drive_the_portal_text_and_only_the_super_user_edits_them(lapp,
     a = portal(lapp, ns.ta)
     assert "държи работника за вас 2 работни дни" in a.get("/naem/").get_data(as_text=True)
     form = {k: v for k, v in [("hold_working_days", "5"), ("holidays", ""), ("soon_days", "30"), ("notice_days", "30"),
+                              ("hours_confirm_days", "5"), ("unconfirmed_hours_accepted", "off"),
                               ("previous_employer_display", "generalised"), ("birth_display", "age"),
                               ("docs_ready_stages", ["Пристигане България", "Работещ"]),
                               ("inactive_stages", ["Отказ", "Уволнен", "Избягал"]), ("employer_of_record_id", ""),

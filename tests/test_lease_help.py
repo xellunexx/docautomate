@@ -15,6 +15,18 @@ def lease_pages(app, staff_client):  # noqa: F811
     conn = db(app)
     rid = conn.execute("SELECT id FROM a3_reservation").fetchone()[0]
     conn.close()
+    # Stage 2: one live and one finished assignment, an extension request, a dispute, hours, a rating
+    from test_lease_ops import assign
+    live = assign(app, ns.sunita, ns.a, date.today() - timedelta(days=5), date.today() + timedelta(days=10), ns.eor)
+    assign(app, ns.mohammed, ns.a, date.today() - timedelta(days=3), date.today() + timedelta(days=40), ns.eor)  # „Удължи“ form
+    first = date.today().replace(day=1) - timedelta(days=1)
+    first, last = first.replace(day=1), first
+    done = assign(app, ns.anil, ns.a, first, last, ns.eor)
+    staff_client.post(f"/leasing/hours/{done}", data={"m": first.strftime("%Y-%m"), f"h-{first.isoformat()}-regular": "8"})
+    a.post(f"/naem/naznachenie/{live}/udalzhi", data={"csrf": a.csrf, "new_end": (date.today() + timedelta(days=90)).isoformat()})
+    a.post(f"/naem/naznachenie/{done}/otsenka", data={"csrf": a.csrf, "stars": "4", "comment": "добре"})
+    a.post("/naem/chasove/nesaotvetstvie", data={"csrf": a.csrf, "kind": "month", "start": first.isoformat(), "note": "проверете"})
+    ym = first.strftime("%Y-%m")
     created = staff_client.post(f"/leasing/contracts/{ns.ca}/link").get_data(as_text=True)
     out = [("lease_link_created", f"/leasing/contracts/{ns.ca}/link", created)]
     for pid, url in [("lease_home", "/leasing"), ("lease_clients", "/leasing/clients"),
@@ -22,14 +34,20 @@ def lease_pages(app, staff_client):  # noqa: F811
                      ("lease_contract", f"/leasing/contracts/new?employer={ns.b}"),
                      ("lease_link", f"/leasing/links/{ns.la}"), ("lease_workers", "/leasing/workers"),
                      ("lease_worker", f"/leasing/workers/{ns.ramesh}"), ("lease_reservations", "/leasing/reservations"),
-                     ("lease_reservation", f"/leasing/reservations/{rid}"), ("lease_settings", "/leasing/settings")]:
+                     ("lease_reservation", f"/leasing/reservations/{rid}"), ("lease_settings", "/leasing/settings"),
+                     ("lease_assignments", "/leasing/assignments"),
+                     ("lease_assignments", f"/leasing/assignments?view=calendar&by=worker&m={ym}"),
+                     ("lease_assignment", f"/leasing/assignments/{live}"), ("lease_assignment", f"/leasing/assignments/{done}"),
+                     ("lease_hours", f"/leasing/hours?client={ns.a}&m={ym}"), ("lease_hours_grid", f"/leasing/hours/{done}?m={ym}"),
+                     ("lease_ratings", "/leasing/ratings")]:
         r = staff_client.get(url)
         assert r.status_code == 200, url
         out.append((pid, url, r.get_data(as_text=True)))
     for pid, url in [("lease_portal_workers", "/naem/"), ("lease_portal_workers", "/naem/?view=b"),
                      ("lease_portal_worker", f"/naem/rabotnik/{ns.ramesh}"),
                      ("lease_portal_worker", f"/naem/rabotnik/{ns.mohammed}"),
-                     ("lease_portal_reservations", "/naem/rezervacii")]:
+                     ("lease_portal_reservations", "/naem/rezervacii"), ("lease_portal_at_us", "/naem/pri-nas"),
+                     ("lease_portal_hours", f"/naem/chasove?m={ym}"), ("lease_portal_hours_grid", f"/naem/chasove/{done}?m={ym}")]:
         r = a.get(url)
         assert r.status_code == 200, url
         out.append((pid, url, r.get_data(as_text=True)))

@@ -45,6 +45,14 @@
     <select id="s-employer_of_record_id" name="employer_of_record_id" data-help="set:employer_of_record_id" title="{{ meta['employer_of_record_id'][0] }}"><option value="">работодателят от „База Работници“</option>{% for e in employers %}<option value="{{ e.id }}" {{ 'selected' if s['employer_of_record_id'] == e.id|string }}>{{ e.name }}</option>{% endfor %}</select>
     <p class="help">{{ meta['employer_of_record_id'][1] }}</p>
   </div>
+  <div class="field"><label for="s-hours_confirm_days">{{ meta['hours_confirm_days'][0] }}</label>
+    <input id="s-hours_confirm_days" name="hours_confirm_days" value="{{ s['hours_confirm_days'] }}" inputmode="numeric" data-help="set:hours_confirm_days">
+    <p class="help">{{ meta['hours_confirm_days'][1] }}</p>
+  </div>
+  <div class="field"><label for="s-unconfirmed_hours_accepted">{{ meta['unconfirmed_hours_accepted'][0] }}</label>
+    <select id="s-unconfirmed_hours_accepted" name="unconfirmed_hours_accepted" data-help="set:unconfirmed_hours_accepted" title="{{ meta['unconfirmed_hours_accepted'][0] }}"><option value="off" {{ 'selected' if s['unconfirmed_hours_accepted'] == 'off' }}>{{ choice_labels['off'] }}</option><option value="on" {{ 'selected' if s['unconfirmed_hours_accepted'] == 'on' }}>{{ choice_labels['on'] }}</option></select>
+    <p class="help">{{ meta['unconfirmed_hours_accepted'][1] }}</p>
+  </div>
   <div class="field"><label for="s-default_pay_rate">{{ meta['default_pay_rate'][0] }}</label>
     <input id="s-default_pay_rate" name="default_pay_rate" value="{{ s['default_pay_rate'] }}" inputmode="decimal" data-help="set:default_pay_rate">
     <p class="help">{{ meta['default_pay_rate'][1] }}</p>
