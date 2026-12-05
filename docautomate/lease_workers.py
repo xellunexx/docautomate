@@ -177,36 +177,54 @@ def initials(name: str) -> str:
     return "".join(p[0] for p in parts[:2]).upper() or "?"
 
 
-def portal_cards(conn, sts: dict[int, WorkerState], today: date, with_cv: bool = False) -> list[dict]:
+def short_name(name: str) -> str:
+    """„Ramesh Kumar“ → „Ramesh K.“: the first name and the family name's first letter (a prospect's short card)."""
+    parts = (name or "").split()
+    if not parts:
+        return "—"
+    return parts[0] if len(parts) == 1 else f"{parts[0]} {parts[-1][0]}."
+
+
+def portal_cards(conn, sts: dict[int, WorkerState], today: date, with_cv: bool = False,
+                 preview: str | None = None) -> list[dict]:
+    """`preview`: None for a client; „short“ or „full“ for a prospect's preview link (docs/leasing.md §10). A prospect
+    never sees firm names, whatever the setting; the short card also leaves out the family name, the birth date, the
+    photo, the CV, the video, work before Bulgaria, the rating comments and the hours. The keys stay the same, so a
+    template cannot reach a value the card left out."""
     s = lease_db.settings(conn)
     by_name = s["previous_employer_display"] == "name"
-    prev = previous(conn, list(sts), today, by_name)
+    short = preview == "short"
+    prev = previous(conn, list(sts), today, by_name and not preview)
+    counted = previous(conn, list(sts), today, True) if preview and by_name else prev   # the count a client sees
     cards = []
     for cid, st in sts.items():
         w, p, status = st.w, st.profile, st.status
         hist = prev.get(cid, [])
+        if short:
+            hist = [dict(h, comment="", hours=None) for h in hist]
         stars = [h["stars"] for h in hist if h["stars"]]
         born = ""
-        if s["birth_display"] == "age":
+        if short or s["birth_display"] == "age":
             a = lease_status.age(w.birth_date, today)
             born = f"{a} г." if a is not None else ""
         elif w.birth_date:
             born = f"{lease_status.word('born', w.gender)} {lease_status.bg(lease_status.d(w.birth_date))}"
         arrival = lease_status.d(w.arrival_date)
+        name = short_name(w.name_lat) if short else (w.name_lat or "—")
         card = {
-            "id": cid, "name": w.name_lat or "—", "initials": initials(w.name_lat), "born": born,
+            "id": cid, "name": name, "initials": initials(name if short else w.name_lat), "born": born,
             "profession": st.profession, "country": w.country, "status_key": status.key,
             "status_label": status.label, "reservable": status.reservable, "preliminary": status.preliminary,
             "free_from": status.free_from, "arrival": status.arrival,
             "docs_valid_to": lease_status.d(w.residence_until).strftime("%m.%Y") if w.residence_until and
             lease_status.d(w.residence_until) else "",
-            "photo": bool(p.get("photo_file")), "cv": bool(p.get("cv_file")),
+            "photo": bool(p.get("photo_file")) and not short, "cv": bool(p.get("cv_file")) and not short,
             "experience": p.get("experience") or "", "languages": p.get("languages") or "",
-            "video_url": p.get("video_url") or "",
+            "video_url": "" if short else (p.get("video_url") or ""),
             "in_bg_since": arrival.strftime("%m.%Y") if arrival and arrival <= today and status.key != "preparing" else "",
-            "history": lease_source.cv(conn, cid) if with_cv else [],
+            "history": lease_source.cv(conn, cid) if with_cv and not short else [],
             "rating": (sum(stars) / len(stars)) if stars else None, "rating_count": len(stars),
-            "employers_rated": len({h["rater"] for h in hist if h["stars"]}),
+            "employers_rated": len({h["rater"] for h in counted.get(cid, []) if h["stars"]}),
             "previous": hist,
         }
         assert set(card) == set(PORTAL_FIELDS)

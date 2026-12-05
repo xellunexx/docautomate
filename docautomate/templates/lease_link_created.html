@@ -3,8 +3,9 @@
 {% block body %}
 {% include '_lease_nav.html' %}
 <p class="crumbs"><a href="{{ url_for('lease_admin.client', eid=link.employer_id) }}">{{ link.employer }}</a> /</p>
-<h1>{{ 'Подновен линк' if renewed else 'Нов линк' }} за {{ link.employer }}</h1>
+<h1>{{ 'Подновен' if renewed else 'Нов' }} {{ 'линк за преглед' if link.is_preview else 'линк' }} за {{ link.employer }}</h1>
 <div class="panel">
+  {% if link.is_preview %}<p class="flash ok">Линк за преглед до {{ until }}: фирмата вижда само работниците, без резервации. Спира сам на тази дата или когато договорът стане „Подписан“ или „Прекратен“.</p>{% endif %}
   <p><strong>Копирайте линка сега.</strong> Програмата пази само отпечатък от него и след тази страница ще показва само края му (…{{ link.token_tail }}).</p>
   <p><input class="name-input mono" value="{{ url }}" readonly data-help="link-url" aria-label="Личен линк" onclick="this.select()"></p>
   {% if renewed %}<p class="flash warn">Старият линк вече не работи и всички отворени сесии са прекратени.</p>{% endif %}

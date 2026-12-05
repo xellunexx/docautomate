@@ -5,8 +5,9 @@
 {% block body %}
 <div class="lp-head">
   <div>
-    <h1>Свободни работници за вас</h1>
-    <p class="lp-lead">Изберете работник и го резервирайте. Резервацията държи работника за вас {{ hold_days }} работни дни, докато {{ P.brand }} я потвърди.</p>
+    <h1>{{ 'Работниците, които предлагаме' if P.preview else 'Свободни работници за вас' }}</h1>
+    {% if P.preview %}<p class="lp-lead">Разгледайте работниците: какво работят, кога са свободни и как са ги оценили работодателите в България.</p>
+    {% else %}<p class="lp-lead">Изберете работник и го резервирайте. Резервацията държи работника за вас {{ hold_days }} работни дни, докато {{ P.brand }} я потвърди.</p>{% endif %}
   </div>
   <div class="lp-views" role="group" aria-label="Изглед">
     <a href="{{ url_for('lease_portal.home', view='a', q=q or None, status=f_status or None, prof=f_prof or None) }}" class="btn small {{ 'primary' if view == 'a' }}" data-help="view-a" title="Работниците като карти">Карти</a>
@@ -46,32 +47,35 @@
       {% else %}<div class="lp-prev-row muted">Първо назначение в България</div>{% endfor %}
     </div>
     <div class="lp-actions">
-      <a class="btn" href="{{ url_for('lease_portal.worker', cid=c.id) }}" data-help="w-profile" title="Пълният профил: опит, езици, оценки и резервация">Профил</a>
-      {% if c.reservable %}<a class="btn primary" href="{{ url_for('lease_portal.worker', cid=c.id) }}#reserve" data-help="w-reserve" title="Отваря профила с формуляра за резервация">{% if c.preliminary %}Предварителна резервация{% elif c.status_key == 'working' and c.free_from %}Резервирай от {{ c.free_from.strftime('%d.%m') }}{% else %}Резервирай{% endif %}</a>
+      <a class="btn" href="{{ url_for('lease_portal.worker', cid=c.id) }}" data-help="w-profile" title="{{ 'Профилът: опит, езици и оценки' if P.preview else 'Пълният профил: опит, езици, оценки и резервация' }}">Профил</a>
+      {% if P.preview %}
+      {% elif c.reservable %}<a class="btn primary" href="{{ url_for('lease_portal.worker', cid=c.id) }}#reserve" data-help="w-reserve" title="Отваря профила с формуляра за резервация">{% if c.preliminary %}Предварителна резервация{% elif c.status_key == 'working' and c.free_from %}Резервирай от {{ c.free_from.strftime('%d.%m') }}{% else %}Резервирай{% endif %}</a>
       {% else %}<span class="btn disabled" aria-disabled="true">Зает</span>{% endif %}
     </div>
   </article>
 {% endfor %}
 </div>
 {% else %}
+{% if P.preview %}<div class="lp-card">{% else %}
 <form method="post" action="{{ url_for('lease_portal.reserve') }}" class="lp-card">
   <input type="hidden" name="csrf" value="{{ P.csrf }}">
-  <input type="hidden" name="back" value="{{ request.full_path }}">
+  <input type="hidden" name="back" value="{{ request.full_path }}">{% endif %}
   <div class="table-wrap"><table class="list lp-table">
-    <thead><tr><th></th><th>Работник</th><th>Дата на раждане</th><th>Статус</th><th>Предишни работодатели в България</th><th>Оценка</th><th></th></tr></thead>
+    <thead><tr><th></th><th>Работник</th><th>{{ 'Възраст' if P.preview else 'Дата на раждане' }}</th><th>Статус</th><th>Предишни работодатели в България</th><th>Оценка</th><th></th></tr></thead>
     <tbody>{% for c in cards %}
-      <tr><td>{% if c.reservable %}<input type="checkbox" name="worker" value="{{ c.id }}" data-help="b-pick" title="Отметнете, за да резервирате заедно с другите отметнати" aria-label="Избери {{ c.name }}">{% endif %}</td>
+      <tr><td>{% if c.reservable and not P.preview %}<input type="checkbox" name="worker" value="{{ c.id }}" data-help="b-pick" title="Отметнете, за да резервирате заедно с другите отметнати" aria-label="Избери {{ c.name }}">{% endif %}</td>
         <td><strong>{{ c.name }}</strong><br><span class="muted small">{{ c.profession or '—' }} · {{ c.country }}</span></td>
         <td>{{ c.born }}</td><td>{{ chip(c) }}</td>
         <td>{% for h in c.previous[:3] %}{{ h.who }}{{ '; ' if not loop.last }}{% else %}<span class="muted">Първо назначение</span>{% endfor %}</td>
         <td>{{ stars(c.rating) }}</td>
-        <td><a class="btn small" href="{{ url_for('lease_portal.worker', cid=c.id) }}" data-help="w-profile" title="Пълният профил: опит, езици, оценки и резервация">Профил</a></td></tr>
+        <td><a class="btn small" href="{{ url_for('lease_portal.worker', cid=c.id) }}" data-help="w-profile" title="{{ 'Профилът: опит, езици и оценки' if P.preview else 'Пълният профил: опит, езици, оценки и резервация' }}">Профил</a></td></tr>
     {% endfor %}</tbody>
   </table></div>
+  {% if P.preview %}</div>{% else %}
   <h2>Резервирай отметнатите</h2>
   <p class="muted small">Удобно при заявка за цял екип: едни и същи начало, продължителност и работно време за всички отметнати.</p>
   {% include '_lease_portal_reserve_fields.html' %}
   <button class="btn primary" data-help="b-reserve" title="Резервира всички отметнати работници наведнъж">Резервирай избраните</button>
-</form>
+</form>{% endif %}
 {% endif %}
 {% endblock %}

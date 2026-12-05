@@ -52,7 +52,7 @@
   <h2>Линкове към портала</h2>
   {% if links %}<table class="list"><thead><tr><th>Линк</th><th>Договор</th><th>Състояние</th><th>Имейл</th></tr></thead><tbody>
     {% for l in links %}<tr><td><a href="{{ url_for('lease_admin.link', lid=l.id) }}">…{{ l.token_tail }}</a></td><td>№ {{ l.contract_number }}</td>
-      <td>{% if not l.active %}<span class="tag warn">спрян</span>{% elif l.contract_status != 'signed' %}<span class="tag warn">договорът не е подписан</span>{% else %}<span class="tag ok">активен</span>{% endif %}</td>
+      <td>{% if not l.active %}<span class="tag warn">спрян</span>{% elif l.is_preview %}<span class="tag {{ 'ok' if usable[l.id] else 'warn' }}">преглед до {{ l.valid_until|bgdate }}{% if not usable[l.id] %} – не работи{% endif %}</span>{% elif l.contract_status != 'signed' %}<span class="tag warn">договорът не е подписан</span>{% else %}<span class="tag ok">активен</span>{% endif %}</td>
       <td>{{ l.contact_email or '—' }}{% if l.email_confirmed_at %} <span class="muted small">(потвърден)</span>{% endif %}</td></tr>{% endfor %}
   </tbody></table>{% else %}<p class="muted">Няма линкове. Линк се прави от подписан договор.</p>{% endif %}
 </section>

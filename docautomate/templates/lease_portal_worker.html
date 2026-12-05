@@ -67,7 +67,12 @@
     {% endif %}
   </div>
   <aside class="lp-card lp-reserve" id="reserve">
-    {% if w.reservable %}
+    {% if P.preview %}
+    <h2>Само преглед</h2>
+    <p>{{ w.status_label }}.</p>
+    {% if price is not none %}<div class="lp-price"><span>Цена по оферта</span><strong>{{ fmt_eur(price) }} евро/час без ДДС</strong></div>{% endif %}
+    <p class="muted small">Резервация се прави след подписан договор.{% if P.contact %} Контакт: {{ P.contact }}{% endif %}</p>
+    {% elif w.reservable %}
     <h2>{{ 'Предварителна резервация' if w.preliminary else 'Резервирай ' ~ w.name.split()[0] }}</h2>
     <form method="post" action="{{ url_for('lease_portal.reserve') }}">
       <input type="hidden" name="csrf" value="{{ P.csrf }}">

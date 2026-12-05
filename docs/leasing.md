@@ -205,7 +205,7 @@ without the chooser cookie):
 
 | URL | Page |
 |---|---|
-| `GET /naem/l/<token>` | link entry: checks the token, opens a portal session, sends to the code page |
+| `GET /naem/l/<token>` | link entry: checks the token, opens a portal session, sends to the code page (a preview link, §10, then reaches only `/naem/`, `/naem/rabotnik/<id>`, the code pages and `/naem/izhod`; every other portal address answers 403) |
 | `GET/POST /naem/kod` | e-mail confirmation with a one-time code |
 | `GET /naem/` | Работници (catalogue): variant A cards / variant B table, filters, counters |
 | `GET /naem/rabotnik/<id>` | worker profile + reservation form |
@@ -226,6 +226,7 @@ Staff (prefix `/leasing`, behind the normal login of the Staff Management instan
 | `/leasing` | Преотдаване: notices (pending reservations, extension requests, disputes, endings and expiries in the notice window, codes to pass on by hand) |
 | `/leasing/clients`, `/leasing/clients/<employer_id>` | clients: leasing data, contracts, links |
 | `/leasing/contracts/new`, `/leasing/contracts/<id>` | contract with rates |
+| `POST /leasing/contracts/<id>/link` (+ `kind=preview`) | a full link on a signed contract; a preview link on a draft (§10) |
 | `/leasing/links/<id>` (+ `/new`, `/suspend`, `/renew`, `/resume`) | link: visibility, suspend, renew |
 | `/leasing/workers`, `/leasing/workers/<cid>` | workers with derived status; leasing profile |
 | `/leasing/reservations`, `/leasing/reservations/<id>` | reservations; confirm (→ assignment) or refuse; reserve on behalf |
@@ -241,6 +242,10 @@ Staff (prefix `/leasing`, behind the normal login of the Staff Management instan
 
 - Link token: 32 random bytes (`secrets.token_urlsafe(32)`), only SHA-256 stored, shown once on creation;
   suspend and renew end every session of the link at once.
+- A preview link (§10) works only while its contract is a draft and up to its end date (`link_usable`, one rule for
+  both kinds); it reaches an allow-list of portal pages (the test walks the whole URL map); the short card leaves out
+  the family name, birth date, photo, CV, video, work before Bulgaria, comments, hours and firm names; signing or
+  terminating the contract stops it and ends its sessions (`tests/test_lease_preview.py`).
 - First open on a device: the contact e-mail is confirmed with a 6-digit one-time code (life, attempts and
   codes per hour are settings). Without SMTP the code is shown to staff on the link page to pass on by
   hand; nothing depends on mail.
@@ -282,6 +287,9 @@ Staff (prefix `/leasing`, behind the normal login of the Staff Management instan
 | own_invoice_numbering | off | the accounting program issues tax invoices |
 | invoice_next_number | 1 | used only with own numbering (10 digits) |
 | portal_name | the instance's program name | shown in the portal header |
+| preview_days / preview_max_days | 14 / 30 | a preview link's length and its latest end date (§10, P3) |
+| preview_card | short | what a prospect sees of a worker (§10, P1) |
+| portal_contact | empty | the contact line on the preview pages (§10, P4) |
 
 ## 7. Acceptance checklist (one line per spec sentence)
 
@@ -411,11 +419,12 @@ REPORT.md, „Turn 4“. Designs that need his decision first: `docs/leasing-tur
 | Q15 | hours confirmation deadline | answered: default confirmed (5 days) |
 | Q16 | gender, citizenship, position empty | answered: the passport states the sex — B3 |
 
-## 10. Design waiting for the operator: a preview link for prospects (2026-12-05)
+## 10. A preview link for prospects (designed and built 2026-12-05)
 
-**Design only: nothing in this section is built.** Written on `19e4c7a` after the operator asked how a potential
-employer gets a link to the worker cards, and then „Yes, write it up“. The questions at the end decide it; each has
-the default that would be built if the answer is „по подразбиране“.
+Written on `19e4c7a` after the operator asked how a potential employer gets a link to the worker cards, and then
+„Yes, write it up“. **Built with the defaults of §10.7** after his „Build with defaults“; what was built and how it
+was measured is in §10.8. §10.1–§10.7 are the design as approved; where the build differs in a detail, §10.3 says
+so.
 
 ### 10.1 What is built today (read from the code at `19e4c7a`)
 
@@ -494,16 +503,19 @@ the employer gets a link“).
   answers 403 with „Това е преглед: резервация се прави след подписан договор“. A portal page added later is
   closed to previews until someone adds it to the list. With the full card (P1 b), `photo`, `cv` and `cv_view` join
   the list.
-- **Cards.** `lease_workers.portal_cards(…, short=True)` fills the same keys (`PORTAL_FIELDS`) with the reduced
-  values above, so the templates cannot reach a hidden value. The templates hide the reserve buttons and forms and
+- **Cards.** `lease_workers.portal_cards(…, preview="short" | "full")` (built with this argument instead of
+  `short=True`, so the full card can drop firm names too) fills the same keys (`PORTAL_FIELDS`) with the reduced
+  values above, so the templates cannot reach a hidden value. The search filters on the shown name, so the hidden
+  family name cannot be found by searching. The templates hide the reserve buttons and forms and
   the menu entries for a preview.
 - **Staff pages:** the button on a draft contract posts to the existing `/contracts/<id>/link` with
   `kind=preview`, so the menu (`_lease_nav.html`) needs no change. The link page and the client page show
   „преглед до …“ instead of „договорът не е подписан“. The created-link page says which kind it is.
 - **Mail:** a new `lease_mail_preview.html`: a link to look at the workers until a given date; reserving comes after a
   signed contract; do not forward the link.
-- **Settings:** `preview_days` (14, from 1 to 30), `preview_card` (short / full, default short) and `portal_contact`
-  (text, empty = not shown).
+- **Settings** (built as four, so both numbers of P3 can be changed): `preview_days` (14, from 1 to 90: a new
+  link's length), `preview_max_days` (30, from 1 to 90: the latest end date, counted from today), `preview_card`
+  (short / full, default short) and `portal_contact` (text, empty = not shown).
 - **Journal:** „нов линк за преглед (до дд.мм.гггг, вижда: …)“; the stop on signing; device confirmations as
   today (`a3_portal`).
 - **Help:** entries for the new button, the link kinds, the settings and the preview line in the portal. The help
@@ -520,7 +532,7 @@ the employer gets a link“).
 4. The short card: the family name, the birth date, the photo, the CV, the video, rating comments and firm names
    (with `previous_employer_display` = name) are absent from the list and the worker page. This uses the
    `SECRETS` approach of `test_portal_pages_never_show_a_forbidden_field`.
-5. The end date is required and capped at `preview_days`; a later date is refused on the link page.
+5. The end date is required and capped at `preview_max_days`; a later date is refused on the link page.
 6. The help sweep and the menu-tab test cover the new staff states (draft contract with a preview, preview link
    page).
 7. With mail set up, the preview mail goes to the client's e-mail with its own text (outbox).
@@ -528,8 +540,8 @@ the employer gets a link“).
 ### 10.5 Files
 
 All in lane L1's list: `lease_db.py`, `lease_portal.py`, `lease_workers.py`, `lease_admin.py`, `lease_help.py`,
-`templates/lease_*.html` (contract, link, link created, client, settings, portal base, portal workers, portal
-worker, new mail), `tests/test_lease_*.py`, `docs/leasing.md`. **Outside the list: none.** `_lease_nav.html` and the
+`templates/lease_*.html` (contract, link, link created, client, clients list, settings, portal base, portal
+workers, portal worker, new mail), `tests/test_lease_*.py`, `docs/leasing.md`. **Outside the list: none.** `_lease_nav.html` and the
 main program's `portal.py` stay as they are: the button reuses a route the menu already knows, and `/naem/...`
 already reaches the Staff Management instance.
 

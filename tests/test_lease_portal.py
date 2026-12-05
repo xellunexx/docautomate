@@ -519,7 +519,8 @@ def settings_form(**over):
             "employer_contribution_pct": "", "income_tax_pct": "", "min_insurable_income": "",
             "max_insurable_income": "", "vat_pct": "", "own_invoice_numbering": "off", "invoice_next_number": "1",
             "code_minutes": "10", "code_attempts": "5", "codes_per_hour": "5", "device_days": "30",
-            "portal_name": "Тест Наем"}
+            "portal_name": "Тест Наем", "preview_days": "14", "preview_max_days": "30", "preview_card": "short",
+            "portal_contact": ""}
     return {**form, **over}
 
 

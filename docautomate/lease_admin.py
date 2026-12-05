@@ -15,8 +15,8 @@ from pathlib import Path
 from flask import (Blueprint, abort, current_app, flash, g, redirect, render_template, request, send_from_directory,
                    url_for)
 
-from . import (auth, lease_calc, lease_db, lease_notify, lease_ops, lease_pay, lease_reserve, lease_source,
-               lease_status, lease_workers)
+from . import (auth, lease_calc, lease_db, lease_notify, lease_ops, lease_pay, lease_portal, lease_reserve,
+               lease_source, lease_status, lease_workers)
 from .db import get_db
 from .grammar import parse_date
 
@@ -94,15 +94,19 @@ def clients():
     rows = db.execute(
         "SELECT e.id, e.name, e.eik, cl.contact_name, cl.contact_email, cl.public_label,"
         " (SELECT count(*) FROM a3_contract c WHERE c.employer_id=e.id) AS ncontracts,"
-        " (SELECT count(*) FROM a3_contract c WHERE c.employer_id=e.id AND c.status='signed') AS nsigned,"
-        " (SELECT count(*) FROM a3_link l JOIN a3_contract c ON c.id=l.contract_id"
-        "   WHERE l.employer_id=e.id AND l.active=1 AND c.status='signed') AS nlinks"
+        " (SELECT count(*) FROM a3_contract c WHERE c.employer_id=e.id AND c.status='signed') AS nsigned"
         " FROM employer e LEFT JOIN a3_client cl ON cl.employer_id=e.id"
         " WHERE cl.employer_id IS NOT NULL OR EXISTS (SELECT 1 FROM a3_contract c WHERE c.employer_id=e.id)"
         " ORDER BY e.name").fetchall()
     taken = {r["id"] for r in rows}
     others = [e for e in db.execute("SELECT id, name FROM employer ORDER BY name") if e["id"] not in taken]
-    return render_template("lease_clients.html", rows=rows, others=others)
+    # links that work today, by the portal's own rule (full and preview counted apart, docs/leasing.md §10)
+    working = {}
+    for link in db.execute(LINK_SQL).fetchall():
+        if lease_portal.link_usable(link, date.today()):
+            kind = "preview" if link["is_preview"] else "full"
+            working.setdefault(link["employer_id"], {"full": 0, "preview": 0})[kind] += 1
+    return render_template("lease_clients.html", rows=rows, others=others, working=working)
 
 
 @bp.post("/clients/add")
@@ -141,9 +145,7 @@ def client(eid):
             return redirect(url_for(".client", eid=eid))
         values = {**values, **new}
     contracts = db.execute("SELECT * FROM a3_contract WHERE employer_id=? ORDER BY id DESC", (eid,)).fetchall()
-    links = db.execute("SELECT l.*, c.number AS contract_number, c.status AS contract_status FROM a3_link l"
-                       " JOIN a3_contract c ON c.id=l.contract_id WHERE l.employer_id=? ORDER BY l.id DESC",
-                       (eid,)).fetchall()
+    links = db.execute(LINK_SQL + " WHERE l.employer_id=? ORDER BY l.id DESC", (eid,)).fetchall()
     reservations = db.execute("SELECT * FROM a3_reservation WHERE employer_id=? ORDER BY id DESC LIMIT 50",
                               (eid,)).fetchall()
     names = {w.id: w for w in lease_source.workers(db, [r["candidate_id"] for r in reservations])}
@@ -151,6 +153,7 @@ def client(eid):
                            labels={k: (lbl, h) for k, lbl, h in CLIENT_FIELDS},
                            contracts=contracts, links=links, reservations=reservations, names=names,
                            statuses=dict(lease_db.CONTRACT_STATUSES), today=date.today(),
+                           usable={l["id"]: lease_portal.link_usable(l, date.today()) for l in links},
                            shown_status=lease_reserve.shown_status, res_labels=lease_db.RESERVATION_STATUSES,
                            invoices=lease_pay.invoices(db, date.today(), client_id=eid), fmt=_fmt)
 
@@ -233,6 +236,8 @@ def contract(cid=None):
                            (new["number"], new["status"], new["signed_date"], new["payment_term_days"], new["notes"],
                             cid))
                 _changes(db, "a3_contract", cid, f"договор {new['number']} — {e['name']}", dict(row), new)
+            if new["status"] != "draft":
+                _stop_previews(db, cid, new["status"])
             old_rates = {(r["position"], r["hour_type"]): r["rate"] for r in rates}
             fresh = {(r["position"], r["hour_type"]): r["rate"] for r in new_rates}
             if old_rates != fresh:
@@ -247,7 +252,7 @@ def contract(cid=None):
             return redirect(url_for(".contract", cid=cid))
         values = {**values, **new, "signed_date": f.get("signed_date", "")}
         rates = new_rates
-    links = db.execute("SELECT * FROM a3_link WHERE contract_id=? ORDER BY id DESC", (cid,)).fetchall() if cid else []
+    links = db.execute(LINK_SQL + " WHERE l.contract_id=? ORDER BY l.id DESC", (cid,)).fetchall() if cid else []
     files = db.execute("SELECT * FROM a3_contract_file WHERE contract_id=? ORDER BY id DESC", (cid,)).fetchall() \
         if cid else []
     professions = sorted({st.profession for st in lease_workers.states(db, date.today()).values() if st.profession})
@@ -316,39 +321,71 @@ def _link_url(token: str) -> str:
     return (base + path) if base else url_for("lease_portal.enter", token=token, _external=True)
 
 
+LINK_SQL = ("SELECT l.*, e.name AS employer, c.number AS contract_number, c.status AS contract_status,"
+            " (p.link_id IS NOT NULL) AS is_preview FROM a3_link l JOIN employer e ON e.id=l.employer_id"
+            " JOIN a3_contract c ON c.id=l.contract_id LEFT JOIN a3_link_preview p ON p.link_id=l.id")
+
+
 def _show_new_link(link_id: int, token: str, renewed: bool):
     """The full link is shown once, right after it is made; afterwards only its last characters."""
     db = get_db()
-    link = _one("SELECT l.*, e.name AS employer FROM a3_link l JOIN employer e ON e.id=l.employer_id WHERE l.id=?",
-                link_id)
+    link = _one(LINK_SQL + " WHERE l.id=?", link_id)
     url = _link_url(token)
+    until = lease_status.bg(lease_status.d(link["valid_until"])) if link["valid_until"] else ""
     sent = False
     if link["contact_email"]:
-        sent = lease_notify.send_later(f"Вашият линк към {lease_db.portal_name(db)}", "lease_mail_link.html",
-                                       [link["contact_email"]], "lease_link", str(link_id), url=url,
-                                       brand=lease_db.portal_name(db), employer=link["employer"])
+        brand = lease_db.portal_name(db)
+        if link["is_preview"]:
+            sent = lease_notify.send_later(f"Линк за преглед на работниците – {brand}", "lease_mail_preview.html",
+                                           [link["contact_email"]], "lease_link", str(link_id), url=url, brand=brand,
+                                           employer=link["employer"], until=until)
+        else:
+            sent = lease_notify.send_later(f"Вашият линк към {brand}", "lease_mail_link.html",
+                                           [link["contact_email"]], "lease_link", str(link_id), url=url,
+                                           brand=brand, employer=link["employer"])
     return render_template("lease_link_created.html", link=link, url=url, sent=sent, renewed=renewed,
-                           mail_ok=lease_notify.mail_ready(db))
+                           mail_ok=lease_notify.mail_ready(db), until=until)
 
 
 @bp.post("/contracts/<int:cid>/link")
 def link_new(cid):
+    """A full link on a signed contract; with kind=preview, a preview link on a draft (docs/leasing.md §10)."""
     db = get_db()
     c = _one("SELECT c.*, e.name AS employer FROM a3_contract c JOIN employer e ON e.id=c.employer_id WHERE c.id=?",
              cid)
-    if c["status"] != "signed":
+    preview = request.form.get("kind") == "preview"
+    if preview and c["status"] != "draft":
+        flash("Линк за преглед се прави само за договор в „Чернова“. За подписан договор натиснете „Генерирай линк“.",
+              "error")
+        return redirect(url_for(".contract", cid=cid))
+    if not preview and c["status"] != "signed":
         flash("Линк се прави само за подписан договор. Сменете статуса на „Подписан“ и запишете.", "error")
         return redirect(url_for(".contract", cid=cid))
     client = db.execute("SELECT contact_email FROM a3_client WHERE employer_id=?", (c["employer_id"],)).fetchone()
     token = _new_token()
-    lid = db.execute("INSERT INTO a3_link (contract_id, employer_id, token_hash, token_tail, contact_email, created_by)"
-                     " VALUES (?,?,?,?,?,?)",
+    until = lease_db.preview_until(db, date.today()) if preview else None
+    lid = db.execute("INSERT INTO a3_link (contract_id, employer_id, token_hash, token_tail, contact_email, valid_until,"
+                     " created_by) VALUES (?,?,?,?,?,?,?)",
                      (cid, c["employer_id"], _sha(token), token[-6:], (client["contact_email"] if client else ""),
-                      auth.username())).lastrowid
+                      until.isoformat() if until else None, auth.username())).lastrowid
+    if preview:
+        db.execute("INSERT INTO a3_link_preview (link_id) VALUES (?)", (lid,))
     lease_db.journal(db, "create", "a3_link", lid, f"линк …{token[-6:]} — {c['employer']}", "", "",
-                     "нов линк (вижда: всички)")
+                     f"нов линк за преглед (до {lease_status.bg(until)}, вижда: всички)" if preview
+                     else "нов линк (вижда: всички)")
     db.commit()
     return _show_new_link(lid, token, renewed=False)
+
+
+def _stop_previews(db, cid: int, status: str) -> None:
+    """A contract that is no longer a draft stops its preview links at once and ends their sessions, so a preview
+    never turns into a full link, even if the contract goes back to draft (docs/leasing.md §10)."""
+    label = dict(lease_db.CONTRACT_STATUSES)[status]
+    for r in db.execute(LINK_SQL + " WHERE l.contract_id=? AND l.active=1 AND p.link_id IS NOT NULL", (cid,)).fetchall():
+        db.execute("UPDATE a3_link SET active=0, updated_at=datetime('now','localtime') WHERE id=?", (r["id"],))
+        db.execute("DELETE FROM a3_portal_session WHERE link_id=?", (r["id"],))
+        lease_db.journal(db, "update", "a3_link", r["id"], f"линк …{r['token_tail']} — {r['employer']}", "active",
+                         "активен", f"спрян: договорът вече е „{label}“ (линк за преглед)")
 
 
 def _sha(token: str) -> str:
@@ -363,10 +400,9 @@ VISIBILITY = (("all", "Всички работници"), ("professions", "Са�
 def link(lid):
     db = get_db()
     today = date.today()
-    row = _one("SELECT l.*, e.name AS employer, c.number AS contract_number, c.status AS contract_status"
-               " FROM a3_link l JOIN employer e ON e.id=l.employer_id JOIN a3_contract c ON c.id=l.contract_id"
-               " WHERE l.id=?", lid)
+    row = _one(LINK_SQL + " WHERE l.id=?", lid)
     label = f"линк …{row['token_tail']} — {row['employer']}"
+    last_day = lease_db.preview_last_day(db, today) if row["is_preview"] else None
     sts = lease_workers.states(db, today)
     _mode, profs, picked = lease_workers.link_rules(db, row)
     errors = []
@@ -383,6 +419,12 @@ def link(lid):
         except ValueError:
             errors.append("Валиден до: очаква се дд.мм.гггг")
             valid_until = row["valid_until"]
+        if last_day:
+            if not valid_until:
+                errors.append("Валиден до: задължително за линк за преглед")
+            elif valid_until > last_day.isoformat():
+                errors.append(f"Валиден до: линкът за преглед важи най-много "
+                              f"{lease_db.int_setting(db, 'preview_max_days')} дни – до {lease_status.bg(last_day)}")
         new_profs = {p for p in f.getlist("profession") if p.strip()}
         new_picked = set()
         for raw in f.getlist("worker"):
@@ -426,8 +468,8 @@ def link(lid):
     return render_template("lease_link.html", row=row, errors=errors, visibility=VISIBILITY, profs=profs,
                            picked=picked, professions=sorted({s.profession for s in sts.values() if s.profession}),
                            workers=workers, sessions=sessions, codes=codes, nvisible=len(visible_now),
-                           usable=row["active"] and row["contract_status"] == "signed" and (
-                               not row["valid_until"] or row["valid_until"] >= today.isoformat()))
+                           usable=lease_portal.link_usable(row, today), last_day=last_day,
+                           preview_full=lease_portal.preview_card(db) == "full")
 
 
 def _refs(sts, ids) -> str:
@@ -767,7 +809,7 @@ def settings():
     return render_template("lease_settings.html", hour_types=lease_db.hour_types(db), s=s, settings=lease_db.SETTINGS, stages=stages, errors=errors,
                            employers=db.execute("SELECT id, name FROM employer ORDER BY name").fetchall(),
                            choice_labels={"generalised": "обобщено", "name": "с име", "date": "дата", "age": "възраст",
-                                          "off": "не", "on": "да"})
+                                          "off": "не", "on": "да", "short": "кратка", "full": "пълна"})
 
 
 # ---------------------------------------------------------------- Stage 2: „Кой къде работи“ (spec 5.1)

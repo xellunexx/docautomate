@@ -111,6 +111,22 @@ def lease_pages(app, staff_client):  # noqa: F811
     csrf = re.search(r'name="csrf" value="([^"]+)"', code).group(1)
     fresh.post("/naem/kod/izprati", data={"csrf": csrf})
     out.append(("lease_portal_code", "/naem/kod (code sent)", fresh.get("/naem/kod").get_data(as_text=True)))
+    # a prospect: a draft contract with a preview link (docs/leasing.md §10), the staff pages and the preview portal
+    from test_lease_preview import prospect
+    p = prospect(app, staff_client)
+    out.append(("lease_link_created", f"/leasing/contracts/{p.c}/link (preview)", p.html))
+    for pid, url in [("lease_contract", f"/leasing/contracts/{p.c}"), ("lease_link", f"/leasing/links/{p.link}"),
+                     ("lease_client", f"/leasing/clients/{p.e}")]:
+        r = staff_client.get(url)
+        assert r.status_code == 200, url
+        out.append((pid, url + " (preview)", r.get_data(as_text=True)))
+    pv = portal(app, p.token)
+    for pid, url, status in [("lease_portal_workers", "/naem/", 200), ("lease_portal_workers", "/naem/?view=b", 200),
+                             ("lease_portal_worker", f"/naem/rabotnik/{ns.ramesh}", 200),
+                             ("lease_portal_reservations", "/naem/rezervacii", 403)]:
+        r = pv.get(url)
+        assert r.status_code == status, url
+        out.append((pid, url + " (preview)", r.get_data(as_text=True)))
     return out
 
 

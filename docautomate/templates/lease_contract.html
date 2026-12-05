@@ -54,10 +54,13 @@
 <section class="panel">
   <div class="section-head"><h2>Линкове към портала</h2>
     {% if row.status == 'signed' %}<form method="post" action="{{ url_for('lease_admin.link_new', cid=row.id) }}" class="inline">
-      <button class="btn primary" data-help="make-link" title="Прави нов личен линк за работодателя, показва го веднъж и го праща по имейл, ако има настроена поща">Генерирай линк</button></form>{% endif %}
+      <button class="btn primary" data-help="make-link" title="Прави нов личен линк за работодателя, показва го веднъж и го праща по имейл, ако има настроена поща">Генерирай линк</button></form>
+    {% elif row.status == 'draft' %}<form method="post" action="{{ url_for('lease_admin.link_new', cid=row.id) }}" class="inline"><input type="hidden" name="kind" value="preview">
+      <button class="btn" data-help="make-preview-link" title="Линк за бъдещ клиент: вижда работниците до дата, без резервации; показва се веднъж и отива по имейл, ако има поща">Линк за преглед</button></form>{% endif %}
   </div>
-  {% if row.status != 'signed' %}<p class="muted">Линк се прави, когато договорът е „Подписан“.</p>{% endif %}
-  {% if links %}<ul>{% for l in links %}<li><a href="{{ url_for('lease_admin.link', lid=l.id) }}">линк …{{ l.token_tail }}</a> — {{ 'активен' if l.active else 'спрян' }}, създаден {{ l.created_at[:10]|bgdate }}</li>{% endfor %}</ul>{% endif %}
+  {% if row.status == 'draft' %}<p class="muted">Пълен линк се прави, когато договорът е „Подписан“. Дотогава „Линк за преглед“ показва на фирмата работниците до дата, без резервации; ставките тук се виждат като цена по оферта.</p>
+  {% elif row.status != 'signed' %}<p class="muted">Линк се прави, когато договорът е „Подписан“.</p>{% endif %}
+  {% if links %}<ul>{% for l in links %}<li><a href="{{ url_for('lease_admin.link', lid=l.id) }}">{{ 'линк за преглед' if l.is_preview else 'линк' }} …{{ l.token_tail }}</a> — {{ 'активен' if l.active else 'спрян' }}{% if l.is_preview and l.valid_until %} до {{ l.valid_until|bgdate }}{% endif %}, създаден {{ l.created_at[:10]|bgdate }}</li>{% endfor %}</ul>{% endif %}
 </section>
 {% endif %}
 {% endblock %}

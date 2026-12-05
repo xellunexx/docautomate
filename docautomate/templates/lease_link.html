@@ -3,8 +3,8 @@
 {% block body %}
 {% include '_lease_nav.html' %}
 <p class="crumbs"><a href="{{ url_for('lease_admin.client', eid=row.employer_id) }}">{{ row.employer }}</a> / <a href="{{ url_for('lease_admin.contract', cid=row.contract_id) }}">договор № {{ row.contract_number }}</a> /</p>
-<div class="page-head"><div><h1>Линк …{{ row.token_tail }}</h1>
-  <p>{% if usable %}<span class="tag ok">работи</span>{% elif not row.active %}<span class="tag warn">спрян</span>{% else %}<span class="tag warn">не работи: договорът не е подписан или срокът е минал</span>{% endif %}
+<div class="page-head"><div><h1>{{ 'Линк за преглед' if row.is_preview else 'Линк' }} …{{ row.token_tail }}</h1>
+  <p>{% if usable %}<span class="tag ok">работи{% if row.is_preview %} до {{ row.valid_until|bgdate }}{% endif %}</span>{% elif not row.active %}<span class="tag warn">спрян</span>{% elif row.is_preview %}<span class="tag warn">не работи: договорът вече не е чернова или срокът е минал</span>{% else %}<span class="tag warn">не работи: договорът не е подписан или срокът е минал</span>{% endif %}
   {% if row.email_confirmed_at %}<span class="muted small">имейлът е потвърден на {{ row.email_confirmed_at[:10]|bgdate }}</span>{% endif %}</p></div>
   <div class="actions">
     {% if row.active %}<form method="post" action="{{ url_for('lease_admin.link_action', lid=row.id, action='suspend') }}" class="inline" onsubmit="return confirm('Да спра ли линка? Работодателят веднага губи достъп.')">
@@ -17,6 +17,7 @@
 </div>
 {% if codes %}<div class="flash warn">Кодове за вход, които чакат да ги кажете на работодателя: {% for c in codes %}<strong class="mono">{{ c.code_plain }}</strong> (до {{ c.expires_at[11:16] }}){{ ', ' if not loop.last }}{% endfor %}</div>{% endif %}
 {% if errors %}<div class="flash error">{% for x in errors %}{{ x }}<br>{% endfor %}</div>{% endif %}
+{% if row.is_preview %}<p class="help">Линк за преглед: фирмата вижда само работниците ({{ 'пълна карта' if preview_full else 'кратка карта' }}), без резервации, до датата в „Валиден до“. Спира сам, когато договорът стане „Подписан“ или „Прекратен“.</p>{% endif %}
 <form method="post" class="panel">
   <h2>Кои работници вижда (сега: {{ nvisible }})</h2>
   <p class="help">Неактивните и скритите от портала работници не се виждат никога.</p>
@@ -27,7 +28,7 @@
   <div class="pick-list">{% for st in workers %}<label class="check"><input type="checkbox" name="worker" value="{{ st.w.id }}" {{ 'checked' if st.w.id in picked }} data-help="vis-worker" title="Работник, когото този линк вижда"> {{ st.w.name_lat or st.w.name_cyr }} <span class="muted small">· {{ st.profession or '—' }} · {{ st.status.label }}</span></label>{% endfor %}</div>
   <div class="grid-form">
     <div class="field"><label for="l-email">Имейл за кода</label><input id="l-email" name="contact_email" type="email" value="{{ row.contact_email or '' }}" data-help="link-email"></div>
-    <div class="field"><label for="l-until">Валиден до</label><input id="l-until" name="valid_until" value="{{ row.valid_until|bgdate }}" placeholder="дд.мм.гггг" data-help="link-until"></div>
+    <div class="field"><label for="l-until">Валиден до{% if last_day %} (най-късно {{ last_day.strftime('%d.%m.%Y') }}){% endif %}</label><input id="l-until" name="valid_until" value="{{ row.valid_until|bgdate }}" placeholder="дд.мм.гггг" data-help="link-until"{% if last_day %} required{% endif %}></div>
   </div>
   <div class="form-actions"><button class="btn primary" data-help="save-link" title="Записва кои работници вижда линкът, имейла и срока">Запиши</button></div>
 </form>

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import date
+from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 SCHEMA = """
@@ -92,6 +92,12 @@ CREATE TABLE IF NOT EXISTS a3_link_worker (
     link_id INTEGER NOT NULL REFERENCES a3_link(id) ON DELETE CASCADE,
     candidate_id INTEGER NOT NULL REFERENCES candidate(id) ON DELETE CASCADE,
     PRIMARY KEY (link_id, candidate_id)
+);
+-- a3: a preview link for a prospect (docs/leasing.md §10): a row marks the link. It works while its contract is a
+-- draft and up to its end date, shows only the worker cards and cannot reserve. A link without a row is a full link.
+CREATE TABLE IF NOT EXISTS a3_link_preview (
+    link_id INTEGER PRIMARY KEY REFERENCES a3_link(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 
 -- a3: a browser that opened a link. Only the SHA-256 of the cookie value is kept.
@@ -410,6 +416,16 @@ SETTINGS = [
      "След толкова дни работодателят пак потвърждава имейла си с код на това устройство (от 1 до 180)"),
     ("portal_name", "Име в портала", "text", "",
      "Името на фирмата горе в портала и в писмата до работодателите. Празно = името на програмата"),
+    ("preview_days", "Линк за преглед – валиден (дни)", "int", "14",
+     "Линкът за преглед (за фирма с договор в „Чернова“) важи толкова дни от деня, в който е направен. Срокът се "
+     "сменя на страницата на линка (от 1 до 90)"),
+    ("preview_max_days", "Линк за преглед – най-много (дни)", "int", "30",
+     "Краят на линка за преглед може да е най-много толкова дни след днешния ден (от 1 до 90)"),
+    ("preview_card", "Карта на работника в линка за преглед", "choice:short/full", "short",
+     "„кратка“: името и първата буква на фамилията, възраст, без снимка, автобиография, видео, опит преди България и "
+     "коментари. „пълна“: като за клиент. И в двата случая предишните работодатели са само обобщено и резервация няма"),
+    ("portal_contact", "Контакт в линка за преглед", "text", "",
+     "Телефон или имейл, който фирмата с линк за преглед вижда, за да се свърже с вас. Празно = не се показва"),
 ]
 SETTING_KEYS = {s[0] for s in SETTINGS}
 DEFAULTS = {s[0]: s[3] for s in SETTINGS}
@@ -476,7 +492,8 @@ def contract_rates(conn, contract_id) -> dict:
 
 # review #9: the portal's security settings stay inside these (lowest, highest): 0 attempts would lock every
 # employer out, 1000 would remove the guess limit
-SETTING_BOUNDS = {"code_minutes": (5, 60), "code_attempts": (3, 10), "codes_per_hour": (1, 20), "device_days": (1, 180)}
+SETTING_BOUNDS = {"code_minutes": (5, 60), "code_attempts": (3, 10), "codes_per_hour": (1, 20), "device_days": (1, 180),
+                  "preview_days": (1, 90), "preview_max_days": (1, 90)}
 
 
 def int_setting(conn, key: str) -> int:
@@ -488,6 +505,16 @@ def int_setting(conn, key: str) -> int:
         lo, hi = SETTING_BOUNDS[key]
         value = max(lo, min(hi, value))
     return value
+
+
+def preview_last_day(conn, today: date) -> date:
+    """The latest end date a preview link may have today (docs/leasing.md §10)."""
+    return today + timedelta(days=int_setting(conn, "preview_max_days"))
+
+
+def preview_until(conn, today: date) -> date:
+    """A new preview link's end date: the setting's days, never past the maximum."""
+    return min(today + timedelta(days=int_setting(conn, "preview_days")), preview_last_day(conn, today))
 
 
 def set_setting(conn, key: str, value: str, who: str = "") -> None:
