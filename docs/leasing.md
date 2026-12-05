@@ -111,6 +111,13 @@ The operator's five fixes of 2026-12-05 (designs approved as proposed, „Yes, b
   (issue, then payments) is unchanged. Whether the law sets a deadline for the invoice after an advance payment is
   for the accountant — not checked, not shown. Test: `tests/test_lease_proforma_pay.py`.
 
+A refused pro forma says why (operator, 2026-12-05): with no billable line `make_proforma` answers „<работодател>
+няма работник по преотдаване през <месец>“ or „… има работници … (имена), но за месеца няма въведени часове“ (with a
+link to the hours), then „Месеци с часове без фактура: …“ (`lease_pay.no_hours_reason`, `months_to_invoice`). The
+invoices page keeps the chosen employer and month and lists „Чакат проформа“: finished months with hours and no pro
+forma or invoice (a cancelled one does not count), each checked with the assignments and hours a pro forma reads.
+Test: `tests/test_lease_invoice_months.py`.
+
 Stage 3 decisions (this lane; reversible):
 
 - **All money arithmetic is in `lease_calc`** (the L2 contract, built by this lane per the operator note): Decimal

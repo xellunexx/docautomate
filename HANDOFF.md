@@ -38,6 +38,9 @@ Nothing blocked so far.
   payments on the approved pro forma with „Издай фактура“. Lease files 141 passed, 0 failed (14 files; test_help.py 5 passed); full suite 522 passed, 0 failed, 3 skipped in 26:41 (before: 502 passed; +20 = the four new test files). Open for the
   accountant: whether a legal deadline applies to issuing the invoice after the pro forma is paid (not shown, not
   checked). Shared `style.css` still sizes a radio button like a text field for any future non-leasing page.
+- 2026-12-05: a refused pro forma says why and „Чакат проформа“ lists the months to invoice (`df5c4c9`); lease files
+  146 passed, 0 failed (15 files; test_help.py 5 passed); full suite 527 passed, 0 failed, 3 skipped in 26:49 (before: 522; +5 = tests/test_lease_invoice_months.py). Waiting for the operator: whether `_lease_nav.html` (outside the lane's file list)
+  may learn `invoice_new` and `deduction_edit`, so the menu tab lights on those pages.
 - Final: the branch is ready for the operator's review. The merge into `claude/project-thread-b8f5sx` and anything in
   the live tree are the operator's step; this lane does neither. The lane STOPS here.
 

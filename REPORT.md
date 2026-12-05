@@ -736,3 +736,25 @@ Measured: each new test file failed before its change and passes after; help swe
 files one by one: 141 passed, 0 failed (14 files; test_help.py 5 passed). Full suite: 522 passed, 0 failed, 3 skipped in 26:41 (before: 502 passed; +20 = the four new test files). Demo over the public link (invented data): сървърът е пуснат наново на новия код; през линка: правилото за радио бутоните идва от lease.css, PDF връзките (офис и портал) са с нов раздел, качен измислен договор се отваря в браузъра (application/pdf, inline), удръжка от 2026-10 предлага „Промяната важи от“ = 2026-12 без „Изтрий“, записано измислено плащане 1 032,00 по проформата → горе „Издай фактура“, напомняне на началната страница, в портала „Платена 05.12“; фактурата не е издадена – оставена за Xel. Not measured:
 phones; the browser's display of the PDFs; a legal deadline for the invoice after an advance payment (for the
 accountant).
+
+### After turn 4 — a refused pro forma says why (2026-12-05)
+
+The operator tried „Нова проформа“ for Ресторант Бета, November 2026 and December 2028, and got „Няма часове за този
+месец“ every time. Investigated before any change: the message came from `lease_pay.make_proforma` when no line is
+billable; in the demo Бета's only leasing assignment ran 19.01–30.04.2026 with hours January–April (a copy of the demo
+database: 2026-03 and 2026-04 gave 176 h each, 2026-11 and 2028-12 nothing). The data was right; the message gave no
+reason and no way to find a month that works. Design approved („Yes, build it“):
+
+| What | Where |
+|---|---|
+| the refusal names the cause (no leasing worker that month / workers without hours, with a link to the hours) and the employer's other months with hours and no invoice | `lease_pay.no_hours_reason`, `months_to_invoice` |
+| the refused form stays on the page with the employer and month chosen | `lease_admin._invoices_page`, `invoice_new` |
+| „Чакат проформа“: finished months with hours and no pro forma or invoice (a cancelled one does not count), one button each | `lease_invoices.html` |
+| the help page of the invoices list also answers for the refused form (rendered by the POST route) | `lease_help.staff(also=…)` |
+
+Consequence said plainly: the list is checked month by month with the same assignments and hours a pro forma reads,
+so it never offers a month the pro forma would refuse as empty; a month whose rates are missing is still offered and
+the pro forma then names the missing rate. In the demo the list also shows the invented history months (Бета
+January–April, Хотел Алфа May–October 2026): they have hours and were never invoiced. Not done: the leasing sub-menu
+does not light its tab on the refused page or on the deduction edit page (`_lease_nav.html`, outside this lane's file
+list). Measured: `df5c4c9`; new tests 5 red → 5 green; lease files 146 passed, 0 failed (15 files; test_help.py 5 passed); full suite 527 passed, 0 failed, 3 skipped in 26:49 (before: 522; +5 = tests/test_lease_invoice_months.py). Demo: Sunita Rai е при Ресторант Бета от 01.11.2026 с 168 ч за ноември. През линка: „Направи проформа“ за Бета, декември 2028 → „Ресторант Бета ООД няма работник по преотдаване през Декември 2028. Месеци с часове без фактура: Януари 2026, Февруари 2026, Март 2026, Април 2026, Ноември 2026.“; декември 2026 → „има работници … (Sunita Rai), но за месеца няма въведени часове“ с връзка към часовете; изборът остава; „Чакат проформа“ показва 11 месеца (измислената история на Бета и Хотел Алфа плюс ноември на Бета); отказите не записват нищо. Проформата за Бета, ноември 2026 не е направена – оставена за Xel.
