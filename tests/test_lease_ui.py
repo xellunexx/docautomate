@@ -60,3 +60,19 @@ def test_the_invoice_pdfs_open_in_a_new_tab_in_the_office_and_in_the_portal(lapp
         resp = c.get(url)
         assert resp.status_code == 200 and resp.mimetype == "application/pdf", url
         assert "attachment" not in resp.headers.get("Content-Disposition", ""), url
+
+
+def test_every_leasing_office_page_lights_exactly_one_menu_tab(lapp, staff):
+    """The leasing sub-menu (_lease_nav.html) lights its tab by the page's route. A page drawn by a route the menu does
+    not know lit nothing (operator's approval, 2026-12-05: the refused pro forma, drawn by invoice_new, and the
+    deduction edit page). Every page of the help sweep is checked, so a new route without its tab fails here."""
+    from test_lease_help import lease_pages
+    problems = []
+    for pid, url, html in lease_pages(lapp, staff):
+        nav = re.search(r'<nav class="lease-tabs".*?</nav>', html, re.S)
+        if not nav:
+            continue                                                            # the portal's pages: their own menu
+        lit = re.findall(r'data-help="(lease-tab-[a-z]+)" class="on"', nav.group(0))
+        if len(lit) != 1:
+            problems.append(f"{url} ({pid}): {lit}")
+    assert not problems, problems
