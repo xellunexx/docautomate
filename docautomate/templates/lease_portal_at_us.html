@@ -15,7 +15,7 @@
       <td>{{ a.site or '—' }}</td>
       <td>{% if a.work_from %}{{ a.work_from }}{% if a.work_to %}–{{ a.work_to }}{% endif %}{% else %}—{% endif %}</td>
       <td>{{ a.start|bgdate }} – {{ a.eff_end|bgdate if a.eff_end else 'без край' }}<br>
-        <span class="muted small">{% if a.status == 'planned' %}започва на {{ a.start|bgdate }}{% elif a.days_left is not none %}остават {{ a.days_left }} {{ a.days_left|count_word('ден','дни') }}{% endif %}</span></td>
+        <span class="muted small">{% if a.status == 'planned' %}започва на {{ a.start|bgdate }}{% elif a.days_left is not none %}{{ a.days_left|count_word('остава','остават') }} {{ a.days_left }} {{ a.days_left|count_word('ден','дни') }}{% endif %}</span></td>
       <td><a href="{{ url_for('lease_portal.hours_grid', aid=a.id) }}" data-help="au-hours" title="Часовете на работника по дни за този месец">{{ fmt_h(month_h.get(a.id)) }} ч</a></td>
       <td>{% set x = pending_x.get(a.id) %}{% if x %}<span class="lp-chip st-reserved">Удължаване до {{ x.new_end|bgdate }} чака потвърждение</span>
         {% else %}<details class="lp-extend"><summary class="btn small" data-help="au-extend" title="Заявка за нова крайна дата на назначението">Удължи</summary>

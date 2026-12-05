@@ -39,7 +39,7 @@
 </section>
 <section class="panel">
   <h2>Свършват до {{ n.days }} {{ n.days|count_word('ден','дни') }} ({{ n.ending|length }})</h2>
-  {% if n.ending %}<ul>{% for a in n.ending %}<li>№ {{ a.ref_no or a.candidate_id }} {{ a.name }} при {{ a.client_name or '—' }} — до {{ a.eff_end|bgdate }} (остават {{ a.days_left }} {{ a.days_left|count_word('ден','дни') }}) — <a href="{{ url_for('lease_admin.assignment', aid=a.id) }}" data-help="open-assignment" title="Отваря назначението: удължаване или прекратяване">отвори</a></li>{% endfor %}</ul>
+  {% if n.ending %}<ul>{% for a in n.ending %}<li>№ {{ a.ref_no or a.candidate_id }} {{ a.name }} при {{ a.client_name or '—' }} — до {{ a.eff_end|bgdate }} ({{ a.days_left|count_word('остава','остават') }} {{ a.days_left }} {{ a.days_left|count_word('ден','дни') }}) — <a href="{{ url_for('lease_admin.assignment', aid=a.id) }}" data-help="open-assignment" title="Отваря назначението: удължаване или прекратяване">отвори</a></li>{% endfor %}</ul>
   {% else %}<p class="muted">Няма.</p>{% endif %}
 </section>
 <section class="panel">

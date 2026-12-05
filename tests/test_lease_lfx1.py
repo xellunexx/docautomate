@@ -7,7 +7,7 @@ from conftest import make_user
 from docautomate import lease_db, lease_ops, lease_pay, lease_status
 from test_lease_ops import assign, grid_form, last_month, ym
 from test_lease_pay import month_of_work, rates
-from test_lease_portal import db, lapp, portal, seed, staff  # noqa: F401  (fixtures)
+from test_lease_portal import db, lapp, portal, reserve, seed, staff  # noqa: F401  (fixtures)
 
 TODAY = date.today()
 ROOT = Path(__file__).resolve().parent.parent
@@ -209,6 +209,98 @@ def test_at_us_counter_and_total_hour_count_forms(lapp):
     assert "1 отработен час" in html
     assert "2 отработени часа" in html
     assert "7,5 отработени часа" in html
+
+
+def test_disputed_periods_are_office_work_but_confirmed_reopen_is_admin_only(lapp, staff):
+    ns = seed(lapp)
+    office = office_client(lapp)
+    first = TODAY.replace(day=1)
+    week = first - timedelta(days=first.weekday())
+    conn = db(lapp)
+    confirmed = conn.execute("INSERT INTO a3_hours_period (employer_id, kind, start, status, confirmed_by)"
+                             " VALUES (?,?,?,?,?)", (ns.a, "month", first.isoformat(), "confirmed", "admin")).lastrowid
+    disputed = conn.execute("INSERT INTO a3_hours_period (employer_id, kind, start, status)"
+                            " VALUES (?,?,?,?)", (ns.a, "week", week.isoformat(), "disputed")).lastrowid
+    conn.commit(); conn.close()
+
+    url = f"/leasing/hours?client={ns.a}&m={first.strftime('%Y-%m')}"
+    office_page = office.get(url).get_data(as_text=True)
+    assert f"/leasing/hours/periods/{disputed}/reopen" in office_page
+    assert f"/leasing/hours/periods/{confirmed}/reopen" not in office_page
+    admin_page = staff.get(url).get_data(as_text=True)
+    assert f"/leasing/hours/periods/{disputed}/reopen" in admin_page
+    assert f"/leasing/hours/periods/{confirmed}/reopen" in admin_page
+
+    assert office.post(f"/leasing/hours/periods/{disputed}/reopen", data={"reason": "разрешено"}).status_code == 302
+    conn = db(lapp)
+    assert conn.execute("SELECT status FROM a3_hours_period WHERE id=?", (disputed,)).fetchone()[0] == "open"
+    conn.close()
+
+    assert office.post(f"/leasing/hours/periods/{confirmed}/reopen", data={"reason": "грешка"}).status_code == 403
+    conn = db(lapp)
+    assert conn.execute("SELECT status FROM a3_hours_period WHERE id=?", (confirmed,)).fetchone()[0] == "confirmed"
+    conn.execute("UPDATE a3_hours_period SET status='disputed' WHERE id=?", (disputed,))
+    conn.commit(); conn.close()
+    assert staff.post(f"/leasing/hours/periods/{disputed}/reopen", data={"reason": "разрешено"}).status_code == 302
+    assert staff.post(f"/leasing/hours/periods/{confirmed}/reopen", data={"reason": "грешка"}).status_code == 302
+    conn = db(lapp)
+    assert conn.execute("SELECT status FROM a3_hours_period WHERE id=?", (disputed,)).fetchone()[0] == "open"
+    assert conn.execute("SELECT status FROM a3_hours_period WHERE id=?", (confirmed,)).fetchone()[0] == "open"
+    conn.close()
+
+
+def test_reservation_confirmation_accepts_blank_times_and_refuses_bad_or_reversed_times(lapp, staff):
+    ns = seed(lapp)
+    a = portal(lapp, ns.ta)
+    start, end = TODAY + timedelta(days=7), TODAY + timedelta(days=97)
+
+    def confirm_form(worker_start, worker_end, work_from, work_to):
+        return {"employer_of_record_id": str(ns.eor), "position": "Готвач", "site": "Хотел, корпус А",
+                "start_date": worker_start.strftime("%d.%m.%Y"), "end_date": worker_end.strftime("%d.%m.%Y"),
+                "work_from": work_from, "work_to": work_to, "pay_rate": "3,20", "bill_rate": "10,00", "notes": ""}
+
+    reserve(a, ns.ramesh, work_from="", work_to="")
+    conn = db(lapp)
+    rid = conn.execute("SELECT id FROM a3_reservation WHERE candidate_id=?", (ns.ramesh,)).fetchone()[0]
+    conn.close()
+    assert staff.post(f"/leasing/reservations/{rid}", data=confirm_form(start, end, "", "")).status_code == 302
+    conn = db(lapp)
+    row = conn.execute("SELECT work_from, work_to FROM a3_assignment WHERE reservation_id=?", (rid,)).fetchone()
+    assert row and (row["work_from"], row["work_to"]) == ("", "")
+    conn.close()
+
+    reserve(a, ns.sunita, work_from="", work_to="")
+    conn = db(lapp)
+    rid = conn.execute("SELECT id FROM a3_reservation WHERE candidate_id=?", (ns.sunita,)).fetchone()[0]
+    conn.close()
+    for work_from, work_to in (("25:00", "15:00"), ("15:00", "07:00")):
+        r = staff.post(f"/leasing/reservations/{rid}", data=confirm_form(start, end, work_from, work_to))
+        assert r.status_code == 200 and "Работно време" in r.get_data(as_text=True)
+        conn = db(lapp)
+        assert conn.execute("SELECT status FROM a3_reservation WHERE id=?", (rid,)).fetchone()[0] == "pending"
+        assert conn.execute("SELECT COUNT(*) FROM a3_assignment WHERE reservation_id=?", (rid,)).fetchone()[0] == 0
+        conn.close()
+
+
+def test_remaining_days_verb_agrees_with_the_count(lapp, staff):
+    ns = seed(lapp)
+    workers = (ns.ramesh, ns.sunita, ns.anil, ns.mohammed)
+    for worker, days in zip(workers, (0, 1, 2, 21)):
+        assign(lapp, worker, ns.a, TODAY - timedelta(days=10), TODAY + timedelta(days=days), ns.eor)
+    page = staff.get("/leasing/assignments").get_data(as_text=True)
+    for expected in ("остават 0 дни", "остава 1 ден", "остават 2 дни", "остават 21 дни"):
+        assert expected in page
+    for name in ("lease_assignments.html", "lease_home.html", "lease_portal_at_us.html"):
+        text = (ROOT / "docautomate/templates" / name).read_text(encoding="utf-8")
+        assert "days_left|count_word('остава','остават')" in text
+
+
+def test_openpyxl_requirement_is_declared_and_importable():
+    text = (ROOT / "requirements.txt").read_text(encoding="utf-8")
+    assert re.search(r"^openpyxl>=3\.1,<4\s*$", text, re.M)
+    import openpyxl
+    major, minor = (int(x) for x in openpyxl.__version__.split(".")[:2])
+    assert (major, minor) >= (3, 1) and major < 4
 
 
 def test_successful_extension_notice_is_success(lapp):

@@ -668,8 +668,8 @@ def reservation(rid):
             errors.append("Ставките трябва да са по-големи от нула")
         from .lease_portal import _hhmm
         wf, wt = _hhmm(values["work_from"]), _hhmm(values["work_to"])
-        if wf is None or wt is None or not wf or not wt:
-            errors.append("Работно време: попълнете и двете полета във вида чч:мм")
+        if wf is None or wt is None or bool(wf) != bool(wt) or (wf and wf >= wt):
+            errors.append("Работно време: оставете и двете полета празни или ги попълнете във вида чч:мм, като началото е преди края")
         if not values["position"]:
             errors.append("Длъжност: задължително поле")
         if not errors:
@@ -974,10 +974,11 @@ def hours_import():
 
 
 @bp.post("/hours/periods/<int:pid>/reopen")
-@auth.super_required
 def hours_reopen(pid):
     db = get_db()
     p = _one("SELECT * FROM a3_hours_period WHERE id=?", pid)
+    if p["status"] == "confirmed" and not bool(auth.current_user() and auth.current_user()["is_super"]):
+        abort(403)
     err = lease_ops.reopen_period(db, pid, request.form.get("reason", ""))
     if err:
         flash(err[:1].upper() + err[1:], "error")

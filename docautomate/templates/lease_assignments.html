@@ -21,7 +21,7 @@
   <thead><tr><th>Работник</th><th>Работодател</th><th>Обект</th><th>Длъжност</th><th>От</th><th>До</th><th>Статус</th><th></th></tr></thead>
   <tbody>{% for a in rows %}
     <tr class="{{ 'warn-row' if a.days_left is not none and a.days_left <= soon and a.status == 'active' }}"><td>№ {{ a.ref_no or a.candidate_id }} {{ a.name }}</td><td>{{ a.client_name or '—' }}</td><td>{{ a.site or '—' }}</td><td>{{ a.position_title or '—' }}</td>
-      <td>{{ a.start|bgdate }}</td><td>{{ a.eff_end|bgdate if a.eff_end else 'без край' }}{% if a.days_left is not none and a.status == 'active' %}<br><span class="muted small">остават {{ a.days_left }} {{ a.days_left|count_word('ден','дни') }}</span>{% endif %}</td>
+      <td>{{ a.start|bgdate }}</td><td>{{ a.eff_end|bgdate if a.eff_end else 'без край' }}{% if a.days_left is not none and a.status == 'active' %}<br><span class="muted small">{{ a.days_left|count_word('остава','остават') }} {{ a.days_left }} {{ a.days_left|count_word('ден','дни') }}</span>{% endif %}</td>
       <td>{{ a.status_label }}{% if not a.leasing %} <span class="tag">без преотдаване</span>{% endif %}</td>
       <td><a class="btn small" href="{{ url_for('lease_admin.assignment', aid=a.id) }}" data-help="as-open" title="Условия, удължаване, прекратяване">отвори</a></td></tr>
   {% else %}<tr><td colspan="8" class="muted">Няма.</td></tr>{% endfor %}</tbody>
