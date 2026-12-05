@@ -42,9 +42,9 @@ Nothing blocked so far.
   146 passed, 0 failed (15 files; test_help.py 5 passed); full suite 527 passed, 0 failed, 3 skipped in 26:49 (before: 522; +5 = tests/test_lease_invoice_months.py). The operator approved editing `_lease_nav.html` (outside the lane's file list):
   `2793e44` lights „Фактури“ on the refused pro forma and „Заплати“ on the deduction edit page; lease files 147 passed, 0 failed (15 files; test_help.py 5 passed);
   full suite 528 passed, 0 failed, 3 skipped in 27:21 (before: 527; +1 = the menu test).
-- 2026-12-05: design only, nothing built — a preview link for prospects (a company with a draft contract sees the
-  worker cards, short card, no reserving, ends on a date or on signing): `docs/leasing.md` §10. Waiting for the
-  operator's answers to P1–P5 (§10.7); the legal question is for the agency's lawyer (not checked).
+- 2026-12-05: a preview link for prospects, built with the defaults (operator: „Build with defaults“), `4286016`:
+  `docs/leasing.md` §10. Lease files 156 passed, 0 failed (16 files; test_help.py 5 passed); full suite 537 passed, 0 failed, 3 skipped in 32:22 (before: 528; +9 = tests/test_lease_preview.py).
+  The legal question (showing workers' data to a company that signed nothing) is for the agency's lawyer (not checked).
 - Final: the branch is ready for the operator's review. The merge into `claude/project-thread-b8f5sx` and anything in
   the live tree are the operator's step; this lane does neither. The lane STOPS here.
 

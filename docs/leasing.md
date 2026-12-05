@@ -562,3 +562,13 @@ already reaches the Staff Management instance.
 | P3 | How long a preview lasts: default and maximum | 14 days, at most 30 (settings) |
 | P4 | How the prospect answers: (a) a contact line from the settings, shown on the preview pages; (b) also a button „Интересувам се“ on a worker, which sends a notice to the office (one more table, a notice on the leasing home page, a journal line) | (a) |
 | P5 | The prospect is first added as an employer in the main program, as every leasing client is today. The other way, a prospect that exists only in leasing, needs `a3_link` and the portal sessions rebuilt to work without a contract; not recommended | added in the main program |
+
+### 10.8 Built (2026-12-05)
+
+`4286016`, with the defaults of §10.7. Tests: `tests/test_lease_preview.py` (9, all red before the change);
+the help sweep (`tests/test_lease_help.py`) visits the preview staff pages and the preview portal. Found while
+building, outside the design: the client list's „Активни линкове“ had its own copy of the link rule and would
+show 0 for a prospect with a working preview; it now counts with `link_usable` and shows previews apart (an
+expired full link is no longer counted). Existing test changed: `tests/test_lease_portal.py::settings_form` (the helper that posts every setting of the settings page) gained the four new settings; without them the page refuses the form, as it refuses any missing number setting. Four deliberate
+breaks (the gate, the short card, the stop on signing, the button's help) were each caught by their test. Lease
+files 156 passed, 0 failed (16 files; test_help.py 5 passed); full suite 537 passed, 0 failed, 3 skipped in 32:22 (before: 528; +9 = tests/test_lease_preview.py). Demo over the link: a new invented firm Хотел Гама ЕООД, a draft „Оферта 12/2026“ with rates 12.50 / 12.00 / 11.50; „Линк за преглед“ until 19.12.2026; after the code the menu is only „Работници“, the header says „Преглед до 19.12.2026“, 4 cards with short names and ages, 0 reserve buttons; the worker page shows the status and „Цена по оферта 12,50 евро/час без ДДС“, no photo, CV or video; reservations, invoices, the photo and a reserve POST answer 403; the client page says „преглед до 19.12.2026“; the client list says „0 + 1 за преглед“.

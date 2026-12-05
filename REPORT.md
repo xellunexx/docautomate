@@ -759,3 +759,26 @@ January–April, Хотел Алфа May–October 2026): they have hours and we
 („Заплати“): `_lease_nav.html`, outside this lane's file list, edited with the operator's approval („Yes, edit it“),
 `2793e44`; a test checks that every leasing office page of the help sweep lights exactly one tab (5 pages failed
 before, none after); lease files 147 passed, 0 failed (15 files; test_help.py 5 passed); full suite 528 passed, 0 failed, 3 skipped in 27:21 (before: 527; +1 = the menu test). Measured: `df5c4c9`; new tests 5 red → 5 green; lease files 146 passed, 0 failed (15 files; test_help.py 5 passed); full suite 527 passed, 0 failed, 3 skipped in 26:49 (before: 522; +5 = tests/test_lease_invoice_months.py). Demo: Sunita Rai е при Ресторант Бета от 01.11.2026 с 168 ч за ноември. През линка: „Направи проформа“ за Бета, декември 2028 → „Ресторант Бета ООД няма работник по преотдаване през Декември 2028. Месеци с часове без фактура: Януари 2026, Февруари 2026, Март 2026, Април 2026, Ноември 2026.“; декември 2026 → „има работници … (Sunita Rai), но за месеца няма въведени часове“ с връзка към часовете; изборът остава; „Чакат проформа“ показва 11 месеца (измислената история на Бета и Хотел Алфа плюс ноември на Бета); отказите не записват нищо. Проформата за Бета, ноември 2026 не е направена – оставена за Xel.
+
+### After turn 4 — a preview link for prospects (2026-12-05)
+
+The operator asked how a potential employer gets a link to the worker cards. Today none can: a link is made only
+for a signed contract and works only while it is signed. Design `docs/leasing.md` §10 („Yes, write it up“), built
+with its defaults („Build with defaults“), `4286016`:
+
+| What | Where |
+|---|---|
+| „Линк за преглед“ on a draft contract; 14 days by default, at most 30 (two settings) | `lease_admin.link_new`, `lease_db.preview_until` |
+| one rule for both kinds: full → signed, preview → draft and up to its end date; the flag is read by name | `lease_portal.link_usable` |
+| a preview reaches only the worker list, the worker page, the code pages and „изход“; every other portal page answers 403 | `lease_portal._gate`, `PREVIEW_OK` |
+| the short card: first name and initial, age, no photo, CV, video, work before Bulgaria, comments, hours; firm names never | `lease_workers.portal_cards(preview=…)` |
+| the offered price from the draft's rates; a contact line from the settings | `lease_portal_worker.html`, `portal_contact` |
+| signing or terminating stops the previews and ends their sessions, with a journal line | `lease_admin._stop_previews` |
+| a mail of its own | `lease_mail_preview.html` |
+| the client list counts the links that work today by the same rule; a working preview is shown apart (before, an expired full link was counted) | `lease_admin.clients`, `lease_clients.html` |
+
+Existing test changed: `tests/test_lease_portal.py::settings_form` (the helper that posts every setting of the settings page) gained the four new settings; without them the page refuses the form, as it refuses any missing number setting.
+Measured: tests/test_lease_preview.py 9 red → 9 green; four deliberate breaks each caught; lease files 156 passed, 0 failed (16 files; test_help.py 5 passed);
+full suite 537 passed, 0 failed, 3 skipped in 32:22 (before: 528; +9 = tests/test_lease_preview.py). Demo: over the link: a new invented firm Хотел Гама ЕООД, a draft „Оферта 12/2026“ with rates 12.50 / 12.00 / 11.50; „Линк за преглед“ until 19.12.2026; after the code the menu is only „Работници“, the header says „Преглед до 19.12.2026“, 4 cards with short names and ages, 0 reserve buttons; the worker page shows the status and „Цена по оферта 12,50 евро/час без ДДС“, no photo, CV or video; reservations, invoices, the photo and a reserve POST answer 403; the client page says „преглед до 19.12.2026“; the client list says „0 + 1 за преглед“. Found on the demo and fixed
+before the measured runs: the preview page printed „свободен от“ with the earliest reservation day for a worker
+still preparing documents; it now shows the status line only. Not checked: the legal question (for the lawyer).
