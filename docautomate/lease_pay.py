@@ -265,7 +265,7 @@ def make_proforma(conn, client_id: int, ym: str, today: date) -> tuple[int | Non
     if problems:
         return None, "; ".join(problems)
     if not lines:
-        return None, "Няма часове за този месец"
+        return None, no_hours_reason(conn, client_id, ym, today)
     try:
         inv = lease_calc.invoice(lines, vr)
     except lease_calc.CalcError as exc:
@@ -287,6 +287,54 @@ def make_proforma(conn, client_id: int, ym: str, today: date) -> tuple[int | Non
     lease_db.journal(conn, action, "a3_invoice", iid, f"проформа {month_label(ym)}", "сума",
                      row["gross"] if row else "", f"{lease_db.fmt_eur(inv.gross)} евро ({inv.hours_total} ч)")
     return iid, ""
+
+
+def _month_hours(conn, client_id: int, ym: str, today: date) -> tuple[list, Decimal]:
+    """The leasing assignments a pro forma for the month takes (invoice_input's own choice) and their hours in it."""
+    first, last = lease_ops.month_bounds(ym)
+    asg = lease_ops.assignments(conn, today, client_id=client_id, leasing_only=True, overlapping=(first, last))
+    hrs = lease_ops.hours_of(conn, [a["id"] for a in asg], first, last)
+    return asg, lease_calc.total(h for h in hrs.values() if h)
+
+
+def months_to_invoice(conn, today: date, client_id=None) -> list[dict]:
+    """Employer and month pairs whose hours a pro forma would take and that have no pro forma or invoice yet (a
+    cancelled one does not count). Candidates come from the entered hours; each is then checked with the same
+    assignments and hours a pro forma reads, so the list never offers a month the pro forma would refuse as empty."""
+    sql = ("SELECT DISTINCT a.client_employer_id AS employer_id, e.name AS employer, substr(h.day, 1, 7) AS period"
+           " FROM a3_hours h JOIN a2_assignment a ON a.id=h.assignment_id JOIN a3_assignment t ON t.assignment_id=a.id"
+           " JOIN employer e ON e.id=a.client_employer_id"
+           " WHERE NOT EXISTS (SELECT 1 FROM a3_invoice i WHERE i.employer_id=a.client_employer_id"
+           " AND i.period=substr(h.day, 1, 7) AND i.status<>'cancelled')")
+    args = []
+    if client_id is not None:
+        sql += " AND a.client_employer_id=?"
+        args.append(client_id)
+    out = []
+    for r in conn.execute(sql + " ORDER BY period, e.name", args).fetchall():
+        _asg, hours = _month_hours(conn, r["employer_id"], r["period"], today)
+        if hours > 0:
+            out.append({"employer_id": r["employer_id"], "employer": r["employer"], "period": r["period"],
+                        "month": month_label(r["period"]), "hours": hours})
+    return out
+
+
+def no_hours_reason(conn, client_id: int, ym: str, today: date) -> str:
+    """Why a month gives no pro forma (operator, 2026-12-05: „Няма часове за този месец“ said nothing about why or
+    which months do have hours): no leasing worker at the employer that month, or workers without entered hours;
+    then the employer's other months with hours and no invoice."""
+    row = conn.execute("SELECT name FROM employer WHERE id=?", (client_id,)).fetchone()
+    name = row["name"] if row else "Работодателят"
+    asg, _hours = _month_hours(conn, client_id, ym, today)
+    if asg:
+        who = ", ".join(dict.fromkeys(a["name"] for a in asg))
+        text = (f"{name} има работници по преотдаване през {month_label(ym)} ({who}), но за месеца няма въведени "
+                "часове – въведете ги в „Часове“.")
+    else:
+        text = f"{name} няма работник по преотдаване през {month_label(ym)}."
+    other = [x["month"] for x in months_to_invoice(conn, today, client_id) if x["period"] != ym]
+    return text + (" Месеци с часове без фактура: " + ", ".join(other) + "." if other
+                   else " Няма други месеци с часове без фактура.")
 
 
 def invoice_row(conn, iid: int, client_id=None):

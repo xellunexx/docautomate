@@ -1301,12 +1301,20 @@ def deduction_delete(what, rid):
     return redirect(url_for(".deductions"))
 
 
+def _invoices_page(db, today, errors=(), client_sel=None, ym=None, hours_url=None):
+    """The invoices page; a refused pro forma is shown on it with the chosen employer and month still selected.
+    „Чакат проформа“: finished months with hours and no pro forma or invoice (the current month is still running)."""
+    this_month = today.strftime("%Y-%m")
+    return render_template("lease_invoices.html", rows=lease_pay.invoices(db, today), clients=_clients(db),
+                           errors=list(errors), client_sel=client_sel, hours_url=hours_url,
+                           ym=ym or lease_ops.shift_month(this_month, -1),
+                           waiting=[x for x in lease_pay.months_to_invoice(db, today) if x["period"] < this_month],
+                           fmt=_fmt, fmt_h=lambda v: lease_ops.fmt_h(lease_db.money(v)))
+
+
 @bp.get("/invoices")
 def invoices():
-    db = get_db()
-    today = date.today()
-    return render_template("lease_invoices.html", rows=lease_pay.invoices(db, today), clients=_clients(db), errors=[],
-                           ym=lease_ops.shift_month(today.strftime("%Y-%m"), -1), fmt=_fmt, fmt_h=lambda v: lease_ops.fmt_h(lease_db.money(v)))
+    return _invoices_page(get_db(), date.today())
 
 
 @bp.post("/invoices/new")
@@ -1319,8 +1327,10 @@ def invoice_new():
     iid, err = lease_pay.make_proforma(db, client, ym, today)
     if err:
         db.rollback()
-        flash(err, "error")
-        return redirect(url_for(".invoices"))
+        first, last = lease_ops.month_bounds(ym)
+        workers = lease_ops.assignments(db, today, client_id=client, leasing_only=True, overlapping=(first, last))
+        return _invoices_page(db, today, errors=[err], client_sel=client, ym=ym,
+                              hours_url=url_for(".hours", client=client, m=ym) if workers else None)
     db.commit()
     flash("Проформата е готова.", "ok")
     return redirect(url_for(".invoice", iid=iid))

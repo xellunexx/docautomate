@@ -56,6 +56,12 @@ def lease_pages(app, staff_client):  # noqa: F811
                                                    "amount": "50", "mode": "monthly", "from_month": ym, "to_month": ""})
     staff_client.post("/leasing/deductions", data={"what": "cost", "worker": str(ns.anil), "kind": "transport",
                                                    "amount": "20", "month": ym, "note": ""})
+    # before the pro forma: last month waits in „Чакат проформа“; the current month (workers, no hours) is refused
+    # with the link to the hours
+    out.append(("lease_invoices", "/leasing/invoices (a month waiting)", staff_client.get("/leasing/invoices").get_data(as_text=True)))
+    refused = staff_client.post("/leasing/invoices/new", data={"client": str(ns.a), "m": date.today().strftime("%Y-%m")})
+    assert refused.status_code == 200 and 'data-help="in-hours"' in refused.get_data(as_text=True)
+    out.append(("lease_invoices", "/leasing/invoices/new (refused)", refused.get_data(as_text=True)))
     staff_client.post("/leasing/invoices/new", data={"client": str(ns.a), "m": ym})
     conn = db(app)
     pro = conn.execute("SELECT id FROM a3_invoice").fetchone()[0]
