@@ -410,3 +410,143 @@ REPORT.md, „Turn 4“. Designs that need his decision first: `docs/leasing-tur
 | Q14 | birth line in the portal | answered: default confirmed (the date) |
 | Q15 | hours confirmation deadline | answered: default confirmed (5 days) |
 | Q16 | gender, citizenship, position empty | answered: the passport states the sex — B3 |
+
+## 10. Design waiting for the operator: a preview link for prospects (2026-12-05)
+
+**Design only: nothing in this section is built.** Written on `19e4c7a` after the operator asked how a potential
+employer gets a link to the worker cards, and then „Yes, write it up“. The questions at the end decide it; each has
+the default that would be built if the answer is „по подразбиране“.
+
+### 10.1 What is built today (read from the code at `19e4c7a`)
+
+- A link belongs to a contract: `a3_link.contract_id` is `NOT NULL` (`lease_db.py:73`), and so is
+  `a3_portal_session.link_id` (`lease_db.py:100`).
+- A link is made only for a signed contract: `link_new` refuses anything else with „Линк се прави само за подписан
+  договор“ (`lease_admin.py:339`); the button „Генерирай линк“ is shown only on a signed contract
+  (`lease_contract.html:56`).
+- A link works only while its contract is signed, it is active and its end date has not passed: `link_usable`
+  (`lease_portal.py:106`), checked on entry (`enter`, `lease_portal.py:212`) and on every portal request (`_gate`,
+  through `SESSION_SQL`, which joins the contract, `lease_portal.py:87`). The staff link page works out the same
+  rule a second time, in its own words (`lease_admin.py:429`).
+- Test: `tests/test_lease_portal.py::test_a_draft_contract_gives_no_link_and_a_terminated_one_closes_it` (run
+  2026-12-05: 1 passed).
+- A leasing client is an employer of the main program: „Клиенти и договори“ offers only rows of `employer`
+  (`lease_admin.py:104`, `client_add` at `:109`). There is no client that exists only in leasing.
+- The portal's menu has five pages (`lease_portal_base.html:18-22`); the header shows „Договор № …“ (`:27`).
+- What a client sees of a worker is listed in REPORT.md, „Personal data in the portal (Q1, GDPR)“: Latin name,
+  birth date or age, photo, CV, video, work before Bulgaria, previous leasing employers with stars and comments. With
+  the setting `previous_employer_display` = name, previous employers are shown by firm name
+  (`lease_workers.py:130-133`).
+- Schema changes in leasing have all been new tables: `lease_db.init` only runs the `CREATE TABLE IF NOT EXISTS`
+  script (`lease_db.py:444`). Leasing has no step that adds a column to a table that already exists.
+
+So a company that has signed nothing cannot see a single worker today, by design (spec A3: „after a signed contract
+the employer gets a link“).
+
+### 10.2 Proposal: a preview link on a draft contract
+
+**The office's steps**
+
+1. Add the company as an employer in the main program („База Работодатели“), as every leasing client is added today.
+2. „Клиенти и договори“ → add it as a client and fill „Имейл за портала“.
+3. „+ Нов договор“ with status „Чернова“ and a number such as „Оферта 12/2026“. The rates typed there are the offered
+   prices; leave them empty to show no prices.
+4. On the draft contract, a new button **„Линк за преглед“**. It makes the link and shows it once; with mail set
+   up, it also sends it to the client's e-mail, with its own text. The link page asks which workers it shows (all /
+   by profession / picked, as today) and its end date: by default today + 14 days, never later than today + 30
+   (both are settings).
+5. The prospect opens the link and confirms the e-mail with the one-time code, as a client does today.
+6. If the contract is signed: on save, every preview link of that contract stops (its sessions are ended and a
+   journal line is written), and the office presses „Генерирай линк“ for the full link, as today. If it is not
+   signed, the link stops on its end date; „Спри“ stops it earlier.
+
+**What the prospect sees** (default: the short card, question P1)
+
+| | A client (today, unchanged) | A prospect (short card) |
+|---|---|---|
+| Menu | Работници, Моите резервации, Работници при нас, Отработени часове, Фактури | only „Работници“ |
+| Header | firm · „Договор № …“ | firm · „Преглед до дд.мм.гггг“, plus one line: reserving is possible after a signed contract, and the office's contact (question P4) |
+| Name | full Latin name | first name and the first letter of the family name („Ramesh K.“) |
+| Birth | date or age (setting) | age only |
+| Profession, country, status, free from, arrival, documents valid to, in Bulgaria since, experience, languages | shown | shown |
+| Photo, video, CV | shown | not shown; the photo and CV addresses answer 403 |
+| Work before Bulgaria | shown | not shown („Опит“ stays) |
+| Previous leasing employers | generalised or by name (setting) | always generalised, with position, period and stars; no comments, no hours |
+| Price | the contract's rate | the draft's rate, marked „по оферта, без ДДС“ (question P2) |
+| Reserve | buttons and forms | none |
+
+### 10.3 How it would be built
+
+- **Table** `a3_link_preview (link_id INTEGER PRIMARY KEY REFERENCES a3_link(id) ON DELETE CASCADE, created_at)`:
+  a row marks a link as a preview. This is a new table, like every leasing schema change so far, so no column is
+  added to a table that already exists. Links already in the base have no row, so they stay full links and nothing
+  changes for them.
+- **One rule.** `link_usable` reads the row's preview flag by name: full link → contract signed; preview → contract
+  draft. Both kinds also need the link to be active and before its end date. `SESSION_SQL` and `enter` select the
+  flag with a `LEFT JOIN`. A query that forgets the flag raises an error instead of quietly treating a preview as a
+  full link. The staff link page calls the same function instead of working out the rule again
+  (`lease_admin.py:429`).
+- **Two guards on signing.** The rule above closes a preview the moment its contract is no longer a draft. The
+  contract save also sets its preview links inactive and ends their sessions, so a preview never turns into a full
+  link, even if the contract goes back to draft.
+- **What is closed to a preview fails closed.** An allow-list in `_gate`: a preview session may use only `home`,
+  `worker`, `code`, `code_send`, `logout` (plus `enter` and `asset`, open as today). Every other portal address
+  answers 403 with „Това е преглед: резервация се прави след подписан договор“. A portal page added later is
+  closed to previews until someone adds it to the list. With the full card (P1 b), `photo`, `cv` and `cv_view` join
+  the list.
+- **Cards.** `lease_workers.portal_cards(…, short=True)` fills the same keys (`PORTAL_FIELDS`) with the reduced
+  values above, so the templates cannot reach a hidden value. The templates hide the reserve buttons and forms and
+  the menu entries for a preview.
+- **Staff pages:** the button on a draft contract posts to the existing `/contracts/<id>/link` with
+  `kind=preview`, so the menu (`_lease_nav.html`) needs no change. The link page and the client page show
+  „преглед до …“ instead of „договорът не е подписан“. The created-link page says which kind it is.
+- **Mail:** a new `lease_mail_preview.html`: a link to look at the workers until a given date; reserving comes after a
+  signed contract; do not forward the link.
+- **Settings:** `preview_days` (14, from 1 to 30), `preview_card` (short / full, default short) and `portal_contact`
+  (text, empty = not shown).
+- **Journal:** „нов линк за преглед (до дд.мм.гггг, вижда: …)“; the stop on signing; device confirmations as
+  today (`a3_portal`).
+- **Help:** entries for the new button, the link kinds, the settings and the preview line in the portal. The help
+  sweep (`test_lease_help.lease_pages`) visits the new states.
+
+### 10.4 Tests it needs (each run red before its change)
+
+1. A preview link is made only on a draft contract; the full link still only on a signed one (the existing test
+   stays).
+2. With a preview session, every `lease_portal` address in `app.url_map` that is not on the allow-list answers 403,
+   GET and POST. The test walks the URL map, so a new route is covered without editing it.
+3. A preview stops: after its end date (404 on entry, 403 on pages), when the contract is signed, when it is
+   terminated; signing also ends its sessions and writes the journal line.
+4. The short card: the family name, the birth date, the photo, the CV, the video, rating comments and firm names
+   (with `previous_employer_display` = name) are absent from the list and the worker page. This uses the
+   `SECRETS` approach of `test_portal_pages_never_show_a_forbidden_field`.
+5. The end date is required and capped at `preview_days`; a later date is refused on the link page.
+6. The help sweep and the menu-tab test cover the new staff states (draft contract with a preview, preview link
+   page).
+7. With mail set up, the preview mail goes to the client's e-mail with its own text (outbox).
+
+### 10.5 Files
+
+All in lane L1's list: `lease_db.py`, `lease_portal.py`, `lease_workers.py`, `lease_admin.py`, `lease_help.py`,
+`templates/lease_*.html` (contract, link, link created, client, settings, portal base, portal workers, portal
+worker, new mail), `tests/test_lease_*.py`, `docs/leasing.md`. **Outside the list: none.** `_lease_nav.html` and the
+main program's `portal.py` stay as they are: the button reuses a route the menu already knows, and `/naem/...`
+already reaches the Staff Management instance.
+
+### 10.6 Not checked
+
+- **The law.** Whether the agency may show a worker's data to a company that has signed nothing is a legal question
+  (GDPR: the legal basis, and whether the workers are told). Not checked; it is for the agency's lawyer. Even the
+  short card is still personal data: a first name with an age and a profession can point to one person.
+- Whether the e-mail code is enough proof for a company that is not yet a client: it proves the address the office
+  typed, nothing more. This is the same as for clients today.
+
+### 10.7 Questions for the operator (the default is built if the answer is „по подразбиране“)
+
+| | Question | Default |
+|---|---|---|
+| P1 | What a prospect sees of each worker: (a) the short card above; (b) the client's card, with previous employers always generalised | (a) |
+| P2 | Prices: (a) the draft contract's rates, marked „по оферта, без ДДС“ (no rates typed = no price); (b) never a price | (a) |
+| P3 | How long a preview lasts: default and maximum | 14 days, at most 30 (settings) |
+| P4 | How the prospect answers: (a) a contact line from the settings, shown on the preview pages; (b) also a button „Интересувам се“ on a worker, which sends a notice to the office (one more table, a notice on the leasing home page, a journal line) | (a) |
+| P5 | The prospect is first added as an employer in the main program, as every leasing client is today. The other way, a prospect that exists only in leasing, needs `a3_link` and the portal sessions rebuilt to work without a contract; not recommended | added in the main program |

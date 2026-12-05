@@ -61,3 +61,6 @@ One line per slice: what works now and how it was measured.
   `invoice_new` lights „Фактури“, `deduction_edit` lights „Заплати“. Test `test_lease_ui.py::test_every_leasing_office_page_lights_exactly_one_menu_tab`
   over every office page of the help sweep: 5 pages without a lit tab before, 0 after. Lease files 147 passed, 0 failed (15 files; test_help.py 5 passed). Full
   suite 528 passed, 0 failed, 3 skipped in 27:21 (before: 527; +1 = the menu test). Logs `demo-data/fixes-2026-12-05-nav/`. Demo: restarted on 2793e44; through the link the refused pro forma (Бета, 2028-12) lights „Фактури“, the deduction edit pages light „Заплати“; nothing written (1 invoice in the demo, as before).
+- 2026-12-05 Design only (nothing built): a preview link for prospects, `docs/leasing.md` §10 (on `19e4c7a`; asked by the
+  operator: how a potential employer gets a link to the worker cards). Today: no way, by design — measured with
+  `test_lease_portal.py::test_a_draft_contract_gives_no_link_and_a_terminated_one_closes_it` (1 passed). Waiting for P1–P5.
