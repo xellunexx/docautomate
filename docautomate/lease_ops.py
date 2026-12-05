@@ -155,9 +155,18 @@ def update_terms(conn, aid: int, values: dict, today: date) -> str:
             v = lease_db.money(values.get(k))
         except ValueError:
             return "Ставка: очаква се число, напр. 10,50"
-        if v is not None and v < 0:
-            return "Ставка: не може да е отрицателна"
+        if v is not None and v <= 0:
+            return "Ставка: трябва да е по-голяма от нула"
         values[k] = "" if v is None else str(v)
+    wf, wt = (values.get("work_from") or "").strip(), (values.get("work_to") or "").strip()
+    def _bad_hhmm(x):
+        try:
+            h, m = map(int, x.split(":"))
+            return not (0 <= h <= 23 and 0 <= m <= 59)
+        except ValueError:
+            return True
+    if bool(wf) != bool(wt) or (wf and (_bad_hhmm(wf) or _bad_hhmm(wt))):
+        return "Работно време: попълнете и двете полета във вида чч:мм"
     names = {"site": "обект", "work_from": "работно време от", "work_to": "работно време до",
              "pay_rate": "ставка на работника", "bill_rate": "ставка за фактуриране"}
     for k, field in names.items():
@@ -290,6 +299,26 @@ def parse_hours(value) -> Decimal | None:
     return h
 
 
+def count_word(n, one: str, many: str) -> str:
+    """Bulgarian count agreement: 1 ден / 2 дни; non-integral amounts use the counted plural form."""
+    try:
+        num = Decimal(str(n).replace(",", "."))
+    except InvalidOperation:
+        return many
+    return one if num == 1 else many
+
+
+def count_phrase(n, one: str, many: str) -> str:
+    return f"{n} {count_word(n, one, many)}"
+
+
+def saved_days_text(n: int, *, imported: bool = False) -> str:
+    counted = count_phrase(n, "ден", "дни")
+    if imported:
+        return ("Внесен е от Excel: " if n == 1 else "Внесени са от Excel: ") + counted + " с промени."
+    return ("Записан е " if n == 1 else "Записани са ") + counted + "."
+
+
 def fmt_h(h) -> str:
     """8 -> '8', 7.5 -> '7,5', None/0 -> '0'."""
     if not h:
@@ -308,7 +337,7 @@ def invoiced_month(conn, client_id: int, day: date) -> bool:
                         (client_id, day.strftime("%Y-%m"))).fetchone() is not None
 
 
-def check_hours(conn, a: dict, cells: dict, *, staff: bool, reason: str) -> list[str]:
+def check_hours(conn, a: dict, cells: dict, *, staff: bool, reason: str, admin: bool = False) -> list[str]:
     """Why these cells {(day, type): Decimal|None} cannot be written to assignment a, or []."""
     types = {t["key"] for t in lease_db.hour_types(conn)}
     errors, per_day = [], {}
@@ -330,6 +359,8 @@ def check_hours(conn, a: dict, cells: dict, *, staff: bool, reason: str) -> list
         if changed and a["client_employer_id"] and confirmed_period(conn, a["client_employer_id"], day):
             if not staff:
                 errors.append(f"{lease_status.bg(day)}: часовете са потвърдени и заключени")
+            elif not admin:
+                errors.append(f"{lease_status.bg(day)}: потвърдени часове се променят само от администратор")
             elif not reason.strip():
                 errors.append(f"{lease_status.bg(day)}: потвърдени часове се променят само с причина")
     for day, total in per_day.items():
@@ -340,8 +371,8 @@ def check_hours(conn, a: dict, cells: dict, *, staff: bool, reason: str) -> list
     return sorted(set(errors))
 
 
-def save_hours(conn, batch, *, staff: bool, reason: str, source: str, who=None, named: bool = False
-               ) -> tuple[int, list[str]]:
+def save_hours(conn, batch, *, staff: bool, reason: str, source: str, who=None, named: bool = False,
+               admin: bool = False) -> tuple[int, list[str]]:
     """The one way hours are saved (staff grid, Excel import, employer): check and write as one writer.
 
     batch: [(assignment, cells)]. The write lock (lease_reserve.begin, BEGIN IMMEDIATE) is taken before the check, so
@@ -353,7 +384,7 @@ def save_hours(conn, batch, *, staff: bool, reason: str, source: str, who=None, 
         errors = []
         for a, cells in batch:
             errors += [f"{a['name']}: {e}" if named else e
-                       for e in check_hours(conn, a, cells, staff=staff, reason=reason)]
+                       for e in check_hours(conn, a, cells, staff=staff, reason=reason, admin=admin)]
         if errors:
             conn.rollback()
             return 0, errors
@@ -613,7 +644,7 @@ def _cell_hours(v):
     return parse_hours(f"{Decimal(str(v)).quantize(Decimal('0.01'))}")
 
 
-def read_import(conn, client_id: int, ym: str, data: bytes, today: date) -> tuple[dict, list[str]]:
+def read_import(conn, client_id: int, ym: str, data: bytes, today: date, admin: bool = False) -> tuple[dict, list[str]]:
     """Excel file -> ({assignment_id: {(day, type): hours}}, errors). Nothing is written here."""
     from openpyxl import load_workbook
     first, last = month_bounds(ym)
@@ -661,7 +692,8 @@ def read_import(conn, client_id: int, ym: str, data: bytes, today: date) -> tupl
             out.setdefault(aid, {})[(day, key)] = h
     if not errors:
         for aid, cells in out.items():
-            errors += [f"{mine[aid]['name']}: {e}" for e in check_hours(conn, mine[aid], cells, staff=True, reason="")
+            errors += [f"{mine[aid]['name']}: {e}"
+                       for e in check_hours(conn, mine[aid], cells, staff=True, reason="", admin=admin)
                        if "причина" not in e]
     return out, errors
 

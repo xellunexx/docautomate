@@ -383,8 +383,8 @@ def test_r1_an_approval_landing_between_the_check_and_the_write_never_gets_hours
     day = first
     real_check, seen = lease_ops.check_hours, []
 
-    def check_then_someone_approves(conn, a_, cells, *, staff, reason):
-        errors = real_check(conn, a_, cells, staff=staff, reason=reason)
+    def check_then_someone_approves(conn, a_, cells, *, staff, reason, admin=False):
+        errors = real_check(conn, a_, cells, staff=staff, reason=reason, admin=admin)
         if not seen and (reason or not staff):  # the route's own check (the import's pre-check has no reason)
             other = db(lapp)
             other.execute("PRAGMA busy_timeout = 200")

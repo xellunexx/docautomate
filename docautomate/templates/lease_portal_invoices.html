@@ -8,7 +8,7 @@
   {% if proforma %}<div class="lp-counter"><span>Следваща фактура (проформа)</span><strong>{{ fmt(proforma.r.gross) }} евро</strong><span class="small">{{ proforma.month }} · {{ fmt_h(proforma.r.hours) }} ч{% if not proforma.accepted %} · чака потвърждение на часовете{% endif %}{% if proforma.pro and proforma.pro.state == 'paid' %} · платена, фактурата предстои{% endif %}</span></div>{% endif %}
   <div class="lp-counter"><span>Ставка по договора</span><strong>{% for r in rates %}{{ r.position }}: {{ fmt(r.rate) }}{{ '; ' if not loop.last }}{% else %}—{% endfor %}</strong><span class="small">евро/ч без ДДС · по позиция, според договора</span></div>
 </div>
-<section class="lp-card"><table class="lp-table">
+<section class="lp-card"><div class="lp-table-wrap"><table class="lp-table">
   <thead><tr><th>Фактура</th><th>Период</th><th>Часове</th><th>Без ДДС, евро</th><th>ДДС, евро</th><th>Общо, евро</th><th>Падеж</th><th>Статус</th><th>Документи</th></tr></thead>
   <tbody>{% for x in rows %}{% set r = x.r %}
     <tr><td>{{ r.number if r.status == 'issued' else 'Проформа' }}</td><td>{{ x.month }}</td><td>{{ fmt_h(r.hours) }}</td>
@@ -17,5 +17,5 @@
       <td>{% if x.pay %}{{ x.pay.label }}{% if x.pay.state == 'paid' and x.pay.last %} {{ x.pay.last[8:10] }}.{{ x.pay.last[5:7] }}{% endif %}{% elif x.pro and x.pro.paid > 0 %}{{ x.pro.label }}{% if x.pro.state == 'paid' and x.pro.last %} {{ x.pro.last[8:10] }}.{{ x.pro.last[5:7] }}{% endif %}{% elif not x.accepted %}Чака часовете{% else %}{{ x.label }}{% endif %}</td>
       <td><a href="{{ url_for('lease_portal.invoice_pdf', iid=r.id) }}" target="_blank" rel="noopener" data-help="iv-pdf" title="Проформата или данните на фактурата като PDF – отваря се в нов раздел">PDF</a> · <a href="{{ url_for('lease_portal.invoice_annex', iid=r.id) }}" target="_blank" rel="noopener" data-help="iv-annex" title="Приложение: часовете по работник и ден – отваря се в нов раздел">Часове</a></td></tr>
   {% else %}<tr><td colspan="9" class="muted">Още няма фактури.</td></tr>{% endfor %}</tbody>
-</table></section>
+</table></div></section>
 {% endblock %}

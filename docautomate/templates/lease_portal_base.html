@@ -30,7 +30,7 @@
   </div>
 </header>
 <main class="lp-main">
-  {% if P and P.notice %}<div class="flash ok" role="status">{{ P.notice }}</div>{% endif %}
+  {% if P and P.notice %}<div class="flash {{ P.notice_level }}" role="status">{{ P.notice }}</div>{% endif %}
   {% block body %}{% endblock %}
 </main>
 <script id="help-data" type="application/json">{{ dict(help_data, layout=portal_help_layout)|tojson }}</script>

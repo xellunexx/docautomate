@@ -112,14 +112,15 @@ def derive(*, today: date, gender: str = "", stage: str = "", arrival=None, resi
                 free_from = None if e is None else e + timedelta(days=1)
                 moved = True
                 break
+    hold = d(pending_hold_until)
+    held = bool(hold and hold >= today)
     current = next(((s, e) for s, e in busy if s <= today), None)
     if current:
         s, e = current
         until = None if free_from is None else free_from - timedelta(days=1)
         label = f"На работа до {bg(until)}" if until else "На работа"
-        return Status("working", label, free_from is not None, free_from=free_from, until=until, busy=busy)
-    hold = d(pending_hold_until)
-    if hold and hold >= today:
+        return Status("working", label, free_from is not None and not held, free_from=free_from, until=until, busy=busy)
+    if held:
         return Status("reserved", f"{word('reserved', gender)} до {bg(hold)}", False, until=hold, busy=busy)
     if busy:
         s, e = busy[0]

@@ -2,7 +2,7 @@
 {% block title %}Моите резервации{% endblock %}
 {% block body %}
 <h1>Моите резервации</h1>
-<p class="lp-lead">Резервацията пази работника за вас {{ hold_days }} работни дни. След потвърждение от {{ P.brand }} тя става назначение.</p>
+<p class="lp-lead">Резервацията пази работника за вас {{ hold_days }} {{ hold_days|count_word('работен ден','работни дни') }}. След потвърждение от {{ P.brand }} тя става назначение.</p>
 <nav class="lp-tabs" aria-label="Резервации">{% for k, v in tabs %}<a href="{{ url_for('lease_portal.reservations', tab=k) }}" class="{{ 'on' if tab == k }}">{{ v }} ({{ groups[k]|length }})</a>{% endfor %}</nav>
 {% for x in groups[tab] %}{% set r = x.r %}
 <article class="lp-card lp-res">

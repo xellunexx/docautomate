@@ -11,7 +11,7 @@
 </div>
 {% if errors %}<div class="lp-card lp-errors">{% for e in errors %}<p>{{ e }}</p>{% endfor %}</div>{% endif %}
 <form method="post" class="lp-card"><input type="hidden" name="csrf" value="{{ P.csrf }}"><input type="hidden" name="m" value="{{ ym }}">
-<table class="lp-table hours-grid">
+<div class="lp-table-wrap"><table class="lp-table hours-grid">
   <thead><tr><th>Ден</th>{% for t in gr.types %}<th>{{ t.label }}</th>{% endfor %}<th></th></tr></thead>
   <tbody>{% for r in gr.rows %}{% if r.inside %}
     <tr class="{{ 'weekend' if r.weekend }}"><td>{{ r.day|bgdate }}</td>
@@ -19,7 +19,7 @@
       <td class="muted small">{{ 'потвърдени' if r.locked }}</td></tr>
   {% endif %}{% endfor %}</tbody>
   <tfoot><tr><th>Общо</th>{% for t in gr.types %}<th>{{ fmt_h(gr.totals[t.key]) }}</th>{% endfor %}<th>{{ fmt_h(gr.total) }}</th></tr></tfoot>
-</table>
+</table></div>
 <button class="btn primary" data-help="hg-save" title="Записва часовете; потвърдените дни не се променят">Запиши часовете</button>
 </form>
 {% endblock %}

@@ -21,7 +21,7 @@
   <tbody>{% for x in rep.employers %}<tr><td>{{ x.name }}</td><td>{{ fmt(x.revenue) }}</td><td>{{ fmt(x.cost) }}</td><td><strong>{{ fmt(x.margin) }}</strong></td></tr>
   {% else %}<tr><td colspan="4" class="muted">Няма данни.</td></tr>{% endfor %}</tbody></table></section>
 <section class="panel"><h2>Освобождават се до 30 / 60 дни</h2>
-  {% for n, items in freeing %}<h3>До {{ n }} дни ({{ items|length }})</h3>
+  {% for n, items in freeing %}<h3>До {{ n }} {{ n|count_word('ден','дни') }} ({{ items|length }})</h3>
   <ul>{% for st in items %}<li>№ {{ st.w.ref_no or st.w.id }} {{ st.w.name_lat or st.w.name_cyr }} – {{ st.profession or '—' }}, свободен от {{ st.status.free_from|bgdate }}</li>{% else %}<li class="muted">Няма.</li>{% endfor %}</ul>{% endfor %}
 </section>
 <section class="panel"><h2>Неплатени и просрочени фактури</h2><table class="list">
