@@ -82,6 +82,35 @@ cv, history“ — on the portal, not the office):
 - **The photo opens large** (CSS `:target`, no script) and **work before Bulgaria is newest first**
   (`lease_source.cv`). Test: `tests/test_lease_card.py`.
 
+The operator's five fixes of 2026-12-05 (designs approved as proposed, „Yes, build 1–5“):
+
+- **Radio buttons** (link visibility, the portal's stars) are sized like checkboxes in `lease.css`: the shared
+  `style.css` sizes every input like a text field and resets only checkboxes (headless Chrome at 1400 px: before
+  186×38 and 33×38, after 16×16; `demo-data/radio-*.txt`). The same gap in `style.css` for a future radio elsewhere
+  is the main program's file, left to its owner. Test: `tests/test_lease_ui.py`.
+- **Invoice and hours PDFs open in a new tab** in the office and in the portal (`target="_blank" rel="noopener"`;
+  the files were already sent inline). Test: `tests/test_lease_ui.py`.
+- **The signed contract as a file.** Table `a3_contract_file` (one row per upload; the files are
+  `DATA_DIR/lease/contract-<id>-<random>.pdf`, PDF checked by its header). „Отвори договора“ opens the newest in a
+  new tab; older files stay listed under „По-стари версии“. Every upload is a line in the contract's change history
+  („файл на договора“). Office only: the route is behind the staff login, a file answers only under its own
+  contract's address, the portal links none. Test: `tests/test_lease_contract_file.py`.
+- **Changing a deduction or a company cost** (`/leasing/deductions/<deduction|cost>/<id>`). A monthly deduction with
+  passed months changes from a chosen month (this month or later): the old row ends the month before, a new row
+  starts, so a passed month's payroll keeps its amount; changing only „До месец“ keeps one row and cannot end inside
+  passed months. A monthly deduction that has not started, a one-off deduction and a cost change in place.
+  „Изтрий“ only while none of the row's months has passed. Every change is journaled. „A month has passed“ means
+  it is before the current calendar month; payroll months are not frozen in the program, so this is the guard.
+  Test: `tests/test_lease_deduction_edit.py`.
+- **Paying the pro forma first.** A payment can be recorded on an approved pro forma (`lease_pay.add_payment`);
+  when it is paid in full (and has at least one payment) its page shows „Издай фактура“ at the top — the number
+  from the accounting program or the program's own numbering — and the payments stay with the row when it is
+  issued. The portal shows the pro forma „Платена дд.мм“, then the invoice; the portal's „За плащане“ and the
+  unpaid report still count issued invoices only. The leasing home page lists paid pro formas („проформата е
+  платена на … – издайте фактурата“) until the invoice is issued, and counts them in the menu badge. The old order
+  (issue, then payments) is unchanged. Whether the law sets a deadline for the invoice after an advance payment is
+  for the accountant — not checked, not shown. Test: `tests/test_lease_proforma_pay.py`.
+
 Stage 3 decisions (this lane; reversible):
 
 - **All money arithmetic is in `lease_calc`** (the L2 contract, built by this lane per the operator note): Decimal

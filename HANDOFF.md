@@ -33,6 +33,11 @@ Nothing blocked so far.
 - Next, only after the operator answers Part C: build the approved items (C1, C2, C4, C7, C8 and the leasing half
   of C3/C6 are in this lane's files; the main-program half of C3 and C6 (б) is not).
 - 2026-12-05: the worker card in the portal is interactive (video, CV in the card, large photo, history newest first); `tests/test_lease_card.py`; full suite 502 passed, 0 failed, 3 skipped in 21:20 (before: 494 passed; +8 = tests/test_lease_card.py).
+- 2026-12-05: the operator's five fixes („Yes, build 1–5“): 1 `7b7cda1`, 4 `bc746f3`, 2 `7e819e7`, 3 `b259d36`, 5 `3c69e85` — radio buttons, PDFs in a new tab, the signed
+  contract as a file (new table `a3_contract_file`), changing deductions/costs (past months keep their amounts),
+  payments on the approved pro forma with „Издай фактура“. Lease files 141 passed, 0 failed (14 files; test_help.py 5 passed); full suite 522 passed, 0 failed, 3 skipped in 26:41 (before: 502 passed; +20 = the four new test files). Open for the
+  accountant: whether a legal deadline applies to issuing the invoice after the pro forma is paid (not shown, not
+  checked). Shared `style.css` still sizes a radio button like a text field for any future non-leasing page.
 - Final: the branch is ready for the operator's review. The merge into `claude/project-thread-b8f5sx` and anything in
   the live tree are the operator's step; this lane does neither. The lane STOPS here.
 

@@ -710,3 +710,29 @@ employer's browser from that server. Measured: `tests/test_lease_card.py` red 6 
 mutation check 7 of 7 caught; lease files 121 passed; `test_help.py` 5 passed; full suite 502 passed, 0 failed, 3 skipped in 21:20 (before: 494 passed; +8 = tests/test_lease_card.py). Not
 measured: playback and the PDF on a real screen (the server's answers were checked, not the browser's display);
 phones (an iPhone shows only the first page of a PDF inside a page — the download stays).
+
+### After turn 4 — five fixes from the operator's look at the demo (2026-12-05)
+
+The operator looked at the demo over the public link and asked (screenshot of giant radio buttons on
+`/leasing/links/<id>`): an upload or way to open the actual contract, editable deductions, PDFs in a new tab, and
+„once proforma paid – click to issue the invoice“. Designs were proposed in the chat and approved („Yes, build 1–5“).
+Design notes in `docs/leasing.md` („The operator's five fixes of 2026-12-05“).
+
+| # | What | Where | Commit |
+|---|---|---|---|
+| 1 | radio buttons sized like checkboxes (shared `style.css` resets only checkboxes); measured 186×38 / 33×38 → 16×16 | `lease.css` | `7b7cda1` |
+| 4 | invoice and hours PDFs open in a new tab, office and portal | `lease_invoice.html`, `lease_portal_invoices.html` | `bc746f3` |
+| 2 | signed contract as a PDF; newest opens in a new tab, older kept; each upload journaled; office only | `a3_contract_file`, `lease_admin.contract_file*` | `7e819e7` |
+| 3 | change a deduction or cost; a monthly deduction with passed months splits at a chosen month (≥ this month), so passed payroll months keep their amounts; delete only while no month has passed | `lease_admin.deduction_edit`, `deduction_delete` | `b259d36` |
+| 5 | payments on an approved pro forma; „Издай фактура“ at the top once paid; portal „Платена“; home reminder; „За плащане“ and the unpaid report still count issued invoices only | `lease_pay.add_payment`, `paid_proformas`, `lease_notify.staff_notices` | `3c69e85` |
+
+Consequences said plainly: a contract file stays on disk when a newer one replaces it (by design — older versions
+are kept); nothing deletes contract files. „A month has passed“ means it is before the current calendar month: the
+program does not freeze payroll months, so this date rule is the guard. A payment recorded on a pro forma is not
+in the portal's „За плащане“ until the invoice is issued. The shared `style.css` gap (radio buttons) is left to the
+main program's owner.
+
+Measured: each new test file failed before its change and passes after; help sweep mutations caught 2 of 2. Lease
+files one by one: 141 passed, 0 failed (14 files; test_help.py 5 passed). Full suite: 522 passed, 0 failed, 3 skipped in 26:41 (before: 502 passed; +20 = the four new test files). Demo over the public link (invented data): сървърът е пуснат наново на новия код; през линка: правилото за радио бутоните идва от lease.css, PDF връзките (офис и портал) са с нов раздел, качен измислен договор се отваря в браузъра (application/pdf, inline), удръжка от 2026-10 предлага „Промяната важи от“ = 2026-12 без „Изтрий“, записано измислено плащане 1 032,00 по проформата → горе „Издай фактура“, напомняне на началната страница, в портала „Платена 05.12“; фактурата не е издадена – оставена за Xel. Not measured:
+phones; the browser's display of the PDFs; a legal deadline for the invoice after an advance payment (for the
+accountant).
