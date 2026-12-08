@@ -307,6 +307,14 @@ def _integrity_message(exc) -> str:
 def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keeps it easy to follow)
     import sqlite3
 
+    def brand_logo(key: str) -> str | None:
+        """A program's logo, found by its portal key: static/brand/<key>.svg (a path for url_for('static')).
+        None when there is no such file: the letter mark from DOCAUTOMATE_APP_MARK is shown instead.
+        A logo for a program is one file; no setting and no code names it."""
+        if not re.fullmatch(r"[a-z0-9_-]+", key or ""):
+            return None
+        return f"brand/{key}.svg" if os.path.isfile(os.path.join(app.static_folder, "brand", f"{key}.svg")) else None
+
     @app.context_processor
     def _globals():
         pkey = portal.instance_key()
@@ -314,10 +322,12 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             "GENDER": dict(forms.GENDER),
             "now": datetime.now(),
             "VISA_TYPES": dbm.VISA_TYPES,
+            "brand_logo": brand_logo,
             "app_brand": {
                 "name": os.environ.get("DOCAUTOMATE_APP_NAME", "Docautomate").strip() or "Docautomate",
                 "subtitle": os.environ.get("DOCAUTOMATE_APP_SUBTITLE", "Документи за чужденци").strip() or "Документи за чужденци",
                 "mark": os.environ.get("DOCAUTOMATE_APP_MARK", "D").strip() or "D",
+                "logo": brand_logo(pkey),
                 "portal_key": pkey,
                 "has_stafconsult": bool(portal.stafconsult_url()) or pkey == "stafconsult",
             },

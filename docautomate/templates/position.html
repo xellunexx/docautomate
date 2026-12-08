@@ -78,7 +78,7 @@ if (location.hash === '#ai-panel') { const d = document.getElementById('pos-text
       const kind = btn.dataset.ai;
       const targets = kind === 'dh' ? ['dh_purpose', 'dh_duties', 'dh_responsibilities', 'dh_rights', 'dh_requirements', 'dh_conditions'] : [kind];
       const filled = targets.filter(function (k) { const el = form.elements[k]; return el && el.value.trim(); });
-      if (filled.length && !confirm('Вече има написан текст. Да се замени ли с новата чернова?')) return;
+      if (filled.length && !(await Notice.ask('Вече има написан текст. Да се замени ли с новата чернова?', 'Замени'))) return;
       const fd = new FormData(form);
       fd.append('kind', kind);
       fd.append('ai_hint', document.getElementById('ai-hint').value);

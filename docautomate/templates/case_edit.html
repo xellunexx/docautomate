@@ -77,7 +77,7 @@
   <div class="form-actions"><button class="btn primary" data-help="save" title="Записва случая и отваря страницата му, откъдето се генерират документите">Запиши случая</button></div>
 </form>
 {% if row and current_user.is_super %}
-<form method="post" action="{{ url_for('case_delete', case_id=row.id) }}" class="danger-zone" onsubmit="return confirm('Да изтрия ли случая завинаги? Работникът и работодателят остават.')">
+<form method="post" action="{{ url_for('case_delete', case_id=row.id) }}" class="danger-zone" data-confirm="Да изтрия ли случая завинаги? Работникът и работодателят остават." data-confirm-ok="Изтрий">
   <button class="btn danger" data-help="delete" title="Изтрива само този случай. Може само ако няма генерирани документи. Работникът и работодателят остават. Само за супер юзър.">Изтрий случая</button> <span class="help">Може само ако още няма генерирани документи. Работникът и работодателят остават.</span>
 </form>
 {% endif %}

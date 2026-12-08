@@ -8,18 +8,49 @@
   <button class="btn" data-help="apply" title="Прилага филтрите">Покажи</button>
   {% if request.args %}<a class="btn link" href="{{ url_for('board') }}" data-help="clear" title="Маха филтрите">Изчисти</a>{% endif %}
 </form>
-<div class="board">
+<div class="board-bar">
+  <button type="button" class="btn small js-only" id="board-compact" data-help="compact" aria-pressed="false" title="Показва само името на всяка карта, за да се виждат повече работници наведнъж. Второ натискане връща пълните карти. Изборът се помни в този браузър.">Само имената</button>
+</div>
+<div class="board" id="board">
 {% for status, cards in cols.items() %}
-  <section class="board-col">
-    <h2>{{ status }} <span class="muted">{{ cards|length }}</span></h2>
-    {% for c in cards %}
+  {# late first (red, then orange), each group in the order the server gave; the count of the late beside the total #}
+  {% set red = cards|selectattr('delay', 'eq', 'red')|list %}{% set orange = cards|selectattr('delay', 'eq', 'orange')|list %}
+  {% set late = red + orange %}
+  <section class="board-col{{ ' empty' if not cards }}" data-status="{{ status }}">
+    <div class="board-head">
+      <h2>{{ status }}</h2>
+      <span class="board-n" title="Работници в този статус">{{ cards|length }}</span>
+      {% if late %}<span class="board-late delay-{{ 'red' if red else 'orange' }}" title="Закъснели в този статус: червени {{ red|length }}, оранжеви {{ orange|length }}">{{ late|length }} закъсн{{ 'ял' if late|length == 1 else 'ели' }}</span>{% endif %}
+    </div>
+    <div class="board-cards">
+    {% for c in late + (cards|rejectattr('delay')|list) %}
     <a class="board-card delay-{{ c.delay or 'none' }}" href="{{ url_for('candidate', cid=c.r.id) }}" data-help="card" title="Отваря профила на работника">
       <b>№ {{ c.r.ref_no }} {{ c.r.name_cyr or c.r.name_lat }}</b>
       <span>{{ c.r.employer or 'без работодател' }}</span>
       <small>{{ c.r.assigned }}{% if c.days_in_status is not none %} · {{ c.days_in_status }} дни{% endif %}</small>
     </a>
     {% else %}<p class="muted small">—</p>{% endfor %}
+    </div>
   </section>
 {% endfor %}
 </div>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  /* „Само имената“: the compact board, kept in this browser (da-board-compact = 1 | 0) */
+  var btn = document.getElementById('board-compact'), board = document.getElementById('board');
+  if (!btn || !board) return;
+  function set(on, keep) {
+    board.classList.toggle('compact', on);
+    btn.setAttribute('aria-pressed', String(on));
+    btn.textContent = on ? 'Пълни карти' : 'Само имената';
+    if (keep) { try { localStorage.setItem('da-board-compact', on ? '1' : '0'); } catch (e) {} }
+  }
+  var saved = null;
+  try { saved = localStorage.getItem('da-board-compact'); } catch (e) {}
+  set(saved === '1', false);
+  btn.addEventListener('click', function () { set(!board.classList.contains('compact'), true); });
+})();
+</script>
 {% endblock %}

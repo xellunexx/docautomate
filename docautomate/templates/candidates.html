@@ -1,11 +1,11 @@
 {% extends 'base.html' %}
 {% block title %}База Работници{% endblock %}
 {% macro row_cells(r) -%}
-<tr class="row-link" data-href="{{ url_for('candidate', cid=r.id) }}">
+<tr class="row-link" data-href="{{ url_for('candidate', cid=r.id) }}" data-card="{{ url_for('schedule_card', cid=r.id) }}">
   <td class="num muted">{{ r.ref_no }}</td>
   <td><a href="{{ url_for('candidate', cid=r.id) }}" data-help="row" title="Отваря профила на работника">{{ r.name_cyr or '(без име)' }}</a></td>
   <td>{{ r.employer or '' }}</td>
-  <td class="run-cell"><span class="small">{{ r.status }}</span><form method="post" action="{{ url_for('worker_run', cid=r.id) }}" class="inline-run" onsubmit="return confirm('Да пусна ли процеса за този работник? Може да смени статуса няколко етапа напред, да запише текстове в длъжността и да генерира документи.')"><button class="btn small" data-help="run" title="Пуска процеса: минава етапите, докъдето стигат данните (може да смени статуса няколко пъти, да запише текстове в длъжността и да генерира документи), и отваря профила с резултата">▶ Пусни</button></form></td>
+  <td class="run-cell"><span class="small">{{ r.status }}</span><form method="post" action="{{ url_for('worker_run', cid=r.id) }}" class="inline-run" data-confirm="Да пусна ли процеса за този работник? Може да смени статуса няколко етапа напред, да запише текстове в длъжността и да генерира документи." data-confirm-ok="Пусни"><button class="btn small" data-help="run" title="Пуска процеса: минава етапите, докъдето стигат данните (може да смени статуса няколко пъти, да запише текстове в длъжността и да генерира документи), и отваря профила с резултата">▶ Пусни</button></form></td>
   <td>{{ r.citizenship or '' }}</td><td>{{ r.position or '' }}</td><td>{{ r.visa_type }}</td><td>{{ r.contact }}</td>
   <td>{{ r.name_lat }}</td><td>{{ r.birth_date|bgdate }}</td><td>{{ r.passport_no }}</td>
 </tr>
@@ -19,7 +19,7 @@
   <h1>База Работници</h1>
   <a class="btn primary" href="{{ url_for('candidate') }}" data-help="new" title="Отваря празен профил за нов работник">+ Нов работник</a>
 </div>
-<form class="filters" method="get" role="search" aria-label="Филтри">
+<form class="filters" method="get" role="search" aria-label="Филтри" data-chips>
   <input name="q" value="{{ q }}" placeholder="Име, паспорт, телефон или №" aria-label="Търси работник" data-help="q" title="Търси по име (кирилица или латиница), номер на паспорт, телефон или №">
   <select name="employer" aria-label="Филтър по работодател" data-help="f-employer" title="Само работниците на този работодател"><option value="">Всички работодатели</option>
     {% for e in employers %}<option value="{{ e.id }}" {{ 'selected' if f_emp == e.id }}>{{ e.name }}</option>{% endfor %}</select>
@@ -32,8 +32,9 @@
   <button class="btn" data-help="apply" title="Прилага търсенето, филтрите и групирането">Покажи</button>
   {% if q or f_emp or f_country or f_visa or group %}<a class="btn link" href="{{ url_for('candidates') }}" data-help="clear" title="Маха всички филтри">Изчисти</a>{% endif %}
 </form>
+<div data-results>
 {% if rows %}
-<p class="muted small">Показани: {{ rows|length }}{% if rows|length == 1000 %} (първите 1000, стеснете филтрите){% endif %}. Кликнете ред, за да отворите профила.</p>
+<p class="muted small">Показани: {{ rows|length }}{% if rows|length == 1000 %} (първите 1000, стеснете филтрите){% endif %}. Кликнете ред за бърз преглед; името отваря профила.</p>
 <div class="table-wrap">
 {% if group %}
   {% for name, items in groups %}
@@ -47,5 +48,6 @@
 {% else %}
 <p class="empty">{{ 'Няма работници, които отговарят на филтрите.' if (q or f_emp or f_country or f_visa) else 'Още няма работници. Натиснете „+ Нов работник“. Работниците от Airtable идват сами при четенето от Airtable или с меню „Импорт“.' }}</p>
 {% endif %}
+</div>
 {% endblock %}
-{% block scripts %}{% include '_rowlink.html' %}{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='sheet.js') }}"></script>{% endblock %}

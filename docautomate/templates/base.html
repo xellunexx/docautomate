@@ -1,16 +1,29 @@
 <!doctype html>
-<html lang="bg">
+<html lang="bg" data-brand="{{ app_brand.portal_key }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}{{ app_brand.name }}{% endblock %} · {{ app_brand.name }}</title>
+<script>
+(function () {
+  /* before the page paints: the light/dark choice and the folded menu kept in this browser (shell.js keeps them) */
+  var r = document.documentElement;
+  r.classList.add('js');
+  try {
+    if (localStorage.getItem('da-theme') === 'dark') r.setAttribute('data-theme', 'dark');
+    if (localStorage.getItem('da-rail') === 'min') r.classList.add('rail-min');
+  } catch (e) {}
+})();
+</script>
 <link rel="preload" href="{{ url_for('static', filename='fonts/golos-text-cyrillic-wght-normal.woff2') }}" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+{% if app_brand.logo %}<link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename=app_brand.logo) }}">{% endif %}
 {% if lease_nav is defined %}<link rel="stylesheet" href="{{ url_for('static', filename='lease.css') }}">{% endif %}
 </head>
 <body>
+{% from '_macros.html' import icon %}
 <header class="top{{ ' has-nav' if current_user }}">
-  <a class="brand" href="{{ url_for('home') }}" data-help="brand" title="Отваря таблото – началната страница"><span class="brand-mark{{ ' sc' if app_brand.portal_key == 'stafconsult' }}" aria-hidden="true">{{ app_brand.mark }}</span><span class="brand-text">{{ app_brand.name }}<small>{{ app_brand.subtitle }}</small></span></a>
+  <a class="brand" href="{{ url_for('home') }}" data-help="brand" title="Отваря таблото – началната страница">{% if app_brand.logo %}<img class="brand-logo" src="{{ url_for('static', filename=app_brand.logo) }}" alt="" width="32" height="32">{% else %}<span class="brand-mark{{ ' sc' if app_brand.portal_key == 'stafconsult' }}" aria-hidden="true">{{ app_brand.mark }}</span>{% endif %}<span class="brand-text">{{ app_brand.name }}<small>{{ app_brand.subtitle }}</small></span></a>
   {# the programs on this address: on every page, signed in or not (also on the login page) #}
   {% block apps %}
   <div class="apps" role="group" aria-label="Програма">
@@ -26,55 +39,72 @@
     <a class="app" href="/portal/go/synchro" data-help="app-synchro" title="Отваря Synchro (офис: заявки, договори, счетоводство). Изборът се помни на това устройство. Обратно – с бутона „Docautomate“ в Synchro или от /portal">Synchro →</a>
   </div>
   {% endblock %}
-  <button type="button" class="help-btn" id="help-open" data-help="help" aria-label="Помощ" aria-expanded="false" title="За какво е тази страница и какво прави всеки бутон и поле. Разходка стъпка по стъпка и търсене"><span class="help-q" aria-hidden="true">?</span>Помощ</button>
   {% if current_user %}
   <button type="button" class="nav-toggle" id="nav-toggle" data-help="nav-toggle" aria-expanded="false" aria-controls="main-nav" title="Отваря или затваря пълното меню, програмите и потребителя"><span aria-hidden="true">☰</span> Меню</button>
   <nav id="main-nav" aria-label="Главно меню">
     {% set ep = request.endpoint or '' %}
-    <a href="{{ url_for('home') }}" data-help="nav-home" class="{{ 'on' if ep == 'home' }}"
-       title="{{ layout_help['nav-home'] }}">Табло</a>
-    <a href="{{ url_for('employers') }}" data-help="nav-employers" class="{{ 'on' if ep.startswith('employer') or ep == 'position' }}"
-       title="{{ layout_help['nav-employers'] }}">База Работодатели</a>
-    <a href="{{ url_for('candidates') }}" data-help="nav-candidates" class="{{ 'on' if ep.startswith('candidate') }}"
-       title="{{ layout_help['nav-candidates'] }}">База Работници</a>
-    <a href="{{ url_for('schedule') }}" data-help="nav-schedule" class="{{ 'on' if ep.startswith('schedule') }}"
-       title="{{ layout_help['nav-schedule'] }}">Справки (График)</a>
-    <a href="{{ url_for('board') }}" data-help="nav-board" class="{{ 'on' if ep == 'board' }}"
-       title="{{ layout_help['nav-board'] }}">По статуси</a>
-    <a href="{{ url_for('assignment_board') }}" data-help="nav-assignments" class="{{ 'on' if ep in ('assignment_board', 'assignment_edit', 'assignment_new') }}"
-       title="{{ layout_help['nav-assignments'] }}">Разпределения</a>
-    {% if lease_nav is defined %}
-    <a href="{{ url_for('lease_admin.home') }}" data-help="nav-leasing" class="{{ 'on' if ep.startswith('lease_admin.') }}"
-       title="{{ layout_help['nav-leasing'] }}">Преотдаване{% if lease_nav.count %} <span class="badge">{{ lease_nav.count }}</span>{% endif %}</a>
-    {% endif %}
-    <a href="{{ url_for('reports_page') }}" data-help="nav-reports" class="{{ 'on' if ep == 'reports_page' }}"
-       title="{{ layout_help['nav-reports'] }}">Рапорти</a>
-    {% if insurance_enabled %}
-    <a href="{{ url_for('insurance') }}" data-help="nav-insurance" class="{{ 'on' if ep.startswith('insurance') }}"
-       title="{{ layout_help['nav-insurance'] }}">Застраховки</a>
-    {% endif %}
-    <a href="{{ url_for('cases') }}" data-help="nav-cases" class="{{ 'on' if ep.startswith('case') and ep != 'case_types' }}"
-       title="{{ layout_help['nav-cases'] }}">Случаи</a>
-    <a href="{{ url_for('templates') }}" data-help="nav-templates" class="{{ 'on' if ep.startswith('template') or ep == 'placeholders' }}"
-       title="{{ layout_help['nav-templates'] }}">Бланки</a>
-    <span class="sep">Настройки</span>
-    <a href="{{ url_for('agency') }}" data-help="nav-agency" class="minor {{ 'on' if ep == 'agency' }}"
-       title="{{ layout_help['nav-agency'] }}">Консултант</a>
-    <a href="{{ url_for('case_types') }}" data-help="nav-case-types" class="minor {{ 'on' if ep == 'case_types' }}"
-       title="{{ layout_help['nav-case-types'] }}">Видове случаи</a>
-    <a href="{{ url_for('countries') }}" data-help="nav-countries" class="minor {{ 'on' if ep == 'countries' }}"
-       title="{{ layout_help['nav-countries'] }}">Държави</a>
-    <a href="{{ url_for('import_page') }}" data-help="nav-import" class="minor {{ 'on' if ep == 'import_page' }}"
-       title="{{ layout_help['nav-import'] }}">Импорт</a>
-    {% if current_user.is_super %}
-    <a href="{{ url_for('users') }}" data-help="nav-users" class="minor {{ 'on' if ep == 'users' }}"
-       title="{{ layout_help['nav-users'] }}">Потребители</a>
-    <a href="{{ url_for('mail_settings') }}" data-help="nav-mail" class="minor {{ 'on' if ep == 'mail_settings' }}"
-       title="{{ layout_help['nav-mail'] }}">Имейл рапорти</a>
-    <a href="{{ url_for('history') }}" data-help="nav-history" class="minor {{ 'on' if ep == 'history' }}"
-       title="{{ layout_help['nav-history'] }}">История на промените</a>
-    {% endif %}
+    {% set in_settings = ep in ('agency', 'case_types', 'countries', 'import_page', 'users', 'mail_settings', 'history') %}
+    <div class="nav-g">
+      <span class="nav-h">Работа</span>
+      <a href="{{ url_for('home') }}" data-help="nav-home" class="{{ 'on' if ep == 'home' }}"
+         title="{{ layout_help['nav-home'] }}">{{ icon('home') }}<span class="nav-t">Табло</span></a>
+      <a href="{{ url_for('schedule') }}" data-help="nav-schedule" class="{{ 'on' if ep.startswith('schedule') }}"
+         title="{{ layout_help['nav-schedule'] }}">{{ icon('grid') }}<span class="nav-t">Справки (График)</span></a>
+      <a href="{{ url_for('board') }}" data-help="nav-board" class="{{ 'on' if ep == 'board' }}"
+         title="{{ layout_help['nav-board'] }}">{{ icon('board') }}<span class="nav-t">По статуси</span></a>
+      <a href="{{ url_for('assignment_board') }}" data-help="nav-assignments" class="{{ 'on' if ep in ('assignment_board', 'assignment_edit', 'assignment_new') }}"
+         title="{{ layout_help['nav-assignments'] }}">{{ icon('assign') }}<span class="nav-t">Разпределения</span></a>
+      {% if lease_nav is defined %}
+      <a href="{{ url_for('lease_admin.home') }}" data-help="nav-leasing" class="{{ 'on' if ep.startswith('lease_admin.') }}"
+         title="{{ layout_help['nav-leasing'] }}">{{ icon('layers') }}<span class="nav-t">Преотдаване</span>{% if lease_nav.count %} <span class="badge">{{ lease_nav.count }}</span>{% endif %}</a>
+      {% endif %}
+      <a href="{{ url_for('reports_page') }}" data-help="nav-reports" class="{{ 'on' if ep == 'reports_page' }}"
+         title="{{ layout_help['nav-reports'] }}">{{ icon('report') }}<span class="nav-t">Рапорти</span></a>
+      {% if insurance_enabled %}
+      <a href="{{ url_for('insurance') }}" data-help="nav-insurance" class="{{ 'on' if ep.startswith('insurance') }}"
+         title="{{ layout_help['nav-insurance'] }}">{{ icon('shield') }}<span class="nav-t">Застраховки</span></a>
+      {% endif %}
+    </div>
+    <div class="nav-g">
+      <span class="nav-h">Бази</span>
+      <a href="{{ url_for('candidates') }}" data-help="nav-candidates" class="{{ 'on' if ep.startswith('candidate') }}"
+         title="{{ layout_help['nav-candidates'] }}">{{ icon('users') }}<span class="nav-t">База Работници</span></a>
+      <a href="{{ url_for('employers') }}" data-help="nav-employers" class="{{ 'on' if ep.startswith('employer') or ep == 'position' }}"
+         title="{{ layout_help['nav-employers'] }}">{{ icon('building') }}<span class="nav-t">База Работодатели</span></a>
+      <a href="{{ url_for('cases') }}" data-help="nav-cases" class="{{ 'on' if ep.startswith('case') and ep != 'case_types' }}"
+         title="{{ layout_help['nav-cases'] }}">{{ icon('case') }}<span class="nav-t">Случаи</span></a>
+    </div>
+    <div class="nav-g">
+      <span class="nav-h">Документи</span>
+      <a href="{{ url_for('templates') }}" data-help="nav-templates" class="{{ 'on' if ep.startswith('template') or ep == 'placeholders' }}"
+         title="{{ layout_help['nav-templates'] }}">{{ icon('file') }}<span class="nav-t">Бланки</span></a>
+    </div>
+    <details class="nav-g nav-set"{{ ' open' if in_settings }}>
+      <summary class="nav-h" data-help="nav-settings" title="{{ layout_help['nav-settings'] }}">{{ icon('sliders') }}<span class="nav-t">Настройки</span></summary>
+      <a href="{{ url_for('agency') }}" data-help="nav-agency" class="minor {{ 'on' if ep == 'agency' }}"
+         title="{{ layout_help['nav-agency'] }}">{{ icon('badge') }}<span class="nav-t">Консултант</span></a>
+      <a href="{{ url_for('case_types') }}" data-help="nav-case-types" class="minor {{ 'on' if ep == 'case_types' }}"
+         title="{{ layout_help['nav-case-types'] }}">{{ icon('tag') }}<span class="nav-t">Видове случаи</span></a>
+      <a href="{{ url_for('countries') }}" data-help="nav-countries" class="minor {{ 'on' if ep == 'countries' }}"
+         title="{{ layout_help['nav-countries'] }}">{{ icon('globe') }}<span class="nav-t">Държави</span></a>
+      <a href="{{ url_for('import_page') }}" data-help="nav-import" class="minor {{ 'on' if ep == 'import_page' }}"
+         title="{{ layout_help['nav-import'] }}">{{ icon('upload') }}<span class="nav-t">Импорт</span></a>
+      {% if current_user.is_super %}
+      <a href="{{ url_for('users') }}" data-help="nav-users" class="minor {{ 'on' if ep == 'users' }}"
+         title="{{ layout_help['nav-users'] }}">{{ icon('key') }}<span class="nav-t">Потребители</span></a>
+      <a href="{{ url_for('mail_settings') }}" data-help="nav-mail" class="minor {{ 'on' if ep == 'mail_settings' }}"
+         title="{{ layout_help['nav-mail'] }}">{{ icon('mail') }}<span class="nav-t">Имейл рапорти</span></a>
+      <a href="{{ url_for('history') }}" data-help="nav-history" class="minor {{ 'on' if ep == 'history' }}"
+         title="{{ layout_help['nav-history'] }}">{{ icon('history') }}<span class="nav-t">История на промените</span></a>
+      {% endif %}
+    </details>
   </nav>
+  <div class="rail-foot">
+    <button type="button" class="rail-btn js-only" id="rail-fold" data-help="nav-fold" aria-pressed="false"
+            title="{{ layout_help['nav-fold'] }}">{{ icon('rail') }}<span class="nav-t">Сгъни менюто</span></button>
+    <button type="button" class="rail-btn js-only" id="theme-toggle" data-help="theme" aria-pressed="false"
+            title="{{ layout_help['theme'] }}">{{ icon('moon') }}<span class="nav-t">Тъмен вид</span></button>
+  </div>
   <div class="who">
     <span title="Влезли сте като този потребител">{{ current_user.full_name or current_user.username }}{% if current_user.is_super %} · супер юзър{% endif %}</span>
     <a href="{{ url_for('account') }}" data-help="account" title="Смяна на собствената ви парола">парола</a>
@@ -82,6 +112,22 @@
   </div>
   {% endif %}
 </header>
+<div class="topbar">
+  {% if current_user %}
+  {# without shell.js this is a plain search in База Работници (GET ?q=); with it, typing or Enter opens the palette #}
+  <form id="top-search" class="topsearch" method="get" action="{{ url_for('candidates') }}" role="search"
+        data-src-workers="{{ url_for('candidates') }}" data-src-employers="{{ url_for('employers') }}" data-src-cases="{{ url_for('cases') }}"
+        data-new-worker="{{ url_for('candidate') }}" data-new-employer="{{ url_for('employer') }}" data-new-case="{{ url_for('case_edit') }}">
+    {{ icon('search') }}
+    <input type="search" name="q" autocomplete="off" placeholder="Търсене: работник, работодател, случай, страница" aria-label="Търсене"
+           data-help="top-search" title="{{ layout_help['top-search'] }}">
+    <kbd class="search-k js-only" aria-hidden="true"></kbd>
+  </form>
+  {% endif %}
+  <div class="top-act">
+    <button type="button" class="help-btn" id="help-open" data-help="help" aria-label="Помощ" aria-expanded="false" title="За какво е тази страница и какво прави всеки бутон и поле. Разходка стъпка по стъпка и търсене"><span class="help-q" aria-hidden="true">?</span>Помощ</button>
+  </div>
+</div>
 <main>
   {% with msgs = get_flashed_messages(with_categories=true) %}
     {% for cat, m in msgs %}<div class="flash {{ cat }}" role="status">{{ m }}</div>{% endfor %}
@@ -89,9 +135,11 @@
   {% block body %}{% endblock %}
 </main>
 <script src="{{ url_for('static', filename='selectfilter.js') }}"></script>
+<script src="{{ url_for('static', filename='notice.js') }}"></script>
 {% block scripts %}{% endblock %}
 <script id="help-data" type="application/json">{{ help_data|tojson }}</script>
 <script src="{{ url_for('static', filename='help.js') }}"></script>
+<script src="{{ url_for('static', filename='shell.js') }}"></script>
 <script>
 (function () {
   var hdr = document.querySelector('header.top');

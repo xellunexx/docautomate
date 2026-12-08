@@ -2,24 +2,26 @@
 {% block title %}Избор{% endblock %}
 {% block apps %}{# the page itself is the choice between the programs #}{% endblock %}
 {% block body %}
+{# each card: the program's logo file static/brand/<key>.svg when there is one, else its letters #}
+{% macro mark(key, letters, cls='') %}{% set logo = brand_logo(key) %}{% if logo %}<img class="portal-logo" src="{{ url_for('static', filename=logo) }}" alt="" width="48" height="48">{% else %}<span class="portal-mark{{ ' ' ~ cls if cls }}" aria-hidden="true">{{ letters }}</span>{% endif %}{% endmacro %}
 <section class="portal{{ ' wide' if stafconsult_enabled }}">
   <h1>Къде отивате?</h1>
   <div class="portal-cards{{ ' three' if stafconsult_enabled }}">
     <a class="portal-card{{ ' on' if current == 'docautomate' }}" href="/portal/go/docautomate" title="Отваря Docautomate и го помни на това устройство">
-      <span class="portal-mark" aria-hidden="true">D</span>
+      {{ mark('docautomate', 'D') }}
       <b>Docautomate</b>
       <span>{% if stafconsult_enabled %}Стаф Консултинг: работници, работодатели, документи за разрешения и визи, справки и статуси.{% else %}Работници, работодатели, документи за разрешения и визи, справки и статуси.{% endif %}</span>
     </a>
     {% if stafconsult_enabled %}
     <a class="portal-card{{ ' on' if current == 'stafconsult' }}{{ ' off' if not stafconsult_ok }}" href="/portal/go/stafconsult" title="Отваря Docautomate – Стаф Мениджмънт (отделна база, независима от Стаф Консултинг) и го помни на това устройство">
-      <span class="portal-mark sc" aria-hidden="true">СМ</span>
+      {{ mark('stafconsult', 'СМ', 'sc') }}
       <b>Docautomate – Стаф Мениджмънт</b>
       <span>Отделна база (Стаф Мениджмънт): работници, работодатели, апостил, случаи и документи.</span>
       {% if not stafconsult_ok %}<em>Стаф Мениджмънт не отговаря в момента. Опитайте след минута.</em>{% endif %}
     </a>
     {% endif %}
     <a class="portal-card{{ ' on' if current == 'synchro' }}{{ ' off' if not synchro_ok }}" href="/portal/go/synchro" title="Отваря Synchro и го помни на това устройство">
-      <span class="portal-mark s" aria-hidden="true">S</span>
+      {{ mark('synchro', 'S', 's') }}
       <b>Synchro</b>
       <span>Офисът: заявки от работодатели, договори, счетоводство, съобщения, задачи, линеен календар.</span>
       {% if not synchro_ok %}<em>Synchro не отговаря в момента. Опитайте след минута.</em>{% endif %}

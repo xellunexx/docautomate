@@ -374,3 +374,38 @@ def test_employer_portal_prefix_crosses_to_staff_management_with_only_its_cookie
     # without a Staff Management instance configured, /naem is just an unknown page here
     monkeypatch.delenv("STAFCONSULT_URL")
     assert app.test_client().get("/naem/l/abc").status_code == 404
+
+
+def test_program_logo_is_the_brand_file_named_by_its_portal_key(app, tmp_path, monkeypatch):
+    """A program shows static/brand/<portal key>.svg in the sidebar and as the browser-tab icon when that file
+    exists; without one it keeps its letter mark (DOCAUTOMATE_APP_MARK). The /portal cards use the same files."""
+    import xml.etree.ElementTree as ET
+    from pathlib import Path
+    from docautomate.app import create_app
+
+    brand = Path(app.static_folder) / "brand"
+    assert ET.parse(brand / "stafconsult.svg").getroot().tag == "{http://www.w3.org/2000/svg}svg"
+    assert not (brand / "docautomate.svg").exists() and not (brand / "synchro.svg").exists()
+
+    # Docautomate has no logo file: the letter tile as before, no tab icon
+    html = app.test_client().get("/setup").get_data(as_text=True)
+    assert '<span class="brand-mark" aria-hidden="true">D</span>' in html
+    assert "brand-logo" not in html and 'rel="icon"' not in html
+
+    # The chooser: Стаф Мениджмънт's card shows its logo; Docautomate and Synchro keep their letters
+    monkeypatch.setenv("STAFCONSULT_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("SYNCHRO_URL", "http://127.0.0.1:9")
+    page = app.test_client().get("/portal", headers=TUNNEL).get_data(as_text=True)
+    assert '<img class="portal-logo" src="/static/brand/stafconsult.svg" alt="" width="48" height="48">' in page
+    assert ">СМ</span>" not in page
+    assert '<span class="portal-mark" aria-hidden="true">D</span>' in page
+    assert '<span class="portal-mark s" aria-hidden="true">S</span>' in page
+
+    # Стаф Мениджмънт's own program: the logo in the sidebar and on the tab, no letters
+    monkeypatch.setenv("DOCAUTOMATE_PORTAL_KEY", "stafconsult")
+    monkeypatch.setenv("DOCAUTOMATE_APP_MARK", "СМ")
+    app2 = create_app(data_dir=tmp_path / "data-stafconsult", testing=True)
+    html2 = app2.test_client().get("/setup").get_data(as_text=True)
+    assert '<img class="brand-logo" src="/static/brand/stafconsult.svg" alt="" width="32" height="32">' in html2
+    assert '<link rel="icon" type="image/svg+xml" href="/static/brand/stafconsult.svg">' in html2
+    assert "brand-mark" not in html2 and ">СМ</span>" not in html2
