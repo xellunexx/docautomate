@@ -3,9 +3,11 @@
 {% block body %}
 {% include '_lease_nav.html' %}
 <p class="crumbs"><a href="{{ url_for('lease_admin.client', eid=row.employer_id) }}">{{ row.employer }}</a> / <a href="{{ url_for('lease_admin.contract', cid=row.contract_id) }}">договор № {{ row.contract_number }}</a> /</p>
-<div class="page-head"><div><h1>{{ 'Линк за преглед' if row.is_preview else 'Линк' }} …{{ row.token_tail }}</h1>
-  <p>{% if usable %}<span class="tag ok">работи{% if row.is_preview %} до {{ row.valid_until|bgdate }}{% endif %}</span>{% elif not row.active %}<span class="tag warn">спрян</span>{% elif row.is_preview %}<span class="tag warn">не работи: договорът вече не е чернова или срокът е минал</span>{% else %}<span class="tag warn">не работи: договорът не е подписан или срокът е минал</span>{% endif %}
-  {% if row.email_confirmed_at %}<span class="muted small">имейлът е потвърден на {{ row.email_confirmed_at[:10]|bgdate }}</span>{% endif %}</p></div>
+<div class="page-head">
+  <div>
+    <h1>{{ 'Линк за преглед' if row.is_preview else 'Личен линк' }} <span class="lk-title-tail mono">…{{ row.token_tail }}</span></h1>
+    <p class="lk-sub">{{ row.employer }} · договор № {{ row.contract_number }} · създаден {{ row.created_at[:10]|bgdate }}{% if row.created_by %} от {{ row.created_by }}{% endif %}</p>
+  </div>
   <div class="actions">
     {% if row.active %}<form method="post" action="{{ url_for('lease_admin.link_action', lid=row.id, action='suspend') }}" class="inline" onsubmit="return confirm('Да спра ли линка? Работодателят веднага губи достъп.')">
       <button class="btn danger" data-help="link-suspend" title="Спира линка веднага и прекратява всички отворени сесии. Може да се пусне пак">Спри</button></form>
@@ -15,26 +17,87 @@
       <button class="btn" data-help="link-renew" title="Прави нов линк на мястото на този; старият спира веднага, отворените сесии се прекратяват">Поднови</button></form>
   </div>
 </div>
-{% if codes %}<div class="flash warn">Кодове за вход, които чакат да ги кажете на работодателя: {% for c in codes %}<strong class="mono">{{ c.code_plain }}</strong> (до {{ c.expires_at[11:16] }}){{ ', ' if not loop.last }}{% endfor %}</div>{% endif %}
+
+<div class="lk-facts">
+  <div class="lk-fact"><span class="lk-fact-label">Състояние</span><span class="lk-state {{ state[0] }}">{{ state[1] }}</span>
+    <span class="lk-fact-note">{% if state[0] == 'ok' %}Работодателят може да влезе.{% elif state[0] == 'off' %}Спрян от вас: „Пусни отново“ го връща.{% elif row.is_preview %}Работи само докато договорът е „Чернова“ и до датата.{% else %}Работи само докато договорът е „Подписан“ и до датата.{% endif %}</span></div>
+  <div class="lk-fact"><span class="lk-fact-label">Вижда сега</span><b class="lk-fact-num">{{ reach[1] }}</b>
+    <span class="lk-fact-note">{{ reach[1]|count_word('работник', 'работници') }} · {{ reach[0] }}</span></div>
+  <div class="lk-fact"><span class="lk-fact-label">Валиден до</span><b class="lk-fact-val">{{ row.valid_until|bgdate if row.valid_until else 'без срок' }}</b>
+    <span class="lk-fact-note">{% if last_day %}най-късно {{ last_day.strftime('%d.%m.%Y') }}{% else %}сменя се долу, в „Достъп“{% endif %}</span></div>
+  <div class="lk-fact"><span class="lk-fact-label">Потвърдени устройства</span><b class="lk-fact-num">{{ sessions|length }}</b>
+    <span class="lk-fact-note">{% if row.email_confirmed_at %}имейлът е потвърден на {{ row.email_confirmed_at[:10]|bgdate }}{% else %}имейлът още не е потвърден{% endif %}</span></div>
+</div>
+
+{% if codes %}<div class="lk-code" role="status">
+  <div><span class="lk-fact-label">{{ 'Код за вход чака' if codes|length == 1 else 'Кодове за вход чакат' }}</span>
+    <p>Кажете го на работодателя по телефона: кодът не е отишъл по имейл.</p></div>
+  <div class="lk-code-list">{% for c in codes %}<span><strong class="lk-code-value mono">{{ c.code_plain }}</strong><small>важи до {{ c.expires_at[11:16] }}</small></span>{% endfor %}</div>
+</div>{% endif %}
 {% if errors %}<div class="flash error">{% for x in errors %}{{ x }}<br>{% endfor %}</div>{% endif %}
-{% if row.is_preview %}<p class="help">Линк за преглед: фирмата вижда само работниците ({{ 'пълна карта' if preview_full else 'кратка карта' }}), без резервации, до датата в „Валиден до“. Спира сам, когато договорът стане „Подписан“ или „Прекратен“.</p>{% endif %}
-<form method="post" class="panel">
-  <h2>Кои работници вижда (сега: {{ nvisible }})</h2>
+{% if row.is_preview %}<p class="flash ok">Линк за преглед: фирмата вижда само работниците ({{ 'пълна карта' if preview_full else 'кратка карта' }}), без резервации, до датата в „Валиден до“. Спира сам, когато договорът стане „Подписан“ или „Прекратен“.</p>{% endif %}
+
+<form method="post" class="panel lk-form">
+  <h2>Кои работници вижда</h2>
   <p class="help">Неактивните и скритите от портала работници не се виждат никога.</p>
-  <label class="check"><input type="radio" name="visibility" value="all" {{ 'checked' if row.visibility == 'all' }} data-help="vis-all" title="Всички активни работници"> Всички работници</label>
-  <label class="check"><input type="radio" name="visibility" value="professions" {{ 'checked' if row.visibility == 'professions' }} data-help="vis-professions" title="Само работниците с отметнатите професии"> Само избрани професии</label>
-  <div class="pick-list">{% for p in professions %}<label class="check"><input type="checkbox" name="profession" value="{{ p }}" {{ 'checked' if p in profs }} data-help="vis-profession" title="Професия, която този линк вижда"> {{ p }}</label>{% endfor %}</div>
-  <label class="check"><input type="radio" name="visibility" value="picked" {{ 'checked' if row.visibility == 'picked' }} data-help="vis-picked" title="Само отметнатите работници"> Само ръчно избрани</label>
-  <div class="pick-list">{% for st in workers %}<label class="check"><input type="checkbox" name="worker" value="{{ st.w.id }}" {{ 'checked' if st.w.id in picked }} data-help="vis-worker" title="Работник, когото този линк вижда"> {{ st.w.name_lat or st.w.name_cyr }} <span class="muted small">· {{ st.profession or '—' }} · {{ st.status.label }}</span></label>{% endfor %}</div>
-  <div class="grid-form">
-    <div class="field"><label for="l-email">Имейл за кода</label><input id="l-email" name="contact_email" type="email" value="{{ row.contact_email or '' }}" data-help="link-email"></div>
-    <div class="field"><label for="l-until">Валиден до{% if last_day %} (най-късно {{ last_day.strftime('%d.%m.%Y') }}){% endif %}</label><input id="l-until" name="valid_until" value="{{ row.valid_until|bgdate }}" placeholder="дд.мм.гггг" data-help="link-until"{% if last_day %} required{% endif %}></div>
+  <div class="lk-choices" role="radiogroup" aria-label="Кои работници вижда">
+    <label class="lk-choice"><input type="radio" name="visibility" value="all" {{ 'checked' if row.visibility == 'all' }} data-help="vis-all" title="Всички активни работници">
+      <span><strong>Всички работници</strong><small>Всеки активен работник, видим в портала.</small></span></label>
+    <label class="lk-choice"><input type="radio" name="visibility" value="professions" {{ 'checked' if row.visibility == 'professions' }} data-help="vis-professions" title="Само работниците с отметнатите професии">
+      <span><strong>Само избрани професии</strong><small>Например само готвачи и камериерки.</small></span></label>
+    <label class="lk-choice"><input type="radio" name="visibility" value="picked" {{ 'checked' if row.visibility == 'picked' }} data-help="vis-picked" title="Само отметнатите работници">
+      <span><strong>Само ръчно избрани</strong><small>Точно работниците, които отметнете.</small></span></label>
   </div>
-  <div class="form-actions"><button class="btn primary" data-help="save-link" title="Записва кои работници вижда линкът, имейла и срока">Запиши</button></div>
+  <div class="lk-pick lk-for-professions">
+    <h3>Професии</h3>
+    {% if professions %}<div class="lk-chips">{% for p in professions %}<label class="lk-chip"><input type="checkbox" name="profession" value="{{ p }}" {{ 'checked' if p in profs }} data-help="vis-profession" title="Професия, която този линк вижда"><span>{{ p }}</span></label>{% endfor %}</div>
+    {% else %}<p class="muted">Още няма работник с професия в профила за портала.</p>{% endif %}
+  </div>
+  <div class="lk-pick lk-for-picked">
+    <div class="lk-pick-head"><h3>Работници</h3>
+      <input type="search" class="lk-search" placeholder="Търсене по име или професия" data-help="vis-search" title="Показва само работниците, които съвпадат; отметнатите остават отметнати" aria-label="Търсене на работник">
+      <span class="lk-picked-count" aria-live="polite">избрани: {{ picked|length }}</span></div>
+    <div class="lk-workers">{% for st in workers %}{% set nm = st.w.name_lat or st.w.name_cyr %}<label class="lk-worker" data-q="{{ (nm ~ ' ' ~ (st.profession or ''))|lower }}"><input type="checkbox" name="worker" value="{{ st.w.id }}" {{ 'checked' if st.w.id in picked }} data-help="vis-worker" title="Работник, когото този линк вижда"><span class="lk-w-name">{{ nm }}</span><span class="lk-w-meta">{{ st.profession or '—' }} · {{ st.status.label }}</span></label>{% endfor %}</div>
+    <p class="lk-no-hit muted" hidden>Няма работник, който да съвпада с търсенето.</p>
+  </div>
+
+  <h2 class="lk-gap">Достъп</h2>
+  <div class="grid-form">
+    <div class="field"><label for="l-email">Имейл за кода</label><input id="l-email" name="contact_email" type="email" value="{{ row.contact_email or '' }}" data-help="link-email">
+      <p class="help">Тук отива еднократният код за вход. Празно – кодът се показва на вас, за да го кажете. Смяната затваря отворените сесии.</p></div>
+    <div class="field"><label for="l-until">Валиден до{% if last_day %} (най-късно {{ last_day.strftime('%d.%m.%Y') }}){% endif %}</label><input id="l-until" name="valid_until" value="{{ row.valid_until|bgdate }}" placeholder="дд.мм.гггг" data-help="link-until"{% if last_day %} required{% endif %}>
+      <p class="help">{% if last_day %}Задължително за линк за преглед.{% else %}След тази дата линкът спира сам. Празно – без срок.{% endif %}</p></div>
+  </div>
+  <div class="form-actions lk-save"><button class="btn primary" data-help="save-link" title="Записва кои работници вижда линкът, имейла и срока">Запиши</button><span class="muted small">Работодателят вижда промяната веднага.</span></div>
 </form>
+
 <section class="panel">
-  <h2>Потвърдени устройства ({{ sessions|length }})</h2>
-  {% if sessions %}<ul>{% for s in sessions %}<li>потвърдено {{ s.verified_at|bgdate }} {{ s.verified_at[11:16] }}, последно {{ (s.last_seen or s.verified_at)|bgdate }}, адрес {{ s.ip or '—' }}</li>{% endfor %}</ul>
-  {% else %}<p class="muted">Няма.</p>{% endif %}
+  <h2>Потвърдени устройства</h2>
+  {% if sessions %}<div class="lk-table-wrap"><table class="list"><thead><tr><th>Потвърдено</th><th>Последно влизане</th><th>Адрес</th></tr></thead><tbody>
+    {% for s in sessions %}<tr><td>{{ s.verified_at|bgdate }} {{ s.verified_at[11:16] }}</td><td>{{ (s.last_seen or s.verified_at)|bgdate }} {{ (s.last_seen or s.verified_at)[11:16] }}</td><td class="mono">{{ s.ip or '—' }}</td></tr>{% endfor %}
+  </tbody></table></div>
+  {% else %}<p class="muted">Още няма. Устройство се появява тук, след като работодателят въведе кода.</p>{% endif %}
 </section>
+<script>
+  // the worker list under „Само ръчно избрани“: search by name or profession, and the count of the ticked ones
+  (function () {
+    var box = document.querySelector('.lk-workers');
+    if (!box) return;
+    var q = document.querySelector('.lk-search'), count = document.querySelector('.lk-picked-count'),
+        none = document.querySelector('.lk-no-hit');
+    box.addEventListener('change', function () {
+      count.textContent = 'избрани: ' + box.querySelectorAll('input:checked').length;
+    });
+    q.addEventListener('input', function () {
+      var t = q.value.trim().toLowerCase(), shown = 0;
+      box.querySelectorAll('.lk-worker').forEach(function (w) {
+        var hit = !t || w.getAttribute('data-q').indexOf(t) >= 0;
+        w.hidden = !hit;
+        if (hit) shown++;
+      });
+      none.hidden = shown > 0;
+    });
+    q.addEventListener('keydown', function (e) { if (e.key === 'Enter') e.preventDefault(); });  // not a save
+  })();
+</script>
 {% endblock %}

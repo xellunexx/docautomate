@@ -51,16 +51,20 @@
   {% if files|length > 1 %}<h3>По-стари версии</h3>
   <ul>{% for x in files[1:] %}<li><a href="{{ url_for('lease_admin.contract_file', cid=row.id, fid=x.id) }}" target="_blank" rel="noopener" data-help="k-file-old" title="Отваря тази версия в нов раздел">{{ x.original_name }}</a> — качен {{ x.uploaded_at[:10]|bgdate }}{% if x.uploaded_by %} от {{ x.uploaded_by }}{% endif %}</li>{% endfor %}</ul>{% endif %}
 </section>
-<section class="panel">
-  <div class="section-head"><h2>Линкове към портала</h2>
+<section class="panel lk-panel">
+  <div class="section-head">
+    <div class="lk-head-text"><h2>Линкове към портала</h2>
+      {% if row.status == 'signed' %}<p class="help">Личният линк води работодателя в портала: свободните работници, резервации, часове и фактури. Работи, докато договорът е „Подписан“.</p>
+      {% elif row.status == 'draft' %}<p class="help">Пълен линк се прави, когато договорът е „Подписан“. Дотогава „Линк за преглед“ показва на фирмата работниците до дата, без резервации; ставките тук се виждат като цена по оферта.</p>
+      {% else %}<p class="help">Линк се прави, когато договорът е „Подписан“. Договорът е прекратен: линковете му не работят.</p>{% endif %}</div>
     {% if row.status == 'signed' %}<form method="post" action="{{ url_for('lease_admin.link_new', cid=row.id) }}" class="inline">
       <button class="btn primary" data-help="make-link" title="Прави нов личен линк за работодателя, показва го веднъж и го праща по имейл, ако има настроена поща">Генерирай линк</button></form>
     {% elif row.status == 'draft' %}<form method="post" action="{{ url_for('lease_admin.link_new', cid=row.id) }}" class="inline"><input type="hidden" name="kind" value="preview">
       <button class="btn" data-help="make-preview-link" title="Линк за бъдещ клиент: вижда работниците до дата, без резервации; показва се веднъж и отива по имейл, ако има поща">Линк за преглед</button></form>{% endif %}
   </div>
-  {% if row.status == 'draft' %}<p class="muted">Пълен линк се прави, когато договорът е „Подписан“. Дотогава „Линк за преглед“ показва на фирмата работниците до дата, без резервации; ставките тук се виждат като цена по оферта.</p>
-  {% elif row.status != 'signed' %}<p class="muted">Линк се прави, когато договорът е „Подписан“.</p>{% endif %}
-  {% if links %}<ul>{% for l in links %}<li><a href="{{ url_for('lease_admin.link', lid=l.id) }}">{{ 'линк за преглед' if l.is_preview else 'линк' }} …{{ l.token_tail }}</a> — {{ 'активен' if l.active else 'спрян' }}{% if l.is_preview and l.valid_until %} до {{ l.valid_until|bgdate }}{% endif %}, създаден {{ l.created_at[:10]|bgdate }}</li>{% endfor %}</ul>{% endif %}
+  {% if delivery and row.status in ('signed', 'draft') %}<p class="lk-delivery {{ delivery[0] }}">{{ delivery[1] }}</p>{% endif %}
+  {% if link_rows %}{% with show_contract=false %}{% include 'lease_links_list.html' %}{% endwith %}
+  {% else %}<p class="lk-empty">Още няма линк по този договор.</p>{% endif %}
 </section>
 {% endif %}
 {% endblock %}

@@ -572,3 +572,91 @@ show 0 for a prospect with a working preview; it now counts with `link_usable` a
 expired full link is no longer counted). Existing test changed: `tests/test_lease_portal.py::settings_form` (the helper that posts every setting of the settings page) gained the four new settings; without them the page refuses the form, as it refuses any missing number setting. Four deliberate
 breaks (the gate, the short card, the stop on signing, the button's help) were each caught by their test. Lease
 files 156 passed, 0 failed (16 files; test_help.py 5 passed); full suite 537 passed, 0 failed, 3 skipped in 32:22 (before: 528; +9 = tests/test_lease_preview.py). Demo over the link: a new invented firm Хотел Гама ЕООД, a draft „Оферта 12/2026“ with rates 12.50 / 12.00 / 11.50; „Линк за преглед“ until 19.12.2026; after the code the menu is only „Работници“, the header says „Преглед до 19.12.2026“, 4 cards with short names and ages, 0 reserve buttons; the worker page shows the status and „Цена по оферта 12,50 евро/час без ДДС“, no photo, CV or video; reservations, invoices, the photo and a reserve POST answer 403; the client page says „преглед до 19.12.2026“; the client list says „0 + 1 за преглед“.
+
+## 11. The link generator, redesigned (2026-12-11)
+
+The operator: „staff mngmt leasing module link generator brought to perfection. clean smooth, modern, adapted to
+the rest of the design … designed, executed, verified … in a single sweep … one [test run] after all design changes“.
+Greenlit as one sweep: this section is the design, built right after it.
+
+### 11.1 What is there now (read at `b30a6d5` + the live branch's LFX1 fixes, seen on the demo)
+
+| Page | Today |
+|---|---|
+| contract → „Линкове към портала“ | a button and a bullet list „линк …tail — активен, създаден …“; „активен“ only means `active=1`: a link whose contract is no longer signed, or whose date has passed, still says „активен“ |
+| new link (shown once) | a plain read-only field; the staff member selects and copies by hand; three loose notes about the mail |
+| link settings | three radio lines wrapping into each other; both pick lists always open (professions and all workers), no search; the state as a small tag; facts (who sees, until, e-mail, devices) scattered |
+| client → „Линкове към портала“ | a table with its own copy of the state wording |
+
+The illness: the link's state is worded in three templates by three copies of the rule (`link_usable` exists, the
+wording does not), and the generator gives no help with the one thing it is for: getting the link to the employer.
+
+### 11.2 Design
+
+1. **One state, one wording.** `lease_portal.link_state(row, today)` → `(tone, text)`, built on `link_usable`:
+   „Работи“ / „Работи до dd.mm.yyyy“ (tone ok), „Изтекъл: важеше до dd.mm.yyyy“, „Не работи: договорът е „…““,
+   „Не работи: няма дата „Валиден до““ (a preview without a date) (warn),
+   „Спрян“ (off). Tone ok exactly when `link_usable` is true. Every link page and list uses it.
+2. **One list of links** (`lease_links_list.html`, used by the contract and the client page): per link the kind
+   („Пълен“ / „Преглед“), `…tail`, the state pill, who it sees now (all / the professions / hand-picked, with
+   the count), the e-mail for the code (confirmed or not), the date made, and „Настройки“. Five columns: the
+   contract (client page) and the date made sit under the link, so the table fits the page without scrolling.
+3. **Before generating, say where it goes.** Under the button: „Ще го изпратим на x@y“, or that the client has no
+   e-mail for the portal / the mail is not set up, so the link will be shown to copy.
+4. **The new link, shown once, as a hand-over card:** the link in a wide field with „Копирай“ (copies, says
+   „Копирано“; without a clipboard it selects the text); the delivery line (sent to x@y / not sent and why); when
+   it was not sent and an e-mail is known, „Напиши имейл“ opens the staff member's mail program with the subject
+   and a short text holding the link; „Какво следва“ in three steps; buttons „Настройки на линка“ and „Към
+   договора“.
+5. **Link settings:** the head carries the kind, the employer and contract, and the actions; under it four fact
+   cards (state, sees now, valid until, confirmed devices); a waiting login code as its own card with the code
+   large; „Кои работници вижда“ as three choice tiles — the profession chips open only under „Само избрани
+   професии“, the worker list (with a search field and a „избрани: N“ count) only under „Само ръчно избрани“
+   (CSS `:has()`; a browser without it shows both, as today); „Достъп“ (e-mail for the code, valid until) with
+   the help line under each field; the devices as a table.
+6. **Look:** the app's own tokens (`style.css` `:root`: canvas, surface, accent, ok/warn/err, radii, shadow,
+   Golos Text); white panels, pill states with a dot, chips like the leasing tabs; no new colours. All new
+   styles in `lease.css`, prefixed `lk-`. Phone width: one column; the four fact cards two per row.
+
+Nothing changes in what a link may do, how it is stored or how the portal checks it; no new table or setting.
+
+### 11.3 Tests (new file `tests/test_lease_links_ui.py`, red before the change)
+
+- `link_state` agrees with `link_usable` for every kind × active × contract status × date, with its wording.
+- The new-link page: the link once, „Копирай“, the delivery line for sent / no e-mail / no mail set up, „Напиши
+  имейл“ carrying the subject and the link, the note on renewal.
+- The settings page: the fact cards, the three tiles, the worker search and count, a waiting code shown large.
+- The contract and the client page list the links with kind, state („Изтекъл: важеше до …“ for a full link past its date,
+  where today it says „активен“), who it sees; the contract page says where the next link will go.
+- The help sweep (`tests/test_lease_help.py`) already covers every new control.
+- Changed existing test: `tests/test_lease_preview.py` checked the client page for the old words „преглед до
+  dd.mm.yyyy“; it now checks the shared list's row (`>Преглед<` and „Работи до dd.mm.yyyy“). Same fact, new wording.
+
+### 11.4 Files
+
+`lease_portal.py` (`link_state`), `lease_admin.py` (the routes pass the states and the list rows),
+`lease_help.py`, templates `lease_link.html`, `lease_link_created.html`, `lease_contract.html`,
+`lease_client.html`, new `lease_links_list.html`, `static/lease.css`; tests as above. All in this lane's list.
+
+### 11.5 Checked in a browser (local demo, invented data, 2026-12-11)
+
+Desktop 1280 px and phone 375 px: the contract page's list and delivery line; „Генерирай линк“ → the hand-over
+card („Копирай“ put exactly the field's text on a stubbed clipboard and turned to „Копирано“; „Напиши имейл“
+carried the subject, the text and the link); link settings (tiles open only their own pick list, profession chips,
+worker search with Enter not saving, „избрани: N“, a save that changed „Вижда сега“ to „2 работници · Готвач,
+Камериерка“); a waiting login code shown large; a preview link on a draft contract; the client page's list. Found
+and fixed on the way: the client list overflowed with seven columns (now five), the link's tail broke over two
+lines, the fact cards took a whole phone screen. No page scrolls sideways at 375 px.
+
+Then under the design the server runs (`sm/kompas`, the Компас stages: new tokens, shell and dark mode), on a local
+copy of Компас with this branch's leasing files and a copy of the demo data: the pages take Компас's colours on their
+own (only tokens). Found and fixed: the client list overflowed in Компас's narrower column, so the link and action
+columns now take only the width they need (`width: 1%`), the contract and the date sit on their own lines under the
+link, and a long state wraps inside its pill. In dark mode, staff-side leasing rules with fixed colours broke: white text on the
+active tab (`--ink` turns light), light backgrounds on planned calendar cells and warning rows, white on the count
+badge. Every one now uses a token (`--surface`, `--ok-bg`, `--warn-bg`, `--on-accent` with a white fallback). The
+employer portal (`lp-…`) keeps its own fixed palette; it has no dark mode.
+
+Not ours, reported: Компас's `style.css` gives every form field a fixed white background
+(`input, select, textarea { background: #fff; color: var(--ink) }`), so in dark mode every field in the program shows
+pale text on white. The fix belongs in `style.css` on `sm/kompas`, not in `lease.css`.

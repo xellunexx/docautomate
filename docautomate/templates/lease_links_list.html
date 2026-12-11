@@ -1,0 +1,15 @@
+{# The links of a contract or of a client (docs/leasing.md §11): kind, state, who it sees, e-mail, settings; the
+   contract (client page) and the day it was made under the link. The state and the reach are worded once, in
+   lease_admin._link_rows (lease_portal.link_state). Needs link_rows; show_contract names the contract. #}
+<div class="lk-table-wrap"><table class="list lk-table">
+  <thead><tr><th>Линк</th><th>Състояние</th><th>Вижда</th><th>Имейл за кода</th><th></th></tr></thead>
+  <tbody>{% for r in link_rows %}{% set l = r.l %}
+    <tr class="lk-row">
+      <td class="lk-cell-link"><span class="lk-kind {{ 'preview' if l.is_preview else 'full' }}">{{ 'Преглед' if l.is_preview else 'Пълен' }}</span><a class="lk-tail mono" href="{{ url_for('lease_admin.link', lid=l.id) }}">…{{ l.token_tail }}</a>
+        {% if show_contract %}<span class="lk-cell-note"><a href="{{ url_for('lease_admin.contract', cid=l.contract_id) }}">договор № {{ l.contract_number }}</a></span>{% endif %}<span class="lk-cell-note">създаден {{ l.created_at[:10]|bgdate }}</span></td>
+      <td><span class="lk-state {{ r.tone }}">{{ r.state }}</span></td>
+      <td class="lk-cell-reach">{{ r.reach }}<span class="lk-cell-note">{{ r.n }} {{ r.n|count_word('работник', 'работници') }} сега</span></td>
+      <td class="lk-cell-mail">{% if l.contact_email %}{{ l.contact_email }}<span class="lk-cell-note">{{ 'потвърден с код' if l.email_confirmed_at else 'още не е потвърден' }}</span>{% else %}<span class="muted">няма – кодът се показва на вас</span>{% endif %}</td>
+      <td class="lk-row-act"><a class="btn small" href="{{ url_for('lease_admin.link', lid=l.id) }}" data-help="link-open" title="Отваря линка: кои работници вижда, срок, кодове, спиране и подновяване">Настройки</a></td>
+    </tr>{% endfor %}</tbody>
+</table></div>

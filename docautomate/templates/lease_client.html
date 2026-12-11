@@ -48,13 +48,11 @@
       <td><span class="tag {{ 'ok' if c.status == 'signed' else 'warn' if c.status == 'draft' }}">{{ statuses[c.status] }}</span></td><td>{{ c.payment_term_days or '—' }}{% if c.payment_term_days %} {{ c.payment_term_days|count_word('ден','дни') }}{% endif %}</td></tr>{% endfor %}
   </tbody></table>{% else %}<p class="muted">Няма договори.</p>{% endif %}
 </section>
-<section class="panel">
-  <h2>Линкове към портала</h2>
-  {% if links %}<table class="list"><thead><tr><th>Линк</th><th>Договор</th><th>Състояние</th><th>Имейл</th></tr></thead><tbody>
-    {% for l in links %}<tr><td><a href="{{ url_for('lease_admin.link', lid=l.id) }}">…{{ l.token_tail }}</a></td><td>№ {{ l.contract_number }}</td>
-      <td>{% if not l.active %}<span class="tag warn">спрян</span>{% elif l.is_preview %}<span class="tag {{ 'ok' if usable[l.id] else 'warn' }}">преглед до {{ l.valid_until|bgdate }}{% if not usable[l.id] %} – не работи{% endif %}</span>{% elif l.contract_status != 'signed' %}<span class="tag warn">договорът не е подписан</span>{% else %}<span class="tag ok">активен</span>{% endif %}</td>
-      <td>{{ l.contact_email or '—' }}{% if l.email_confirmed_at %} <span class="muted small">(потвърден)</span>{% endif %}</td></tr>{% endfor %}
-  </tbody></table>{% else %}<p class="muted">Няма линкове. Линк се прави от подписан договор.</p>{% endif %}
+<section class="panel lk-panel">
+  <div class="lk-head-text"><h2>Линкове към портала</h2>
+    <p class="help">Линк се прави от договора: пълен – от подписан договор, линк за преглед – от договор в „Чернова“.</p></div>
+  {% if link_rows %}{% with show_contract=true %}{% include 'lease_links_list.html' %}{% endwith %}
+  {% else %}<p class="lk-empty">Няма линкове. Линк се прави от подписан договор.</p>{% endif %}
 </section>
 <section class="panel">
   <h2>Резервации</h2>

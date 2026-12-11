@@ -123,6 +123,25 @@ def link_usable(row, today: date) -> bool:
     return active and row["contract_status"] == "signed" and (not until or until >= today.isoformat())
 
 
+def link_state(row, today: date) -> tuple[str, str]:
+    """The one wording of a link's state for every staff page (docs/leasing.md §11): (tone, text), tone "ok" exactly
+    when `link_usable` is true, "warn" when the link is on but does not work, "off" when staff stopped it."""
+    active = bool(row["link_active"] if "link_active" in row.keys() else row["active"])
+    until = row["valid_until"]
+    usable = link_usable(row, today)
+    if not active:
+        tone, text = "off", "Спрян"
+    elif usable:
+        tone, text = "ok", f"Работи до {lease_status.bg(lease_status.d(until))}" if until else "Работи"
+    elif row["contract_status"] != ("draft" if row["is_preview"] else "signed"):
+        tone, text = "warn", f"Не работи: договорът е „{dict(lease_db.CONTRACT_STATUSES)[row['contract_status']]}“"
+    elif until:
+        tone, text = "warn", f"Изтекъл: важеше до {lease_status.bg(lease_status.d(until))}"
+    else:
+        tone, text = "warn", "Не работи: няма дата „Валиден до“"
+    return tone, text
+
+
 def preview_card(db) -> str:
     """The card a prospect sees: „short“ (default) or „full“ (setting preview_card)."""
     return "full" if lease_db.setting(db, "preview_card") == "full" else "short"

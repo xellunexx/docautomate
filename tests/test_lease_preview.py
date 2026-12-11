@@ -76,7 +76,8 @@ def test_a_preview_link_is_made_only_on_a_draft_contract_and_the_full_link_only_
     assert conn.execute("SELECT count(*) FROM a3_link").fetchone()[0] == links_before + 1
     # the staff pages say which kind it is
     client = staff.get(f"/leasing/clients/{p.e}").get_data(as_text=True)
-    assert f"преглед до {lease_status.bg(TODAY + timedelta(days=14))}" in client
+    row = re.search(r'<tr class="lk-row".*?</tr>', client, re.S).group(0)        # the shared list (§11)
+    assert ">Преглед<" in row and f"Работи до {lease_status.bg(TODAY + timedelta(days=14))}" in row
     assert "Линк за преглед" in staff.get(f"/leasing/links/{p.link}").get_data(as_text=True)
     conn.close()
 

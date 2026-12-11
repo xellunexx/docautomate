@@ -11,6 +11,7 @@ import json
 import secrets
 from datetime import date, timedelta
 from pathlib import Path
+from urllib.parse import quote
 
 from flask import (Blueprint, abort, current_app, flash, g, redirect, render_template, request, send_from_directory,
                    url_for)
@@ -154,7 +155,7 @@ def client(eid):
                            labels={k: (lbl, h) for k, lbl, h in CLIENT_FIELDS},
                            contracts=contracts, links=links, reservations=reservations, names=names,
                            statuses=dict(lease_db.CONTRACT_STATUSES), today=date.today(),
-                           usable={l["id"]: lease_portal.link_usable(l, date.today()) for l in links},
+                           link_rows=_link_rows(db, links, date.today()),
                            shown_status=lease_reserve.shown_status, res_labels=lease_db.RESERVATION_STATUSES,
                            invoices=lease_pay.invoices(db, date.today(), client_id=eid), fmt=_fmt)
 
@@ -259,7 +260,8 @@ def contract(cid=None):
     professions = sorted({st.profession for st in lease_workers.states(db, date.today()).values() if st.profession})
     return render_template("lease_contract.html", e=e, row=row, values=values, rates=rates, errors=errors,
                            statuses=lease_db.CONTRACT_STATUSES, hour_types=lease_db.hour_types(db), links=links,
-                           files=files, professions=professions, today=date.today())
+                           files=files, professions=professions, today=date.today(),
+                           link_rows=_link_rows(db, links, date.today()), delivery=_delivery(db, eid) if row else None)
 
 
 def _upload_name(upload) -> str:
@@ -327,25 +329,67 @@ LINK_SQL = ("SELECT l.*, e.name AS employer, c.number AS contract_number, c.stat
             " JOIN a3_contract c ON c.id=l.contract_id LEFT JOIN a3_link_preview p ON p.link_id=l.id")
 
 
+def _link_reach(db, link, sts) -> tuple[str, int]:
+    """Who a link sees, in words, and how many workers that is today."""
+    mode, profs, _picked = lease_workers.link_rules(db, link)
+    what = (", ".join(sorted(profs)) or "избрани професии") if mode == "professions" else \
+        "избрани ръчно" if mode == "picked" else "всички работници"
+    return what, len(lease_workers.visible(db, link, sts))
+
+
+def _link_rows(db, links, today: date) -> list[dict]:
+    """The rows of `lease_links_list.html` (contract and client page): the state and the reach worded once, by
+    `lease_portal.link_state` and `_link_reach` (docs/leasing.md §11)."""
+    if not links:
+        return []
+    sts = lease_workers.states(db, today)
+    rows = []
+    for link in links:
+        tone, text = lease_portal.link_state(link, today)
+        what, n = _link_reach(db, link, sts)
+        rows.append({"l": link, "tone": tone, "state": text, "reach": what, "n": n})
+    return rows
+
+
+def _delivery(db, employer_id: int) -> tuple[str, str]:
+    """Where the next link of this client goes (said under the generate buttons, before the click): the same e-mail
+    and the same mail check that `link_new` and `_show_new_link` use."""
+    client = db.execute("SELECT contact_email FROM a3_client WHERE employer_id=?", (employer_id,)).fetchone()
+    email = (client["contact_email"] if client else "") or ""
+    if not email:
+        return "warn", "Клиентът няма имейл за портала: линкът ще се покаже, за да го пратите сами."
+    if not lease_notify.mail_ready(db):
+        return "warn", f"Пощата не е настроена: линкът ще се покаже, за да го пратите сами на {email}."
+    return "ok", f"Ще го изпратим на {email}; линкът ще се покаже и тук, за да го копирате."
+
+
+def _link_mail(link, url: str, brand: str, until: str) -> tuple[str, str, dict, str]:
+    """Subject, template, context and a plain text of the link's mail: the same words go out by mail or, when the
+    program cannot send, into the staff member's own mail program („Напиши имейл“)."""
+    ctx = {"url": url, "brand": brand, "employer": link["employer"]}
+    if link["is_preview"]:
+        text = (f"Здравейте,\n\nЕто линк за преглед на работниците на {brand}. Важи до {until}:\n{url}\n\n"
+                "Резервация се прави след подписан договор.\n")
+        return f"Линк за преглед на работниците – {brand}", "lease_mail_preview.html", {**ctx, "until": until}, text
+    text = (f"Здравейте,\n\nЕто вашия личен линк към {brand}:\n{url}\n\nПри първо отваряне на всяко устройство "
+            "потвърждавате имейла си с еднократен код.\n")
+    return f"Вашият линк към {brand}", "lease_mail_link.html", ctx, text
+
+
 def _show_new_link(link_id: int, token: str, renewed: bool):
     """The full link is shown once, right after it is made; afterwards only its last characters."""
     db = get_db()
     link = _one(LINK_SQL + " WHERE l.id=?", link_id)
     url = _link_url(token)
     until = lease_status.bg(lease_status.d(link["valid_until"])) if link["valid_until"] else ""
+    subject, template, ctx, text = _link_mail(link, url, lease_db.portal_name(db), until)
     sent = False
     if link["contact_email"]:
-        brand = lease_db.portal_name(db)
-        if link["is_preview"]:
-            sent = lease_notify.send_later(f"Линк за преглед на работниците – {brand}", "lease_mail_preview.html",
-                                           [link["contact_email"]], "lease_link", str(link_id), url=url, brand=brand,
-                                           employer=link["employer"], until=until)
-        else:
-            sent = lease_notify.send_later(f"Вашият линк към {brand}", "lease_mail_link.html",
-                                           [link["contact_email"]], "lease_link", str(link_id), url=url,
-                                           brand=brand, employer=link["employer"])
+        sent = lease_notify.send_later(subject, template, [link["contact_email"]], "lease_link", str(link_id), **ctx)
+    mailto = (f"mailto:{quote(link['contact_email'], safe='@')}?subject={quote(subject, safe='')}"
+              f"&body={quote(text, safe='')}") if link["contact_email"] and not sent else ""
     return render_template("lease_link_created.html", link=link, url=url, sent=sent, renewed=renewed,
-                           mail_ok=lease_notify.mail_ready(db), until=until)
+                           mail_ok=lease_notify.mail_ready(db), until=until, mailto=mailto)
 
 
 @bp.post("/contracts/<int:cid>/link")
@@ -464,12 +508,12 @@ def link(lid):
     codes = db.execute("SELECT * FROM a3_portal_code WHERE link_id=? AND delivery='staff' AND used_at IS NULL"
                        " AND expires_at>=datetime('now','localtime') AND attempts<? ORDER BY id DESC",
                        (lid, lease_db.int_setting(db, "code_attempts"))).fetchall()
-    visible_now = lease_workers.visible(db, row, sts) if not errors else {}
     workers = sorted((st for st in sts.values() if st.status.key != "inactive"), key=lambda s: s.w.name_lat)
     return render_template("lease_link.html", row=row, errors=errors, visibility=VISIBILITY, profs=profs,
                            picked=picked, professions=sorted({s.profession for s in sts.values() if s.profession}),
-                           workers=workers, sessions=sessions, codes=codes, nvisible=len(visible_now),
+                           workers=workers, sessions=sessions, codes=codes, reach=_link_reach(db, row, sts),
                            usable=lease_portal.link_usable(row, today), last_day=last_day,
+                           state=lease_portal.link_state(row, today),
                            preview_full=lease_portal.preview_card(db) == "full")
 
 
