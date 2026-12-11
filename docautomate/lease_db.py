@@ -550,7 +550,7 @@ def holidays(conn) -> set[date]:
 
 def portal_name(conn) -> str:
     name = setting(conn, "portal_name").strip()
-    return name or os.environ.get("DOCAUTOMATE_APP_NAME", "").strip() or "Docautomate"
+    return name or "Staff Management"
 
 
 # ---------------------------------------------------------------- money

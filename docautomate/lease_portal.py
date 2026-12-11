@@ -156,8 +156,9 @@ def _closed(status: int = 403, message: str = ""):
     return resp
 
 
-def _notice(text: str) -> None:
-    get_db().execute("UPDATE a3_portal_session SET notice=? WHERE id=?", (text, g.portal["id"]))
+def _notice(text: str, level: str = "error") -> None:
+    level = level if level in ("ok", "error") else "error"
+    get_db().execute("UPDATE a3_portal_session SET notice=? WHERE id=?", (level + "\x1f" + text, g.portal["id"]))
 
 
 def register(app) -> None:
@@ -224,9 +225,13 @@ def _portal_globals():
     if notice and request.method == "GET":
         db.execute("UPDATE a3_portal_session SET notice='' WHERE id=?", (g.portal["id"],))
         db.commit()
+    raw_notice = notice if request.method == "GET" else ""
+    level, sep, notice_text = (raw_notice or "").partition("\x1f")
+    if not sep:
+        level, notice_text = "error", raw_notice
     preview = bool(g.portal["is_preview"])
     return {"P": {"employer": g.portal["employer_name"], "contract": g.portal["contract_number"],
-                  "csrf": g.portal["csrf"], "notice": notice if request.method == "GET" else "",
+                  "csrf": g.portal["csrf"], "notice": notice_text, "notice_level": level,
                   "brand": lease_db.portal_name(db), "verified": bool(g.portal["verified_at"]),
                   "preview": preview, "until": g.portal["valid_until"] if preview else "",
                   "contact": lease_db.setting(db, "portal_contact").strip() if preview else ""}}
@@ -373,7 +378,7 @@ def _price(db, profession: str):
     return lease_db.money(rate) if rate else None
 
 
-STATUS_FILTERS = [("", "Всички"), ("free", "Свободни"), ("soon", "Свободни до {n} дни"),
+STATUS_FILTERS = [("", "Всички"), ("free", "Свободни"), ("soon", "Свободни до {n}"),
                   ("preparing", "Подготовка документи"), ("reserved", "Резервирани"), ("working", "На работа")]
 
 
@@ -421,7 +426,8 @@ def home():
     return render_template(
         "lease_portal_workers.html", cards=shown, counts=counts, professions=professions, view=view, q=q,
         f_status=f_status, f_prof=f_prof, f_by=f_by, f_rated=f_rated, soon_days=soon_days, today=today,
-        status_filters=[(k, v.format(n=soon_days)) for k, v in STATUS_FILTERS], total=len(cards),
+        status_filters=[(k, v.format(n=lease_ops.count_phrase(soon_days, "ден", "дни")))
+                        for k, v in STATUS_FILTERS], total=len(cards),
         hold_days=lease_db.int_setting(db, "hold_working_days"), durations=lease_reserve.DURATIONS,
         duration_label=lease_reserve.duration_label, active="workers", start=today + timedelta(days=1))
 
@@ -501,7 +507,7 @@ def reserve():
         db.commit()
         return redirect(back)
     work_from, work_to = _hhmm(request.form.get("work_from", "")), _hhmm(request.form.get("work_to", ""))
-    if work_from is None or work_to is None or (work_from and work_from == work_to):
+    if work_from is None or work_to is None or bool(work_from) != bool(work_to) or (work_from and work_from == work_to):
         _notice("Работното време трябва да е във вида чч:мм, например 07:00 и 15:00.")
         db.commit()
         return redirect(back)
@@ -525,7 +531,7 @@ def reserve():
         _mail_staff(db, created)
     for wid, reason in refused.items():
         parts.append(f"{names.get(wid, 'Работникът')} {reason}.")
-    _notice(" ".join(parts))
+    _notice(" ".join(parts), "ok" if created and not refused else "error")
     db.commit()
     return redirect(url_for(".reservations") if created else back)
 
@@ -592,7 +598,7 @@ def cancel(rid):
     err = lease_reserve.cancel(db, rid, employer_id=g.portal["employer_id"], today=date.today(), who=who())
     if err == "няма такава резервация":
         abort(404)
-    _notice("Резервацията е отменена." if not err else err[:1].upper() + err[1:] + ".")
+    _notice("Резервацията е отменена." if not err else err[:1].upper() + err[1:] + ".", "ok" if not err else "error")
     db.commit()
     return redirect(url_for(".reservations"))
 
@@ -656,7 +662,7 @@ def extend(aid):
             _notice(err[:1].upper() + err[1:] + ".")
         else:
             _notice(f"Заявката за удължаване на {a['name']} до {lease_status.bg(new_end)} е изпратена. "
-                    f"{lease_db.portal_name(db)} ще я потвърди.")
+                    f"{lease_db.portal_name(db)} ще я потвърди.", "ok")
             lease_notify.send_later(
                 f"Заявка за удължаване от {g.portal['employer_name']}", "lease_mail_extension.html",
                 lease_notify.staff_recipients(db), "lease_extension", str(aid), a=a, new_end=new_end,
@@ -673,7 +679,7 @@ def rate(aid):
     a = _mine(db, aid, today)
     err = lease_ops.rate(db, aid, g.portal["employer_id"], request.form.get("stars"),
                          request.form.get("comment", ""), today, who())
-    _notice(err[:1].upper() + err[1:] + "." if err else f"Благодарим! Оценката за {a['name']} е записана.")
+    _notice(err[:1].upper() + err[1:] + "." if err else f"Благодарим! Оценката за {a['name']} е записана.", "error" if err else "ok")
     db.commit()
     return redirect(url_for(".at_us") + "#done")
 
@@ -705,7 +711,7 @@ def hours_confirm():
     db = get_db()
     kind, start = _period_args()
     err = lease_ops.confirm_period(db, g.portal["employer_id"], kind, start, date.today(), who())
-    _notice(err[:1].upper() + err[1:] + "." if err else "Часовете са потвърдени. По тях се издава фактурата.")
+    _notice(err[:1].upper() + err[1:] + "." if err else "Часовете са потвърдени. По тях се издава фактурата.", "error" if err else "ok")
     db.commit()
     return redirect(url_for(".hours", m=start.strftime("%Y-%m")))
 
@@ -722,7 +728,7 @@ def hours_dispute():
             lease_notify.staff_recipients(db), "lease_dispute", f"{kind}:{start.isoformat()}",
             employer=g.portal["employer_name"], period_kind=lease_ops.PERIOD_KINDS[kind],
             bounds=lease_ops.period_bounds(kind, start), note=note[:2000], base=lease_notify.base_url(db))
-    _notice(err[:1].upper() + err[1:] + "." if err else f"Изпратено. {lease_db.portal_name(db)} ще провери часовете.")
+    _notice(err[:1].upper() + err[1:] + "." if err else f"Изпратено. {lease_db.portal_name(db)} ще провери часовете.", "error" if err else "ok")
     db.commit()
     return redirect(url_for(".hours", m=start.strftime("%Y-%m")))
 
@@ -740,7 +746,7 @@ def hours_grid(aid):
         if not errors:
             n, errors = lease_ops.save_hours(db, [(a, cells)], staff=False, reason="", source="employer", who=who())
         if not errors:
-            _notice(f"Записано: {n} дни." if n else "Нищо не е променено.")
+            _notice(lease_ops.saved_days_text(n) if n else "Нищо не е променено.", "ok")
             db.commit()
             return redirect(url_for(".hours_grid", aid=aid, m=ym))
     return render_template("lease_portal_hours_grid.html", a=a, ym=ym, prev=lease_ops.shift_month(ym, -1),

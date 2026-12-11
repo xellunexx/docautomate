@@ -439,6 +439,11 @@ def add_payment(conn, iid: int, paid_on: date | None, amount_text: str, note: st
         amount = None
     if amount is None or amount <= 0:
         return "Сума: положително число, напр. 7038,00"
+    paid = sum((lease_db.money(x[0]) or 0 for x in conn.execute(
+        "SELECT amount FROM a3_payment WHERE invoice_id=?", (iid,)).fetchall()), lease_db.money("0"))
+    remaining = lease_db.money(row["gross"]) - paid
+    if amount > remaining:
+        return f"Плащането е над останалата сума: остават {lease_db.fmt_eur(remaining)} евро"
     pid = conn.execute("INSERT INTO a3_payment (invoice_id, paid_on, amount, note, created_by) VALUES (?,?,?,?,?)",
                        (iid, paid_on.isoformat(), str(amount), note.strip(), auth.username())).lastrowid
     label = (f"плащане по фактура № {row['number']}" if row["status"] == "issued"

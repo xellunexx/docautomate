@@ -7,7 +7,7 @@
   <div>
     <h1>{{ 'Работниците, които предлагаме' if P.preview else 'Свободни работници за вас' }}</h1>
     {% if P.preview %}<p class="lp-lead">Разгледайте работниците: какво работят, кога са свободни и как са ги оценили работодателите в България.</p>
-    {% else %}<p class="lp-lead">Изберете работник и го резервирайте. Резервацията държи работника за вас {{ hold_days }} работни дни, докато {{ P.brand }} я потвърди.</p>{% endif %}
+    {% else %}<p class="lp-lead">Изберете работник и го резервирайте. Резервацията държи работника за вас {{ hold_days }} {{ hold_days|count_word('работен ден','работни дни') }}, докато {{ P.brand }} я потвърди.</p>{% endif %}
   </div>
   <div class="lp-views" role="group" aria-label="Изглед">
     <a href="{{ url_for('lease_portal.home', view='a', q=q or None, status=f_status or None, prof=f_prof or None) }}" class="btn small {{ 'primary' if view == 'a' }}" data-help="view-a" title="Работниците като карти">Карти</a>
@@ -16,7 +16,7 @@
 </div>
 <div class="lp-counters">
   <div class="lp-counter"><strong>{{ counts.free }}</strong><span>свободни сега</span></div>
-  <div class="lp-counter"><strong>{{ counts.soon }}</strong><span>свободни до {{ soon_days }} дни</span></div>
+  <div class="lp-counter"><strong>{{ counts.soon }}</strong><span>свободни до {{ soon_days }} {{ soon_days|count_word('ден','дни') }}</span></div>
 </div>
 <form method="get" class="lp-card lp-filters">
   <input type="hidden" name="view" value="{{ view }}">
@@ -60,7 +60,7 @@
 <form method="post" action="{{ url_for('lease_portal.reserve') }}" class="lp-card">
   <input type="hidden" name="csrf" value="{{ P.csrf }}">
   <input type="hidden" name="back" value="{{ request.full_path }}">{% endif %}
-  <div class="table-wrap"><table class="list lp-table">
+  <div class="lp-table-wrap"><table class="list lp-table">
     <thead><tr><th></th><th>Работник</th><th>{{ 'Възраст' if P.preview else 'Дата на раждане' }}</th><th>Статус</th><th>Предишни работодатели в България</th><th>Оценка</th><th></th></tr></thead>
     <tbody>{% for c in cards %}
       <tr><td>{% if c.reservable and not P.preview %}<input type="checkbox" name="worker" value="{{ c.id }}" data-help="b-pick" title="Отметнете, за да резервирате заедно с другите отметнати" aria-label="Избери {{ c.name }}">{% endif %}</td>

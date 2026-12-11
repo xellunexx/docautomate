@@ -104,7 +104,7 @@ def test_employer_asks_for_an_extension_staff_approve_or_refuse(lapp, staff):
     p = portal(lapp, ns.ta)
     page = p.get("/naem/pri-nas").get_data(as_text=True)
     assert "Ramesh Kumar" in page and "Хотел, корпус А" in page and "08:00–16:00" in page and "остават 20 дни" in page
-    assert ">1</strong><span>приключва до 30 дни" in page
+    assert ">1</strong><span>приключващи до 30 дни" in page
     new_end = TODAY + timedelta(days=80)
     p.post(f"/naem/naznachenie/{aid}/udalzhi", data={"csrf": p.csrf, "new_end": new_end.isoformat(), "note": "сезон"})
     assert "чака потвърждение" in p.get("/naem/pri-nas").get_data(as_text=True)
@@ -282,7 +282,7 @@ def test_excel_template_round_trip_and_an_import_with_an_error_writes_nothing(la
     assert "не е на този работодател" in upload(bad)
     conn = db(lapp)
     assert conn.execute("SELECT count(*) FROM a3_hours").fetchone()[0] == 0
-    assert "Внесено от Excel: 2 дни" in upload(wb)
+    assert "Внесени са от Excel: 2 дни" in upload(wb)
     got = {(r[0], r[1]): r[2] for r in conn.execute("SELECT day, hour_type, hours FROM a3_hours")}
     assert got == {(first.isoformat(), "regular"): "8", ((first + timedelta(days=1)).isoformat(), "regular"): "7.5",
                    ((first + timedelta(days=1)).isoformat(), "overtime"): "2"}

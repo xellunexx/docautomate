@@ -38,7 +38,7 @@
 <tbody>{% for x in [p.month] + p.weeks %}
   <tr><td>{{ 'месец' if x.kind == 'month' else 'седмица' }} {{ x.start|bgdate }} – {{ x.end|bgdate }}</td><td>{{ x.label }}{% if x.row and x.status == 'disputed' %}: „{{ x.row.dispute_note }}“{% endif %}</td>
     <td>{% if x.row and x.status == 'confirmed' %}{{ x.row.confirmed_by }}, {{ x.row.confirmed_at }}{% endif %}</td>
-    <td>{% if x.row and x.status != 'open' %}<form method="post" action="{{ url_for('lease_admin.hours_reopen', pid=x.row.id) }}" class="inline"><input name="reason" placeholder="причина" required data-help="hs-reopen-reason" title="Задължително; влиза в историята"><button class="btn small" data-help="hs-reopen" title="Отключва периода (или отбелязва несъответствието като решено)">Отвори отново</button></form>{% endif %}</td></tr>
+    <td>{% if x.row and x.status != 'open' and (current_user.is_super or x.status == 'disputed') %}<form method="post" action="{{ url_for('lease_admin.hours_reopen', pid=x.row.id) }}" class="inline"><input name="reason" placeholder="причина" required data-help="hs-reopen-reason" title="Задължително; влиза в историята"><button class="btn small" data-help="hs-reopen" title="Отключва периода (или отбелязва несъответствието като решено)">Отвори отново</button></form>{% endif %}</td></tr>
 {% endfor %}</tbody></table></section>
 {% elif not clients %}<p class="panel muted">Още няма назначения от преотдаване.</p>{% endif %}
 {% endblock %}

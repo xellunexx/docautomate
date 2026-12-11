@@ -45,7 +45,7 @@
   <h2>Договори</h2>
   {% if contracts %}<table class="list"><thead><tr><th>Номер</th><th>Подписан</th><th>Статус</th><th>Срок на плащане</th></tr></thead><tbody>
     {% for c in contracts %}<tr><td><a href="{{ url_for('lease_admin.contract', cid=c.id) }}">№ {{ c.number }}</a></td><td>{{ c.signed_date|bgdate or '—' }}</td>
-      <td><span class="tag {{ 'ok' if c.status == 'signed' else 'warn' if c.status == 'draft' }}">{{ statuses[c.status] }}</span></td><td>{{ c.payment_term_days or '—' }}{% if c.payment_term_days %} дни{% endif %}</td></tr>{% endfor %}
+      <td><span class="tag {{ 'ok' if c.status == 'signed' else 'warn' if c.status == 'draft' }}">{{ statuses[c.status] }}</span></td><td>{{ c.payment_term_days or '—' }}{% if c.payment_term_days %} {{ c.payment_term_days|count_word('ден','дни') }}{% endif %}</td></tr>{% endfor %}
   </tbody></table>{% else %}<p class="muted">Няма договори.</p>{% endif %}
 </section>
 <section class="panel">

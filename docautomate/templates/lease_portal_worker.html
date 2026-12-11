@@ -39,7 +39,7 @@
       {% for h in w.previous %}
         <div class="lp-hist">
           <div class="lp-hist-h"><strong>{{ h.who }}</strong>{% if h.stars %}<span class="lp-stars">{{ '★' * h.stars }}{{ '☆' * (5 - h.stars) }} {{ h.stars }}/5</span>{% endif %}</div>
-          <p class="muted small">{{ h.position }}{{ ' · ' if h.position }}{{ h.period }}{% if h.hours %} · {{ h.hours }} отработени часа{% endif %}</p>
+          <p class="muted small">{{ h.position }}{{ ' · ' if h.position }}{{ h.period }}{% if h.hours %} · {{ h.hours }} {{ h.hours|count_word('отработен час','отработени часа') }}{% endif %}</p>
           {% if h.comment %}<p>„{{ h.comment }}“</p>{% endif %}
         </div>
       {% else %}<p class="muted">Първо назначение в България.</p>{% endfor %}
@@ -82,7 +82,7 @@
       <div class="lp-price"><span>Цена по договора</span><strong>{% if price is not none %}{{ fmt_eur(price) }} евро/час без ДДС{% else %}по договора{% endif %}</strong></div>
       <button class="btn primary lp-full" data-help="p-reserve" title="Пази работника за вас, докато резервацията бъде потвърдена">Резервирай</button>
     </form>
-    <p class="muted small">{% if w.preliminary %}Работникът още подготвя документите си. Резервацията се потвърждава като назначение от деня на пристигане.{% else %}Работникът се пази за вас {{ hold_days }} работни дни. {{ P.brand }} потвърждава резервацията и тя става назначение.{% endif %}</p>
+    <p class="muted small">{% if w.preliminary %}Работникът още подготвя документите си. Резервацията се потвърждава като назначение от деня на пристигане.{% else %}Работникът се пази за вас {{ hold_days }} {{ hold_days|count_word('работен ден','работни дни') }}. {{ P.brand }} потвърждава резервацията и тя става назначение.{% endif %}</p>
     {% else %}
     <h2>Не може да се резервира сега</h2>
     <p>{{ w.status_label }}.</p>

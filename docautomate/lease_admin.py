@@ -24,6 +24,7 @@ bp = Blueprint("lease_admin", __name__, url_prefix="/leasing")
 
 
 def register(app) -> None:
+    app.add_template_filter(lease_ops.count_word, "count_word")
     app.register_blueprint(bp)
 
     @app.context_processor
@@ -705,10 +706,12 @@ def reservation(rid):
             errors.append("Ставките трябва да са числа, напр. 3,20")
         if pay is None or bill is None:
             errors.append("Попълнете и двете ставки: на работника и за фактуриране")
+        elif pay <= 0 or bill <= 0:
+            errors.append("Ставките трябва да са по-големи от нула")
         from .lease_portal import _hhmm
         wf, wt = _hhmm(values["work_from"]), _hhmm(values["work_to"])
-        if wf is None or wt is None:
-            errors.append("Работно време: чч:мм")
+        if wf is None or wt is None or bool(wf) != bool(wt) or (wf and wf >= wt):
+            errors.append("Работно време: оставете и двете полета празни или ги попълнете във вида чч:мм, като началото е преди края")
         if not values["position"]:
             errors.append("Длъжност: задължително поле")
         if not errors:
@@ -957,10 +960,11 @@ def hours_grid(aid):
     if request.method == "POST":
         cells, errors = lease_ops.cells_from_form(request.form, a, ym, lease_db.hour_types(db))
         if not errors:
-            n, errors = lease_ops.save_hours(db, [(a, cells)], staff=True, reason=reason, source="admin")
+            n, errors = lease_ops.save_hours(db, [(a, cells)], staff=True, reason=reason, source="admin",
+                                             admin=bool(auth.current_user() and auth.current_user()["is_super"]))
         if not errors:
             db.commit()
-            flash(f"Записано: {n} дни." if n else "Нищо не е променено.", "ok")
+            flash(lease_ops.saved_days_text(n) if n else "Нищо не е променено.", "ok")
             return redirect(url_for(".hours_grid", aid=aid, m=ym))
     return render_template("lease_hours_grid.html", a=a, ym=ym, gr=lease_ops.grid(db, a, ym), errors=errors,
                            reason=reason, prev=lease_ops.shift_month(ym, -1), next=lease_ops.shift_month(ym, 1),
@@ -996,17 +1000,18 @@ def hours_import():
     if len(data) > 5 * 1024 * 1024:
         flash("Файлът е над 5 MB.", "error")
         return back
-    by_aid, errors = lease_ops.read_import(db, client, ym, data, today)
+    is_admin = bool(auth.current_user() and auth.current_user()["is_super"])
+    by_aid, errors = lease_ops.read_import(db, client, ym, data, today, admin=is_admin)
     mine = {a["id"]: a for a in lease_ops.assignments(db, today, client_id=client, leasing_only=True)}
     n = 0
     if not errors:
         n, errors = lease_ops.save_hours(db, [(mine[aid], cells) for aid, cells in by_aid.items()], staff=True,
-                                         reason=reason, source="import", named=True)
+                                         reason=reason, source="import", named=True, admin=is_admin)
     if errors:
         flash("Нищо не е записано. " + "; ".join(errors[:12]) + (" …" if len(errors) > 12 else ""), "error")
         return back
     db.commit()
-    flash(f"Внесено от Excel: {n} дни с промени.", "ok")
+    flash(lease_ops.saved_days_text(n, imported=True), "ok")
     return back
 
 
@@ -1014,6 +1019,8 @@ def hours_import():
 def hours_reopen(pid):
     db = get_db()
     p = _one("SELECT * FROM a3_hours_period WHERE id=?", pid)
+    if p["status"] == "confirmed" and not bool(auth.current_user() and auth.current_user()["is_super"]):
+        abort(403)
     err = lease_ops.reopen_period(db, pid, request.form.get("reason", ""))
     if err:
         flash(err[:1].upper() + err[1:], "error")

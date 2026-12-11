@@ -32,7 +32,7 @@
   </div>
 </header>
 <main class="lp-main">
-  {% if P and P.notice %}<div class="flash ok" role="status">{{ P.notice }}</div>{% endif %}
+  {% if P and P.notice %}<div class="flash {{ P.notice_level }}" role="status">{{ P.notice }}</div>{% endif %}
   {% if P and P.preview and P.verified %}<div class="flash warn lp-preview" role="note">Това е преглед до {{ P.until|bgdate }}: виждате работниците, които можем да ви предложим. Резервация се прави след подписан договор.{% if P.contact %} Контакт: {{ P.contact }}{% endif %}</div>{% endif %}
   {% block body %}{% endblock %}
 </main>
