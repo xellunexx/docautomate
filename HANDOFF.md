@@ -39,8 +39,17 @@ Nothing blocked so far.
   accountant: whether a legal deadline applies to issuing the invoice after the pro forma is paid (not shown, not
   checked). Shared `style.css` still sizes a radio button like a text field for any future non-leasing page.
 - 2026-12-05: a refused pro forma says why and „Чакат проформа“ lists the months to invoice (`df5c4c9`); lease files
-  146 passed, 0 failed (15 files; test_help.py 5 passed); full suite 527 passed, 0 failed, 3 skipped in 26:49 (before: 522; +5 = tests/test_lease_invoice_months.py). Waiting for the operator: whether `_lease_nav.html` (outside the lane's file list)
-  may learn `invoice_new` and `deduction_edit`, so the menu tab lights on those pages.
+  146 passed, 0 failed (15 files; test_help.py 5 passed); full suite 527 passed, 0 failed, 3 skipped in 26:49 (before: 522; +5 = tests/test_lease_invoice_months.py). The operator approved editing `_lease_nav.html` (outside the lane's file list):
+  `2793e44` lights „Фактури“ on the refused pro forma and „Заплати“ on the deduction edit page; lease files 147 passed, 0 failed (15 files; test_help.py 5 passed);
+  full suite 528 passed, 0 failed, 3 skipped in 27:21 (before: 527; +1 = the menu test).
+- 2026-12-05: a preview link for prospects, built with the defaults (operator: „Build with defaults“), `4286016`:
+  `docs/leasing.md` §10. Lease files 156 passed, 0 failed (16 files; test_help.py 5 passed); full suite 537 passed, 0 failed, 3 skipped in 32:22 (before: 528; +9 = tests/test_lease_preview.py).
+  The legal question (showing workers' data to a company that signed nothing) is for the agency's lawyer (not checked).
+- 2026-12-11: the link generator redesigned (operator: „brought to perfection … in a single sweep“), `docs/leasing.md` §11:
+  one state wording (`lease_portal.link_state`), one list (`lease_links_list.html`), a hand-over card with „Копирай“ and
+  „Напиши имейл“, new link settings. The live branch's LFX1 fixes merged in first (merge commit `c41a834`, redesign `d6f1af6`).
+  Checked in a browser on this branch and on a local copy of `sm/kompas` (what the server runs), light and dark.
+  Full suite 558 passed, 0 failed, 3 skipped in 25:23 (before: 537; +17 = tests/test_lease_lfx1.py from the merge, +4 = tests/test_lease_links_ui.py). Open, not ours: Компас's `style.css` paints every form field white in dark mode.
 - Final: the branch is ready for the operator's review. The merge into `claude/project-thread-b8f5sx` and anything in
   the live tree are the operator's step; this lane does neither. The lane STOPS here.
 

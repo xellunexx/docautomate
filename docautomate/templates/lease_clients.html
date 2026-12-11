@@ -20,7 +20,7 @@
     <tbody>{% for r in rows %}
       <tr><td><a href="{{ url_for('lease_admin.client', eid=r.id) }}">{{ r.name }}</a>{% if r.public_label %}<br><span class="muted small">{{ r.public_label }}</span>{% endif %}</td>
         <td>{{ r.eik }}</td><td>{{ r.contact_name or '—' }}<br><span class="muted small">{{ r.contact_email }}</span></td>
-        <td>{{ r.ncontracts }}{% if r.nsigned %} ({{ r.nsigned }} подписан{{ 'и' if r.nsigned > 1 }}){% endif %}</td><td>{{ r.nlinks }}</td></tr>
+        <td>{{ r.ncontracts }}{% if r.nsigned %} ({{ r.nsigned }} подписан{{ 'и' if r.nsigned > 1 }}){% endif %}</td>{% set n = working.get(r.id, {}) %}<td>{{ n.full or 0 }}{% if n.preview %} + {{ n.preview }} за преглед{% endif %}</td></tr>
     {% endfor %}</tbody>
   </table></div>
   {% else %}<p class="empty">Още няма клиенти. Изберете работодател горе.</p>{% endif %}
