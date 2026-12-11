@@ -782,3 +782,28 @@ Measured: tests/test_lease_preview.py 9 red → 9 green; four deliberate breaks 
 full suite 537 passed, 0 failed, 3 skipped in 32:22 (before: 528; +9 = tests/test_lease_preview.py). Demo: over the link: a new invented firm Хотел Гама ЕООД, a draft „Оферта 12/2026“ with rates 12.50 / 12.00 / 11.50; „Линк за преглед“ until 19.12.2026; after the code the menu is only „Работници“, the header says „Преглед до 19.12.2026“, 4 cards with short names and ages, 0 reserve buttons; the worker page shows the status and „Цена по оферта 12,50 евро/час без ДДС“, no photo, CV or video; reservations, invoices, the photo and a reserve POST answer 403; the client page says „преглед до 19.12.2026“; the client list says „0 + 1 за преглед“. Found on the demo and fixed
 before the measured runs: the preview page printed „свободен от“ with the earliest reservation day for a worker
 still preparing documents; it now shows the status line only. Not checked: the legal question (for the lawyer).
+
+### After turn 4 — the link generator redesigned (2026-12-11)
+
+The operator: „staff mngmt leasing module link generator brought to perfection … designed, executed, verified …
+in a single sweep“. Design `docs/leasing.md` §11. The illness: a link's state was worded in three templates by three
+copies of the rule, and the contract page said „активен“ for a link that no longer worked.
+
+| What | Where |
+|---|---|
+| one state wording on top of `link_usable`; green exactly when the link works | `lease_portal.link_state` |
+| one list of links for the contract and the client page (kind, state, who it sees, e-mail, settings) | `lease_links_list.html`, `lease_admin._link_rows` |
+| where the next link goes, said before „Генерирай линк“ | `lease_admin._delivery` |
+| the hand-over card: „Копирай“, the delivery line, „Напиши имейл“ (subject, text, link), „Какво следва“ | `lease_link_created.html`, `lease_admin._link_mail` |
+| link settings: fact cards, a waiting code shown large, three tiles, profession chips, worker search and count | `lease_link.html` |
+| styles only from the theme tokens, prefixed `lk-`; staff-side leasing rules with fixed colours moved to tokens | `static/lease.css` |
+
+Merged first: the live branch's LFX1 fixes (`60680fc`, `7e9b091`), conflicts kept from both sides (`lease_portal.py`
+`_portal_globals`, `lease_portal_base.html`, `lease_portal_workers.html`); merge commit `c41a834`, redesign `d6f1af6`.
+Existing test changed: `tests/test_lease_preview.py` looked for the client page's old words „преглед до …“; it now
+checks the shared list's row (`>Преглед<`, „Работи до …“).
+Measured: tests/test_lease_links_ui.py 4 red → 4 green; full suite 558 passed, 0 failed, 3 skipped in 25:23 (before: 537; +17 = tests/test_lease_lfx1.py from the merge, +4 = tests/test_lease_links_ui.py). Browser: the demo at 1280 and 375 px, and a
+local copy of `sm/kompas` (the server's design) in light and dark mode; what was found and fixed is in §11.5.
+Not ours, reported: in Компас's dark mode every form field of the program is white with pale text (`style.css`
+`input, select, textarea { background: #fff }` on `sm/kompas`).
+Not done here: merging into the line the server runs and deploying — the operator's step under this lane's rules.
