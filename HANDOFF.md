@@ -53,6 +53,11 @@ Nothing blocked so far.
 - Final: the branch is ready for the operator's review. The merge into `claude/project-thread-b8f5sx` and anything in
   the live tree are the operator's step; this lane does neither. The lane STOPS here.
 
+- 2026-12-11 SHIPPED on the operator's order („Yes, ship it“; an exception to the rules below, for this release only):
+  the server now runs branch `sm/kompas-leasing` (`52ca28a` = `sm/kompas` 525f1cf + this branch at `de997b4`; record
+  `50916da`, worktree `C:/lab/docautomate/wt-ship-links`). Backups `data/code-backups/*-before-links-20261211-165406.*`.
+  New leasing work should start from `sm/kompas-leasing`, not from `sm/leasing` alone (the server has Компас).
+
 ## Rules this lane keeps
 
 No push, no deploy, no tenderops/staffconsult connection, no real mail, nothing written to `app\` or its databases, no personal data or database committed. Corpus tables are not part of this app.
