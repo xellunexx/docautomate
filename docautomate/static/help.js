@@ -7,7 +7,7 @@
      2. „Разходка“: step by step, each step lights up the real control (skips what is not on screen);
      3. „Какво е това?“: click any button or field and its explanation appears instead of the action;
      4. search across the help of all pages (opens the right page and shows the control);
-     5. a one-time hint, once per browser, on the first page with help (never starts the tour by itself). */
+     5. a one-time hint, once per browser, on the first page with help after signing in (never starts the tour). */
 (function () {
   'use strict';
   const dataEl = document.getElementById('help-data');
@@ -341,6 +341,7 @@
   function hideHint() { if (hint) { hint.remove(); hint = null; } }
   function maybeHint() {
     if (!page || !openBtn || !page.controls.length) return;
+    if (H.hint !== true) return;   // not signed in yet (login, portal code page): neither shown nor used up
     if (hintSeen()) return;
     markSeen();   // shown once: not again on the next page, even if the user just goes on
     hint = el('div', 'help-ui help-hint');

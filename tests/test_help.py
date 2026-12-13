@@ -107,6 +107,14 @@ def pages(client, app):
     return out
 
 
+
+def test_the_one_time_hint_is_offered_only_after_signing_in(client, app):
+    """13.12.2026: „Първи път тук?“ was spent on the login page, which has help too, so nobody saw it inside the
+    program. The help data says whether someone is signed in; help.js offers the hint only then."""
+    anon = app.test_client()
+    assert _in_help_json(anon.get("/login").get_data(as_text=True))["hint"] is False
+    assert _in_help_json(client.get("/").get_data(as_text=True))["hint"] is True
+
 def test_every_page_template_has_help():
     have = {t for p in H.PAGES.values() for t in p.get("templates", ())}
     missing = sorted(f.name for f in TPL.glob("*.html") if f.name not in NOT_PAGES and f.name not in have)

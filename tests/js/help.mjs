@@ -11,6 +11,7 @@ const data = {
                      { key: 'gone', label: 'Няма го', text: 'Само понякога.' }] },
   layout: [{ key: 'help', label: 'Помощ', text: 'Тази помощ.' }],
   index_url: null, hub_url: null,
+  hint: true,   // the server says someone is signed in (help.py; the portal: after the e-mail code)
 };
 const html = `<!doctype html><body>
 <button id="help-open" data-help="help">Помощ</button>
@@ -69,11 +70,11 @@ check('controls not on screen are listed apart', panel.querySelector('.help-more
 
 // „Първи път тук?“ is offered once per browser, on the first page with help - not once on every page until the
 // user closes it there (13.12.2026: it came up on every hub and tab). A page only passed by counts too.
-function boot(id, stored) {
+function boot(id, stored, extra) {
   const page = { ...data.page, id };
   const dm = new JSDOM(`<!doctype html><body><button id="help-open" data-help="help">Помощ</button>
 <button data-help="a">А</button>
-<script id="help-data" type="application/json">${JSON.stringify({ ...data, page })}</script></body>`,
+<script id="help-data" type="application/json">${JSON.stringify({ ...data, page, ...(extra || {}) })}</script></body>`,
     { runScripts: 'outside-only', url: `http://${id}.test/page` });   // own origin = own storage
   const ww = dm.window;
   ww.Element.prototype.getClientRects = function () { return this.closest('[hidden]') ? [] : [{}]; };
@@ -93,6 +94,15 @@ check('the next page in the same browser has no hint, though the first one was o
       !boot('r', storedIn(firstPage)).document.querySelector('.help-hint'));
 check('a browser that closed the hint before (the old per-page record) gets no hint',
       !boot('s', { 'help.seen.other': '1' }).document.querySelector('.help-hint'));
+
+// 13.12.2026: the hint was spent on the login page (it has help too), so nobody saw it inside the program. It is
+// offered only where the server says someone is signed in; a page before that neither shows nor uses it up.
+const door = boot('t', {}, { hint: false });
+check('a page before signing in (login, the portal code page) shows no hint', !door.document.querySelector('.help-hint'));
+check('... and does not use it up', !('help.hint' in storedIn(door)));
+check('so the first page after signing in still gets it', !!boot('u', storedIn(door)).document.querySelector('.help-hint'));
+check('help data that does not say someone is signed in (an older page) offers no hint',
+      !boot('v', {}, { hint: undefined }).document.querySelector('.help-hint'));
 
 console.log(bad ? `${bad} failed` : 'all passed');
 process.exit(bad ? 1 : 0);

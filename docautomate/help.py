@@ -199,6 +199,9 @@ def register(app) -> None:
             "layout": [c for c in LAYOUT if is_super or not c["super"]],
             "index_url": url_for("help_index") if user else None,
             "hub_url": url_for("help_hub") if user else None,
+            # „Първи път тук?“ only for someone signed in: a page before that (login, first-user setup) would use
+            # up the once-per-browser hint at the door (13.12.2026). The portal sets its own (lease_portal_base.html).
+            "hint": bool(user),
         }
         data["layout"] = [c for c in data["layout"] if _layout_served(c)]   # a3: only the features this instance runs
         return {"help_data": data, "layout_help": {c["key"]: c["text"] for c in LAYOUT}, "sched_help": SCHED_HELP}

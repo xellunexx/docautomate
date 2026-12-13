@@ -36,7 +36,7 @@
   {% if P and P.preview and P.verified %}<div class="flash warn lp-preview" role="note">Това е преглед до {{ P.until|bgdate }}: виждате работниците, които можем да ви предложим. Резервация се прави след подписан договор.{% if P.contact %} Контакт: {{ P.contact }}{% endif %}</div>{% endif %}
   {% block body %}{% endblock %}
 </main>
-<script id="help-data" type="application/json">{{ dict(help_data, layout=portal_help_layout)|tojson }}</script>
+<script id="help-data" type="application/json">{{ dict(help_data, layout=portal_help_layout, hint=(P.verified if P else false))|tojson }}</script>
 <script src="{{ url_for('lease_portal.asset', name='help.js') }}"></script>
 </body>
 </html>

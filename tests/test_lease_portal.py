@@ -4,6 +4,7 @@ The security requirements of the brief (docs/leasing.md §5) each have a test he
 portal's own cookie, scoping by employer (404 for another employer's rows), the allow-list of worker fields,
 CSRF and POST-only changes, and one winner when two employers reserve the same worker at the same moment.
 All data is invented."""
+import json
 import re
 import sqlite3
 import threading
@@ -98,6 +99,20 @@ def portal(app, token, headers=None):
     c.csrf = csrf
     return c
 
+
+
+def hint_of(html: str):
+    return json.loads(re.search(r'<script id="help-data" type="application/json">(.*?)</script>', html, re.S).group(1))["hint"]
+
+
+def test_the_portal_offers_the_one_time_hint_only_after_the_email_code(lapp, staff):
+    """„Първи път тук?“ is spent where it is shown: not on the code page, and an office login in the same browser
+    does not count as signed in to the portal."""
+    ns = seed(lapp)
+    staff.get(f"/naem/l/{ns.ta}")
+    assert hint_of(staff.get("/naem/kod").get_data(as_text=True)) is False
+    c = portal(lapp, ns.tb)
+    assert hint_of(c.get("/naem/").get_data(as_text=True)) is True
 
 def reserve(c, worker_id, start=None, duration="months:3", **extra):
     start = start or (date.today() + timedelta(days=7)).isoformat()
