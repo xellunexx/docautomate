@@ -26,6 +26,16 @@ def _fast_password_hash(monkeypatch):
     except Exception:
         pass
 
+
+@pytest.fixture(autouse=True)
+def _no_mail_from_this_computer(monkeypatch):
+    """A mail server named in this computer's environment would switch every test to „the server names the
+    mailbox“ (docautomate/mailer.py): the tests set what they need themselves."""
+    for name in ("SMTP_HOST", "SMTP_PORT", "SMTP_SECURITY", "SMTP_USER", "SMTP_PASSWORD", "MAIL_FROM",
+                 "MAIL_REPLY_TO", "MAIL_TO", "MAIL_HOUR", "BASE_URL"):
+        monkeypatch.delenv("DOCAUTOMATE_" + name, raising=False)
+
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from docautomate.app import create_app  # noqa: E402

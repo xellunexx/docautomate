@@ -97,9 +97,11 @@ def _no_env_mail(monkeypatch):
 class FakeSMTP:
     sent = []
     fail = None
+    connects, logins = [], []
 
     def __init__(self, host, port, timeout=None, context=None):
         self.host = host
+        FakeSMTP.connects.append(host)
 
     def __enter__(self):
         return self
@@ -111,7 +113,7 @@ class FakeSMTP:
         pass
 
     def login(self, user, password):
-        pass
+        FakeSMTP.logins.append((self.host, user, password))
 
     def send_message(self, msg):
         if FakeSMTP.fail:
@@ -121,9 +123,9 @@ class FakeSMTP:
 
 @pytest.fixture
 def smtp(monkeypatch):
-    FakeSMTP.sent, FakeSMTP.fail = [], None
-    monkeypatch.setattr(ins.smtplib, "SMTP_SSL", FakeSMTP)
-    monkeypatch.setattr(ins.smtplib, "SMTP", FakeSMTP)
+    FakeSMTP.sent, FakeSMTP.fail, FakeSMTP.connects, FakeSMTP.logins = [], None, [], []
+    monkeypatch.setattr(ins.mailer.smtplib, "SMTP_SSL", FakeSMTP)
+    monkeypatch.setattr(ins.mailer.smtplib, "SMTP", FakeSMTP)
     return FakeSMTP
 
 
@@ -315,6 +317,60 @@ def test_send_mails_the_insurer_with_one_attachment_and_records_the_workers(app,
     conn.close()
     html = client.get("/insurance").get_data(as_text=True)
     assert "TEST WORKER ONE" not in html and "TEST WORKER THREE" in html
+
+
+def test_copy_and_answers_go_to_the_address_for_answers_when_one_is_set(app, client, smtp, monkeypatch):
+    """13.12.2026: the mailbox that sends may be one nobody reads. The insurer's answer and the office's copy go to
+    the address for answers from „Имейл рапорти“; with none set they go to the sender's address, as before."""
+    monkeypatch.delenv("DOCAUTOMATE_MAIL_REPLY_TO", raising=False)
+    ids = _seed(app)
+    _mail_settings(app)
+    conn = _db(app)
+    conn.execute("INSERT INTO setting (key, value) VALUES ('reply_to', 'people@test.invalid')")
+    conn.commit()
+    conn.close()
+    assert "people@test.invalid" in client.get("/insurance").get_data(as_text=True)     # the page says where
+    client.post(f"/insurance/{ids['full']}/send")
+    msg = smtp.sent[0]
+    assert msg["From"] == "office@test.invalid"
+    assert msg["Cc"] == "people@test.invalid" and msg["Reply-To"] == "people@test.invalid"
+    conn = _db(app)
+    to = conn.execute("SELECT recipients FROM mail_log WHERE kind='insurance'").fetchone()[0]
+    conn.close()
+    assert to == "insurer@test.invalid, second@test.invalid, people@test.invalid"       # the log names who got it
+
+
+def _office_mailbox_with_a_password(app):
+    conn = _db(app)
+    ins.mailer.save_settings(conn, {"smtp_user": "office@test.invalid", "smtp_password": "office-secret"})
+    conn.close()
+
+
+def test_the_insurer_mail_signs_in_to_the_server_the_password_was_typed_for(app, client, smtp):
+    ids = _seed(app)
+    _mail_settings(app)
+    _office_mailbox_with_a_password(app)
+    client.post(f"/insurance/{ids['full']}/send")
+    assert smtp.logins == [("smtp.test.invalid", "office@test.invalid", "office-secret")] and len(smtp.sent) == 1
+
+
+def test_the_insurer_mail_is_not_sent_while_the_password_is_for_another_server(app, client, smtp):
+    """13.12.2026: the file carries passport data. With the server changed and the password not typed again, the
+    mail must not go to the new server at all: the button is off, and a request sent anyway connects to nobody."""
+    ids = _seed(app)
+    _mail_settings(app)
+    _office_mailbox_with_a_password(app)
+    conn = _db(app)
+    ins.mailer.save_settings(conn, {"smtp_host": "smtp.other.invalid"})
+    conn.close()
+    html = client.get("/insurance").get_data(as_text=True)
+    assert re.search(r'<button[^>]*data-help="ins-send"[^>]*disabled', html) and "няма парола" in html
+    r = client.post(f"/insurance/{ids['full']}/send", follow_redirects=True)
+    assert "не може да се изпрати" in r.get_data(as_text=True)
+    assert smtp.connects == [] and smtp.logins == [] and smtp.sent == []
+    conn = _db(app)
+    assert conn.execute("SELECT count(*) FROM mail_log").fetchone()[0] == 0
+    conn.close()
 
 
 def test_send_failure_shows_the_error_logs_it_and_records_nobody(app, client, smtp):

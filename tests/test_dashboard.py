@@ -146,7 +146,9 @@ def test_failed_send_is_logged_not_raised(client, app, monkeypatch):
     assert [k for k, _ in mailer.due(c, datetime(2026, 11, 30, 9, 0))][0] == "delays"  # retried later
 
 
-def test_mail_settings_can_come_from_env_and_the_screen_wins(client, app, monkeypatch):
+def test_mail_settings_can_come_from_the_server_and_its_mailbox_stays_whole(client, app, monkeypatch):
+    """Until 13.12.2026 a value saved on the screen won over the server key by key, so a mailbox could be half the
+    server's and half the screen's. Now a mailbox the server names is one record (tests/test_mailbox.py)."""
     c = _db(app)
     for k, v in {"SMTP_HOST": "smtp.example.com", "SMTP_USER": "office@example.com", "SMTP_PASSWORD": "pw",
                  "MAIL_FROM": "office@example.com", "MAIL_TO": "office@example.com"}.items():
@@ -157,9 +159,10 @@ def test_mail_settings_can_come_from_env_and_the_screen_wins(client, app, monkey
     assert mailer.recipients(c) == ["office@example.com"] and mailer.configured(c)
     html = client.get("/settings/mail").data.decode()
     assert "office@example.com" in html and 'value="pw"' not in html  # the password is never shown
-    mailer.save_settings(c, {"mail_from": "other@example.com", "smtp_host": ""})
+    mailer.save_settings(c, {"mail_from": "other@example.com", "smtp_host": "", "mail_extra": "boss@example.com"})
     s = mailer.settings(c)
-    assert s["mail_from"] == "other@example.com" and s["smtp_host"] == "smtp.example.com"  # empty on screen = .env
+    assert s["mail_from"] == "office@example.com" and s["smtp_host"] == "smtp.example.com"  # the server's, whole
+    assert s["mail_extra"] == "boss@example.com"          # the other values: what is saved on the screen wins
 
 
 def test_filter_button_keeps_the_period_navigation_and_the_view(client):

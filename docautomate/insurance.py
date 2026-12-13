@@ -5,15 +5,14 @@ itself (no background job here). Insurance starts one calendar month after the v
 ending on the same calendar day (month-end clamps to the last day of the shorter month).
 
 The insurer's address is data (setting `insurer_to`), not code. SMTP settings come from mailer.settings(); the
-send below follows the same SSL/STARTTLS/timeout rules as mailer.send and logs to mail_log (kind 'insurance').
+send below goes through mailer.transmit, the one place that connects and signs in, and logs to mail_log (kind
+'insurance').
 """
 from __future__ import annotations
 
 import calendar
 import io
 import re
-import smtplib
-import ssl
 import threading
 from datetime import date, datetime
 from email.message import EmailMessage
@@ -196,6 +195,8 @@ def blockers(s: dict, group: dict) -> list[str]:
     out = []
     if not (s.get("smtp_host") and s.get("mail_from")):
         out.append("не е настроена пощата (сървър и адрес на подателя в „Имейл рапорти“)")
+    elif not mailer.usable(s):
+        out.append("няма парола за сървъра за изпращане (въведете я в „Имейл рапорти“)")
     if not insurer(s):
         out.append("няма имейл на застрахователя (полето горе на страницата)")
     emp = group.get("employer")
@@ -297,8 +298,7 @@ def _message(s: dict, to: list[str], emp: dict, rows: list[dict]) -> EmailMessag
     subject, body = mail_text(emp, rows)
     msg = EmailMessage()
     msg["Subject"], msg["From"], msg["To"] = subject, s["mail_from"], ", ".join(to)
-    msg["Cc"] = s["mail_from"]
-    msg["Reply-To"] = s["mail_from"]
+    msg["Cc"] = msg["Reply-To"] = mailer.reply_address(s)  # where people read: the answer and the office's copy
     msg.set_content(body)
     msg.add_attachment(build_xlsx(emp, rows), maintype="application",
                        subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet", filename=filename(emp))
@@ -319,23 +319,12 @@ def _send_locked(conn, employer_id: int, user=None) -> tuple[bool, str, list[dic
     ok, error = True, ""
     try:
         msg = _message(s, to, emp, rows)   # a header the library refuses is a failed send, not a crash
-        port = int(s.get("smtp_port") or 465)
-        if s.get("smtp_security") == "starttls":
-            with smtplib.SMTP(s["smtp_host"], port, timeout=30) as smtp:
-                smtp.starttls(context=ssl.create_default_context())
-                if s.get("smtp_user"):
-                    smtp.login(s["smtp_user"], s.get("smtp_password", ""))
-                smtp.send_message(msg)
-        else:
-            with smtplib.SMTP_SSL(s["smtp_host"], port, timeout=30, context=ssl.create_default_context()) as smtp:
-                if s.get("smtp_user"):
-                    smtp.login(s["smtp_user"], s.get("smtp_password", ""))
-                smtp.send_message(msg)
+        mailer.transmit(s, msg)            # the one place that connects and signs in, shared with the reports
     except Exception as exc:  # bad header, network, login, refused recipient…
         ok, error = False, str(exc)[:500]
     log_id = conn.execute("INSERT INTO mail_log (kind, period, recipients, ok, error) VALUES (?,?,?,?,?)",
                           (KIND, f"{date.today().isoformat()} / {_one_line(emp['name'])}",
-                           ", ".join(to + [_one_line(s["mail_from"])]), 1 if ok else 0, error)).lastrowid
+                           ", ".join(to + [_one_line(mailer.reply_address(s))]), 1 if ok else 0, error)).lastrowid
     if ok:
         _record(conn, rows, employer_id, "sent", _user_id(user), log_id)
     conn.commit()

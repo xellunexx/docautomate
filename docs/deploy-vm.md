@@ -96,6 +96,43 @@ Restart=on-failure
 PDF: LibreOffice (headless, `libreoffice-writer-nogui`) with `fonts-liberation` (metric-compatible with Times New
 Roman and Arial). Passport OCR: `requirements-ocr.txt` is installed.
 
+## Mail (outgoing)
+
+No mailbox is set on the VM yet (read-only check on 13.12.2026: no mail variable in `.env` or in either unit, no
+mail rows and an empty `mail_log` in both databases). How the program reads one (`docautomate/mailer.py`):
+
+- **One record from one source.** A process that has `DOCAUTOMATE_SMTP_HOST` takes the whole mailbox (host, port,
+  security, user, password, sender) from its environment: „Имейл рапорти“ shows it read-only and nothing saved
+  there replaces a part of it. Without that variable the mailbox is the one typed on that program's own screen,
+  and the other `DOCAUTOMATE_SMTP_*` / `DOCAUTOMATE_MAIL_FROM` variables are not read.
+  **The six variables go together, in one place.** The environment of a process is itself put together name by
+  name (unit file first, then `.env` for the names still missing), so a unit that names only the host would
+  take the user and the password from `.env`, i.e. offer them to its own host. Whoever names
+  `DOCAUTOMATE_SMTP_HOST` for a process names the user, password and sender beside it; the screen says
+  „пощата на сървъра е непълна“ when a part is missing.
+- **Both programs load the same `.env`** (`/opt/docautomate/app/.env`, read at start; a variable the process
+  already has is not replaced, even when it is empty). A mailbox written there is the mailbox of Docautomate
+  *and* of Стаф Мениджмънт. `DOCAUTOMATE_NO_MAILER=1` stops only the scheduled reports: the leasing module's
+  mail to employers goes out as soon as that program has a mailbox. A mailbox typed on one program's screen
+  stays with that program (it is in that program's database).
+- **A stored password belongs to the host it was typed for.** After a change of the host the password is not
+  offered to the new one, and until it is typed again **the program sends nothing at all** (no connection, so
+  neither the user name nor a mail reaches the new host): „Имейл рапорти“ shows a warning that names both
+  hosts, „Застраховки“ switches its send button off, and the reports and leasing behave as with no mailbox.
+  The same holds for any mailbox that has a user and no password. One function connects and signs in for every
+  kind of mail (`mailer.transmit`).
+- **Answers.** „Адрес за отговори“ (`DOCAUTOMATE_MAIL_REPLY_TO`) is the mailbox people read: every mail carries
+  it as Reply-To and the insurer mail copies it. Without it both go to the sender's address.
+- **Links in the mails** are built on „Адрес на програмата“: saved on the screen, else `DOCAUTOMATE_BASE_URL`,
+  else `https://<first PORTAL_HOSTS name>`, else `http://127.0.0.1:5000`. The Стаф Мениджмънт unit above sets
+  none of these, so its mails and employer links need that field (or the variable) before they are used.
+- **Gmail.** `smtp.gmail.com`, port 465, `ssl`, user = the full address, password = an app password of the
+  Google account. From the VM `smtp.gmail.com` answers on 465 and 587 (13.12.2026); port 25 is not reachable.
+
+Not decided and not tried on the VM: where a mailbox password should live if it is kept on the server instead
+of the screen (a per-unit `EnvironmentFile=` rather than the shared `.env`), and a real sign-in with the
+client's password.
+
 ## Everyday commands (on the VM)
 
 ```

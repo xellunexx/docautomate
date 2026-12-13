@@ -110,9 +110,15 @@ def register(app):
             if request.form.get("test"):
                 ok, err = mailer.send(d, "delays", date.today().isoformat(), log_kind="test")
                 flash("Тестовият рапорт е изпратен." if ok else f"Изпращането не успя. Проверете сървъра, порта, потребителя и паролата. Техническа причина: {err}", "ok" if ok else "error")
+            elif mailer.password_typed_for(d) is not None:
+                flash("Записано, но паролата е въведена за друг сървър за изпращане. Докато не я въведете отново, "
+                      "програмата не изпраща писма.", "warn")
             else:
                 flash("Настройките са записани.", "ok")
             return redirect(url_for("mail_settings"))
-        return render_template("mail_settings.html", s=mailer.settings(d), fields=mailer.FIELDS,
+        s = mailer.settings(d)
+        return render_template("mail_settings.html", s=s, fields=mailer.FIELDS,
+                               locked=mailer.MAILBOX if mailer.from_server() else (),
+                               typed_for=mailer.password_typed_for(d), no_password=mailer.lacks_password(s),
                                to=mailer.recipients(d), ready=mailer.configured(d),
                                log=d.execute("SELECT * FROM mail_log ORDER BY id DESC LIMIT 20").fetchall())

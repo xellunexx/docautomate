@@ -7,8 +7,8 @@
 <form method="post" action="{{ url_for('insurance_settings') }}" class="grid-form">
   <div class="field">
     <label for="ins-to">Имейл на застрахователя</label>
-    <input id="ins-to" name="insurer_to" value="{{ s.get('insurer_to', '') }}" {{ 'disabled' if not current_user.is_super }} data-help="ins-to" title="Имейли на застрахователя, разделени със запетая. Копие получава адресът на подателя от „Имейл рапорти“">
-    <p class="help">Разделени със запетая. Копие и отговорите отиват до адреса на подателя: {{ s.get('mail_from') or 'не е настроен' }}.{% if not current_user.is_super %} Променя се от супер юзър.{% endif %}</p>
+    <input id="ins-to" name="insurer_to" value="{{ s.get('insurer_to', '') }}" {{ 'disabled' if not current_user.is_super }} data-help="ins-to" title="Имейли на застрахователя, разделени със запетая. Копие получава адресът за отговори от „Имейл рапорти“">
+    <p class="help">Разделени със запетая. Копие и отговорите отиват до адреса за отговори от „Имейл рапорти“ (ако няма такъв – до адреса на подателя): {{ s.get('reply_to') or s.get('mail_from') or 'не е настроен' }}.{% if not current_user.is_super %} Променя се от супер юзър.{% endif %}</p>
   </div>
   {% if current_user.is_super %}
   <div class="form-actions"><button class="btn" data-help="ins-save" title="Записва имейла на застрахователя">Запиши</button></div>
