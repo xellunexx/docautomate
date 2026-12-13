@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from datetime import timedelta
 from functools import wraps
+from urllib.parse import urlsplit
 
 from flask import abort, flash, g, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -69,6 +70,21 @@ def init(conn) -> None:
 
 def current_user():
     return getattr(g, "user", None)
+
+
+def safe_next(value: str | None) -> str | None:
+    """The sign-in return address, only when it is a path on this site; else None (the caller goes home).
+    A browser drops TAB and NEWLINE from an address and reads a backslash as a slash, so "/<TAB>/x" and "/\\x" would
+    lead to another site: any control character or backslash rules the value out. Never raises."""
+    if not value or "\\" in value or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+        return None
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return None
+    if parts.scheme or parts.netloc or not value.startswith("/") or value[1:2] == "/":
+        return None
+    return value
 
 
 def username() -> str:
@@ -216,8 +232,7 @@ def register(app):
                 session.clear()
                 session.permanent = True
                 session["uid"] = u["id"]
-                nxt = request.args.get("next") or ""
-                return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for("home"))
+                return redirect(safe_next(request.args.get("next")) or url_for("home"))
             error = "Грешно име или парола, или потребителят е спрян."
         return render_template("login.html", error=error)
 

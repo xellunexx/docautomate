@@ -5,6 +5,7 @@
 <section class="panel narrow">
   <h1>{{ app_label or 'Synchro' }} не отговаря</h1>
   <p>{{ app_label or 'Synchro' }} не отговаря в момента. Опитайте пак след минута или изберете Docautomate. Ако се повтаря, кажете на супер юзъра.</p>
-  <p><a class="btn primary" href="/portal/go/docautomate" title="Отваря Docautomate и го помни на това устройство">Към Docautomate</a> <a class="btn" href="/portal" title="Страницата за избор на програма и база">Избор</a></p>
+  {# the switch is a post (front-door rule, crossorigin.py); the form holds the whole row, so it looks as before #}
+  <form method="post" action="/portal/go/docautomate"><p><button class="btn primary" type="submit" title="Отваря Docautomate и го помни на това устройство">Към Docautomate</button> <a class="btn" href="/portal" title="Страницата за избор на програма и база">Избор</a></p></form>
 </section>
 {% endblock %}
