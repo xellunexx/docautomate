@@ -15,6 +15,7 @@ const html = readFileSync(process.env.GRID_HTML, 'utf8');
 const STATIC = process.env.STATIC_DIR;
 let bad = 0;
 function check(name, ok, detail) { if (!ok) { bad++; console.log('FAIL ' + name + (detail !== undefined ? ': ' + JSON.stringify(detail) : '')); } }
+const step = (what) => console.log('step ' + what);   // where the script got to, if it runs out of time
 
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM });
 try {
@@ -68,6 +69,7 @@ try {
   };
 
   // ------------------------------------------------ 1. a status cell partly under the sticky header
+  step('1. a status cell partly under the sticky header');
   {
     await reset();
     const c0 = await box(cellSel(2, 'status'));
@@ -92,6 +94,7 @@ try {
   }
 
   // ------------------------------------------------ 2. a status cell partly under the frozen Име column
+  step('2. a status cell partly under the frozen Име column');
   {
     await reset();
     const c0 = await box(cellSel(1, 'status'));
@@ -110,6 +113,7 @@ try {
   }
 
   // ------------------------------------------------ 3. the open editor scrolled under the frozen column
+  step('3. the open editor scrolled under the frozen column');
   {
     await reset();
     await page.click(cellSel(2, 'filed_date'));
@@ -129,6 +133,7 @@ try {
   }
 
   // ------------------------------------------------ 4. opening a partly covered cell scrolls it clear first
+  step('4. opening a partly covered cell scrolls it clear first');
   for (const how of ['keyboard', 'click']) {
     await reset();
     const c0 = await box(cellSel(3, 'contact'));
@@ -153,6 +158,7 @@ try {
   }
 
   // ------------------------------------------------ 5. what a screen reader hears
+  step('5. what a screen reader hears');
   {
     await reset();
     const cdp = await ctx.newCDPSession(page);

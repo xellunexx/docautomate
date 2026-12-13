@@ -46,10 +46,32 @@ def run_js(name):
     root = _jsdom_root()
     env = {**os.environ, "JSDOM_FROM": (root / "package.json").as_uri() if (root / "package.json").exists()
            else (root / "x.js").as_uri()}
-    r = subprocess.run(["node", str(HERE / "js" / name)], capture_output=True, text=True, env=env, timeout=60,
-                       encoding="utf-8")
+    try:
+        r = subprocess.run(["node", str(HERE / "js" / name)], capture_output=True, text=True, env=env, timeout=60,
+                           encoding="utf-8")
+    except subprocess.TimeoutExpired as late:
+        # Python stops node at the limit and keeps what it printed until then (late.stdout / late.stderr); without
+        # this the failure said only "timed out after 60 seconds" and the script's own lines were lost.
+        so_far = "".join(x.decode("utf-8", "replace") if isinstance(x, bytes) else (x or "")
+                         for x in (late.stdout, late.stderr))
+        pytest.fail(f"{name} did not finish in {late.timeout} s. What it printed until then:\n"
+                    f"{so_far[-4000:] or '(nothing)'}", pytrace=False)
     assert r.returncode == 0, r.stdout + r.stderr
     return r.stdout
+
+
+def test_a_script_out_of_time_fails_with_what_it_printed(monkeypatch, tmp_path):
+    """A script that does not finish in time fails with its own lines so far, not only „timed out after 60 seconds“
+    (13.12.2026: grid_layers.mjs ran out of time once under a full parallel run and left nothing to go on)."""
+    def too_slow(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, kw.get("timeout"), output="step 3 the open editor\n", stderr="slow page\n")
+    monkeypatch.setitem(globals(), "_jsdom_root", lambda: tmp_path)
+    monkeypatch.setattr(subprocess, "run", too_slow)
+    with pytest.raises(pytest.fail.Exception) as failed:
+        run_js("grid_layers.mjs")
+    msg = str(failed.value)
+    assert "grid_layers.mjs" in msg and "60 s" in msg
+    assert "step 3 the open editor" in msg and "slow page" in msg
 
 
 @needs_node
