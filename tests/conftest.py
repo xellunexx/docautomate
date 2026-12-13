@@ -80,3 +80,30 @@ def make_user(app, username, full_name="", is_super=False, password="parola-123"
 
 
 needs_pdf = pytest.mark.skipif(find_soffice() is None, reason="LibreOffice not installed")
+
+
+# The front-door rule (docautomate/crossorigin.py) refuses a post that carries cookies and none of the marks a
+# browser adds to every request (Sec-Fetch-Site, Origin, Referer). The test client adds none, so a request that
+# sets none of the three itself says what a browser says for a page of the program: Sec-Fetch-Site: same-origin.
+# A test that needs a truly bare request uses bare(client).
+ORIGIN_MARKS = ("HTTP_SEC_FETCH_SITE", "HTTP_ORIGIN", "HTTP_REFERER")
+
+
+def bare(c):
+    """A test client whose requests carry only the headers the test gives them: no default mark."""
+    c.bare_marks = True
+    return c
+
+
+@pytest.fixture(autouse=True)
+def _own_page_mark(monkeypatch):
+    """Every test client, also of apps built outside the app fixture; redirects that are followed included."""
+    import werkzeug.test as _wt
+    _run = _wt.Client.run_wsgi_app
+
+    def run_wsgi_app(self, environ, buffered=False):
+        if not getattr(self, "bare_marks", False) and not any(k in environ for k in ORIGIN_MARKS):
+            environ["HTTP_SEC_FETCH_SITE"] = "same-origin"
+        return _run(self, environ, buffered=buffered)
+
+    monkeypatch.setattr(_wt.Client, "run_wsgi_app", run_wsgi_app)

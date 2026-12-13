@@ -24,19 +24,20 @@
 {% from '_macros.html' import icon %}
 <header class="top{{ ' has-nav' if current_user }}">
   <a class="brand" href="{{ url_for('home') }}" data-help="brand" title="Отваря таблото – началната страница">{% if app_brand.logo %}<img class="brand-logo" src="{{ url_for('static', filename=app_brand.logo) }}" alt="" width="32" height="32">{% else %}<span class="brand-mark{{ ' sc' if app_brand.portal_key == 'stafconsult' }}" aria-hidden="true">{{ app_brand.mark }}</span>{% endif %}<span class="brand-text">{{ app_brand.name }}<small>{{ app_brand.subtitle }}</small></span></a>
-  {# the programs on this address: on every page, signed in or not (also on the login page) #}
+  {# the programs on this address: on every page, signed in or not (also on the login page). Each switch is a
+     one-button form: changing the program is a post (front-door rule, crossorigin.py) #}
   {% block apps %}
   <div class="apps" role="group" aria-label="Програма">
     {% if app_brand.portal_key == 'stafconsult' %}
-    <a class="app" href="/portal/go/docautomate" data-help="app-docautomate" title="Превключва към основния Docautomate (Стаф Консултинг). Изборът се помни на това устройство">Docautomate</a>
+    <form method="post" action="/portal/go/docautomate"><button class="app" type="submit" data-help="app-docautomate" title="Превключва към основния Docautomate (Стаф Консултинг). Изборът се помни на това устройство">Docautomate</button></form>
     <span class="app on sc" aria-current="page">Стаф Мениджмънт</span>
     {% else %}
     <span class="app on" aria-current="page">Docautomate</span>
     {% if app_brand.has_stafconsult %}
-    <a class="app" href="/portal/go/stafconsult" data-help="app-stafconsult" title="Превключва към Docautomate – Стаф Мениджмънт (отделна база, независима от Стаф Консултинг). Изборът се помни на това устройство">Стаф Мениджмънт</a>
+    <form method="post" action="/portal/go/stafconsult"><button class="app" type="submit" data-help="app-stafconsult" title="Превключва към Docautomate – Стаф Мениджмънт (отделна база, независима от Стаф Консултинг). Изборът се помни на това устройство">Стаф Мениджмънт</button></form>
     {% endif %}
     {% endif %}
-    <a class="app" href="/portal/go/synchro" data-help="app-synchro" title="Отваря Synchro (офис: заявки, договори, счетоводство). Изборът се помни на това устройство. Обратно – с бутона „Docautomate“ в Synchro или от /portal">Synchro →</a>
+    <form method="post" action="/portal/go/synchro"><button class="app" type="submit" data-help="app-synchro" title="Отваря Synchro (офис: заявки, договори, счетоводство). Изборът се помни на това устройство. Обратно – с бутона „Docautomate“ в Synchro или от /portal">Synchro →</button></form>
   </div>
   {% endblock %}
   {% if current_user %}

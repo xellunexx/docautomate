@@ -17,7 +17,7 @@ from flask import (Flask, abort, flash, jsonify, redirect, render_template, requ
 from werkzeug.utils import secure_filename
 
 from . import db as dbm
-from . import ai_text, airtable_files, airtable_sync, auth, case_pipeline, dashboard, forms, mailer, mrz, pipeline, portal, profiles, render
+from . import ai_text, airtable_files, airtable_sync, auth, case_pipeline, crossorigin, dashboard, forms, mailer, mrz, pipeline, portal, profiles, render
 from . import lease_admin, lease_db, lease_portal  # a3: leasing (Staff Management instance only)
 from . import schedule as sched
 from . import help as help_
@@ -54,6 +54,7 @@ def create_app(data_dir: Path | None = None, testing: bool = False) -> Flask:
         DATABASE=str(data_dir / "docautomate.db"),
         SECRET_KEY=_secret_key(data_dir),
         SESSION_COOKIE_NAME=os.environ.get("DOCAUTOMATE_SESSION_COOKIE", "session").strip() or "session",
+        SESSION_COOKIE_SAMESITE="Lax",  # front-door rule: posts from other sites carry no sign-in cookie
         MAX_CONTENT_LENGTH=30 * 1024 * 1024,
         TESTING=testing,
         LEASING=lease_db.enabled(),  # a3: on in the Staff Management instance (docs/leasing.md, D1)
@@ -69,6 +70,7 @@ def create_app(data_dir: Path | None = None, testing: bool = False) -> Flask:
     install_masters(conn, data_dir / "templates")
     conn.close()
     app.teardown_appcontext(dbm.close_db)
+    crossorigin.register(app)  # first: posts caused by another site are refused, also before the gateway relays them
     portal.register(app)  # before auth: Synchro requests are passed on without Docautomate's login
     auth.register(app)
     dashboard.register(app)
