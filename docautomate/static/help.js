@@ -7,7 +7,7 @@
      2. „Разходка“: step by step, each step lights up the real control (skips what is not on screen);
      3. „Какво е това?“: click any button or field and its explanation appears instead of the action;
      4. search across the help of all pages (opens the right page and shows the control);
-     5. a one-time hint on a page the user has not opened before (never starts the tour by itself). */
+     5. a one-time hint, once per browser, on the first page with help (never starts the tour by itself). */
 (function () {
   'use strict';
   const dataEl = document.getElementById('help-data');
@@ -49,8 +49,20 @@
     return null;
   }
   function norm(s) { return (s || '').toLowerCase().replace(/ё/g, 'е'); }
-  function seenKey() { return 'help.seen.' + (page ? page.id : 'none'); }
-  function markSeen() { try { localStorage.setItem(seenKey(), '1'); } catch (e) { /* private mode */ } }
+  // „Първи път тук?“ is offered once per browser, not once per page: one record for the whole program, written as
+  // soon as the hint is shown, so a page only passed by counts too. A record of the old per-page kind
+  // (help.seen.<page>) means the user closed it before: that counts as well.
+  const HINT_KEY = 'help.hint';
+  function hintSeen() {
+    try {
+      if (localStorage.getItem(HINT_KEY)) return true;
+      for (let i = 0; i < localStorage.length; i++) {
+        if ((localStorage.key(i) || '').indexOf('help.seen.') === 0) return true;
+      }
+      return false;
+    } catch (e) { return true; }   // no storage (private mode): no hint, as before
+  }
+  function markSeen() { try { localStorage.setItem(HINT_KEY, '1'); } catch (e) { /* private mode */ } }
 
   // ------------------------------------------------------------------ spotlight + card
   function clearSpot() {
@@ -329,12 +341,13 @@
   function hideHint() { if (hint) { hint.remove(); hint = null; } }
   function maybeHint() {
     if (!page || !openBtn || !page.controls.length) return;
-    try { if (localStorage.getItem(seenKey())) return; } catch (e) { return; }
+    if (hintSeen()) return;
+    markSeen();   // shown once: not again on the next page, even if the user just goes on
     hint = el('div', 'help-ui help-hint');
     hint.setAttribute('role', 'status');
     hint.append(el('span', null, 'Първи път тук? '),
                 button('▶ Разходка за 1 минута', 'btn small primary', startTour),
-                button('✕', 'help-x', function () { markSeen(); hideHint(); }, 'Не показвай повече на тази страница'));
+                button('✕', 'help-x', function () { markSeen(); hideHint(); }, 'Не показвай повече'));
     openBtn.insertAdjacentElement('afterend', hint);
   }
 
