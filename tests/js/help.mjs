@@ -67,5 +67,32 @@ check('the panel opens with the page title', panel && !panel.hidden && panel.tex
 check('the panel lists the controls on screen', panel.textContent.includes('Бутон А') && panel.textContent.includes('Връзка Б'));
 check('controls not on screen are listed apart', panel.querySelector('.help-more') && panel.querySelector('.help-more').textContent.includes('Няма го'));
 
+// „Първи път тук?“ is offered once per browser, on the first page with help - not once on every page until the
+// user closes it there (13.12.2026: it came up on every hub and tab). A page only passed by counts too.
+function boot(id, stored) {
+  const page = { ...data.page, id };
+  const dm = new JSDOM(`<!doctype html><body><button id="help-open" data-help="help">Помощ</button>
+<button data-help="a">А</button>
+<script id="help-data" type="application/json">${JSON.stringify({ ...data, page })}</script></body>`,
+    { runScripts: 'outside-only', url: `http://${id}.test/page` });   // own origin = own storage
+  const ww = dm.window;
+  ww.Element.prototype.getClientRects = function () { return this.closest('[hidden]') ? [] : [{}]; };
+  ww.Element.prototype.scrollIntoView = function () {};
+  Object.entries(stored || {}).forEach(([k, v]) => ww.localStorage.setItem(k, v));
+  ww.eval(readFileSync(new URL('../../docautomate/static/help.js', import.meta.url), 'utf8'));
+  return ww;
+}
+const storedIn = (ww) => Object.fromEntries(Array.from({ length: ww.localStorage.length },
+  (_, i) => ww.localStorage.key(i)).map((k) => [k, ww.localStorage.getItem(k)]));
+const firstPage = boot('q');
+const firstHint = firstPage.document.querySelector('.help-hint');
+check('a new browser gets the hint on its first page with help', !!firstHint);
+check('its ✕ does not say „on this page“ only',
+      !!firstHint && !(firstHint.querySelector('.help-x').title || '').includes('на тази страница'));
+check('the next page in the same browser has no hint, though the first one was only passed by',
+      !boot('r', storedIn(firstPage)).document.querySelector('.help-hint'));
+check('a browser that closed the hint before (the old per-page record) gets no hint',
+      !boot('s', { 'help.seen.other': '1' }).document.querySelector('.help-hint'));
+
 console.log(bad ? `${bad} failed` : 'all passed');
 process.exit(bad ? 1 : 0);
