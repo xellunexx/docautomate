@@ -255,6 +255,10 @@ def connect(path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(path, detect_types=0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    if __import__("os").environ.get("DOCAUTOMATE_FAST_DB") == "1":
+        conn.execute("PRAGMA synchronous = OFF")
+        conn.execute("PRAGMA journal_mode = MEMORY")
+        conn.execute("PRAGMA temp_store = MEMORY")
     return conn
 
 

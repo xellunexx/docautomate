@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-13 – Test Turbo auto-parallel pytest (`pytest.ini`, `conftest.py`, `db.py`, `render.py`)
+
+- **Auto-parallel tests by default:** added `pytest.ini` (`addopts = -n 10 --dist loadfile`) and `pytest-xdist>=3.6` in `requirements-dev.txt`; `tests/conftest.py` defaults `DOCAUTOMATE_NO_PDF_COM=1` (prevents 13× Word COM `0x800706be` hangs in non-COM unit tests), `DOCAUTOMATE_FAST_DB=1` (fast SQLite pragmas in `docautomate/db.py`, opt-in only, production unchanged), fast `pbkdf2:sha256:1000` password hashing in tests, and session-scoped `_seed_data_dir` copytree.
+- **Measured proof:** bare `.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider` dropped from `24m 21s` (`1,461.6s`) to **`70.80s`** (`545 passed, 3 skipped, 0 failed`).
+
 ## 2026-12-05 – Преотдаване: отказаната проформа казва защо; „Чакат проформа“ (клон `sm/leasing`, не е пуснат)
 
 - **Повод:** в демото „Нова проформа“ за Ресторант Бета (ноември 2026, декември 2028) отговаряше само „Няма часове за този месец“. Причината беше вярна – в демото Бета има часове само за януари–април 2026 – но съобщението не казваше защо, нито кои месеци имат часове.

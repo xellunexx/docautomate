@@ -162,7 +162,7 @@ def _word_available() -> bool:
 def converter_name() -> str | None:
     if find_soffice():
         return "LibreOffice"
-    if _word_available():
+    if __import__("os").environ.get("DOCAUTOMATE_NO_PDF_COM") != "1" and _word_available():
         return "Microsoft Word"
     return None
 
@@ -276,7 +276,7 @@ def _convert(docx_files: list[Path], outdir: Path) -> dict[Path, Path]:
         if not result:
             raise RuntimeError(f"LibreOffice не създаде нито един PDF. {proc.stderr[-500:]}")
         return result
-    if _word_available():
+    if __import__("os").environ.get("DOCAUTOMATE_NO_PDF_COM") != "1" and _word_available():
         import pythoncom
         import win32com.client
         pythoncom.CoInitialize()
