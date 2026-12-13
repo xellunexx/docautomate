@@ -76,6 +76,10 @@ hour in Bulgarian time, and SQLite's `localtime` stamps (history, status history
 by hand (`python -m docautomate.set_workplace`, `sm_import`, `sm_seed` …) gets the same zone: importing the
 package sets `TZ=Europe/Sofia` when it is unset (`docautomate/__init__.py`); a `TZ` that is set wins.
 
+The program's logo (sidebar, browser tab, its card at `/portal`) is the file `docautomate/static/brand/<DOCAUTOMATE_PORTAL_KEY>.svg` when it exists: `stafconsult.svg` for Стаф
+Мениджмънт. Without such a file the program shows the letters in `DOCAUTOMATE_APP_MARK` (Docautomate: „D“). A new
+logo is one file; no setting changes.
+
 `/etc/systemd/system/docautomate-synchro.service`:
 
 ```

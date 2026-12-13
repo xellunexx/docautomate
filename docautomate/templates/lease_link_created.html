@@ -1,17 +1,68 @@
 {% extends 'base.html' %}
-{% block title %}Личен линк – {{ link.employer }}{% endblock %}
+{% block title %}{{ 'Линк за преглед' if link.is_preview else 'Личен линк' }} – {{ link.employer }}{% endblock %}
 {% block body %}
 {% include '_lease_nav.html' %}
-<p class="crumbs"><a href="{{ url_for('lease_admin.client', eid=link.employer_id) }}">{{ link.employer }}</a> /</p>
-<h1>{{ 'Подновен линк' if renewed else 'Нов линк' }} за {{ link.employer }}</h1>
-<div class="panel">
-  <p><strong>Копирайте линка сега.</strong> Програмата пази само отпечатък от него и след тази страница ще показва само края му (…{{ link.token_tail }}).</p>
-  <p><input class="name-input mono" value="{{ url }}" readonly data-help="link-url" aria-label="Личен линк" onclick="this.select()"></p>
+<p class="crumbs"><a href="{{ url_for('lease_admin.client', eid=link.employer_id) }}">{{ link.employer }}</a> / <a href="{{ url_for('lease_admin.contract', cid=link.contract_id) }}">договор № {{ link.contract_number }}</a> /</p>
+<div class="lk-handover">
+  <div class="lk-hero">
+    <span class="lk-hero-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24"><path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+    <div>
+      <h1>{{ 'Линкът е подновен' if renewed else ('Линкът за преглед е готов' if link.is_preview else 'Линкът е готов') }}</h1>
+      <p class="lk-sub">{{ link.employer }} · договор № {{ link.contract_number }}{% if link.is_preview %} · важи до {{ until }}{% endif %}</p>
+    </div>
+  </div>
+
+  <section class="panel lk-url-panel">
+    <label class="lk-url-label" for="lk-url">{{ 'Линк за преглед' if link.is_preview else 'Личен линк' }} за {{ link.employer }}</label>
+    <div class="lk-url-row">
+      <input id="lk-url" class="lk-url mono" value="{{ url }}" readonly data-help="link-url" aria-label="{{ 'Линк за преглед' if link.is_preview else 'Личен линк' }}" onclick="this.select()">
+      <button type="button" class="btn primary lk-copy" data-copy="lk-url" data-help="link-copy" title="Копира линка; после го поставете в писмо или съобщение до работодателя">Копирай</button>
+    </div>
+    <p class="lk-once">Показва се само сега. Програмата пази отпечатък от линка, не самия линк: после ще виждате само края му – <span class="mono">…{{ link.token_tail }}</span>.</p>
+    <span class="lk-live" role="status" aria-live="polite"></span>
+  </section>
+
   {% if renewed %}<p class="flash warn">Старият линк вече не работи и всички отворени сесии са прекратени.</p>{% endif %}
-  {% if sent %}<p class="flash ok">Линкът е изпратен на {{ link.contact_email }}.</p>
-  {% elif not link.contact_email %}<p class="flash warn">Клиентът няма имейл за портала: линкът не е изпратен. Пратете го сами.</p>
-  {% elif not mail_ok %}<p class="flash warn">Няма настроена поща: линкът не е изпратен. Пратете го сами на {{ link.contact_email }}.</p>{% endif %}
-  <p class="help">При първо отваряне на всяко устройство работодателят потвърждава имейла си с еднократен код.</p>
-  <a class="btn primary" href="{{ url_for('lease_admin.link', lid=link.id) }}" data-help="link-settings" title="Кои работници вижда този линк, спиране и подновяване">Настройки на линка</a>
+  {% if link.is_preview %}<p class="flash ok">Линк за преглед до {{ until }}: фирмата вижда само работниците, без резервации. Спира сам на тази дата или когато договорът стане „Подписан“ или „Прекратен“.</p>{% endif %}
+
+  <div class="lk-delivery {{ 'ok' if sent else 'warn' }}">
+    {% if sent %}<p>Линкът е изпратен на {{ link.contact_email }}.</p>
+    {% elif not link.contact_email %}<p>Клиентът няма имейл за портала: линкът не е изпратен. Копирайте го и го пратете сами.</p>
+    {% else %}<p>Пощата не е настроена: линкът не е изпратен. Пратете го сами на {{ link.contact_email }}.</p>
+    {% if mailto %}<a class="btn small" href="{{ mailto }}" data-help="link-mailto" title="Отваря вашата поща с готово писмо до {{ link.contact_email }}: тема и текст с линка">Напиши имейл</a>{% endif %}{% endif %}
+  </div>
+
+  <section class="panel">
+    <h2>Какво следва</h2>
+    <ol class="lk-steps">
+      <li><strong>Работодателят отваря линка</strong><span>На телефон или компютър, без парола.</span></li>
+      <li><strong>Потвърждава имейла си с еднократен код</strong><span>{% if mail_ok %}Кодът отива на имейла на линка.{% else %}Пощата не е настроена: кодът се показва в „Известия“ и в настройките на линка – кажете го на работодателя по телефона.{% endif %} Така е при първо отваряне на всяко устройство.</span></li>
+      <li><strong>{{ 'Разглежда работниците' if link.is_preview else 'Вижда свободните работници и резервира' }}</strong><span>{% if link.is_preview %}Без резервации, до {{ until }}. Резервация се прави след подписан договор.{% else %}Кои работници вижда, решавате в настройките на линка.{% endif %}</span></li>
+    </ol>
+  </section>
+
+  <div class="lk-actions">
+    <a class="btn" href="{{ url_for('lease_admin.link', lid=link.id) }}" data-help="link-settings" title="Кои работници вижда този линк, срок, кодове, спиране и подновяване">Настройки на линка</a>
+    <a class="btn" href="{{ url_for('lease_admin.contract', cid=link.contract_id) }}" data-help="link-contract" title="Обратно към договора">Към договора</a>
+  </div>
 </div>
+<script>
+  // „Копирай“: the clipboard where the browser allows it, else the old copy command on the selected field.
+  document.querySelectorAll('[data-copy]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var field = document.getElementById(btn.getAttribute('data-copy'));
+      var live = document.querySelector('.lk-live');
+      var label = 'Копирай';
+      field.focus(); field.select(); field.setSelectionRange(0, field.value.length);
+      function done() {
+        btn.textContent = 'Копирано'; btn.classList.add('done');
+        if (live) live.textContent = 'Линкът е копиран.';
+        setTimeout(function () { btn.textContent = label; btn.classList.remove('done'); }, 2200);
+      }
+      function old() { try { if (document.execCommand('copy')) done(); } catch (e) { /* the text stays selected */ } }
+      if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(field.value).then(done, old);
+      else old();
+    });
+  });
+</script>
 {% endblock %}

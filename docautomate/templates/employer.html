@@ -54,7 +54,7 @@
 {% endfor %}</tbody></table>
 {% else %}<p class="empty">Фирмата още няма длъжности.</p>{% endif %}
 {% if current_user.is_super %}
-<form method="post" action="{{ url_for('employer_delete', eid=row.id) }}" class="danger-zone" onsubmit="return confirm('Да изтрия ли работодателя заедно с длъжностите му (с текстовете на обосновката и ДХ) и фирмените документи? Не може да се върне.')">
+<form method="post" action="{{ url_for('employer_delete', eid=row.id) }}" class="danger-zone" data-confirm="Да изтрия ли работодателя заедно с длъжностите му (с текстовете на обосновката и ДХ) и фирмените документи? Не може да се върне." data-confirm-ok="Изтрий">
   <button class="btn danger" data-help="delete" title="Изтрива работодателя с длъжностите и фирмените документи. Може само ако няма работници и случаи. Само за супер юзър.">Изтрий работодателя</button>
 </form>
 {% endif %}

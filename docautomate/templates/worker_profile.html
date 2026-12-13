@@ -92,7 +92,7 @@
         <td>{{ h.employer_name }}</td><td>{{ h.position_title or '—' }}</td><td>{{ h.location or '—' }}</td>
         <td class="preline">{{ h.description or '—' }}</td><td>{{ h.source or '—' }}</td>
         <td class="row-actions"><a class="btn link" href="{{ url_for('employment_history_edit', cid=row.id, hid=h.id) }}" data-help="history-edit" title="Отваря този запис за поправка">промени</a>
-          <form method="post" action="{{ url_for('employment_history_delete', cid=row.id, hid=h.id) }}" class="inline" onsubmit="return confirm('Да изтрия ли този запис от трудовата история?')"><button class="btn link danger" data-help="history-delete" title="Изтрива този запис завинаги, след потвърждение">изтрий</button></form></td>
+          <form method="post" action="{{ url_for('employment_history_delete', cid=row.id, hid=h.id) }}" class="inline" data-confirm="Да изтрия ли този запис от трудовата история?" data-confirm-ok="Изтрий"><button class="btn link danger" data-help="history-delete" title="Изтрива този запис завинаги, след потвърждение">изтрий</button></form></td>
       </tr>
     {% endfor %}
     </tbody>
@@ -120,7 +120,7 @@
         <td>{% if a.wage_basis %}{{ a.wage_basis }} {{ a.wage_currency }}{% if a.wage_period %} · {{ a.wage_period }}{% endif %}{% else %}—{% endif %}</td>
         <td class="preline">{{ a.notes or a.payroll_notes or '—' }}</td>
         <td class="row-actions"><a class="btn link" href="{{ url_for('assignment_edit', aid=a.id) }}" data-help="assignment-edit" title="Отваря това разпределение за поправка">промени</a>
-          <form method="post" action="{{ url_for('assignment_delete', aid=a.id) }}" class="inline" onsubmit="return confirm('Да изтрия ли това разпределение?')"><button class="btn link danger" data-help="assignment-delete" title="Изтрива това разпределение завинаги, след потвърждение">изтрий</button></form></td>
+          <form method="post" action="{{ url_for('assignment_delete', aid=a.id) }}" class="inline" data-confirm="Да изтрия ли това разпределение?" data-confirm-ok="Изтрий"><button class="btn link danger" data-help="assignment-delete" title="Изтрива това разпределение завинаги, след потвърждение">изтрий</button></form></td>
       </tr>
     {% endfor %}
     </tbody>

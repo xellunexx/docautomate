@@ -117,6 +117,23 @@
     <input id="s-portal_name" name="portal_name" value="{{ s['portal_name'] }}" data-help="set:portal_name">
     <p class="help">{{ meta['portal_name'][1] }}</p>
   </div>
+  <h2>Линк за преглед (бъдещи клиенти)</h2>
+  <div class="field"><label for="s-preview_days">{{ meta['preview_days'][0] }}</label>
+    <input id="s-preview_days" name="preview_days" value="{{ s['preview_days'] }}" inputmode="numeric" data-help="set:preview_days">
+    <p class="help">{{ meta['preview_days'][1] }}</p>
+  </div>
+  <div class="field"><label for="s-preview_max_days">{{ meta['preview_max_days'][0] }}</label>
+    <input id="s-preview_max_days" name="preview_max_days" value="{{ s['preview_max_days'] }}" inputmode="numeric" data-help="set:preview_max_days">
+    <p class="help">{{ meta['preview_max_days'][1] }}</p>
+  </div>
+  <div class="field"><label for="s-preview_card">{{ meta['preview_card'][0] }}</label>
+    <select id="s-preview_card" name="preview_card" data-help="set:preview_card" title="{{ meta['preview_card'][0] }}"><option value="short" {{ 'selected' if s['preview_card'] == 'short' }}>{{ choice_labels['short'] }}</option><option value="full" {{ 'selected' if s['preview_card'] == 'full' }}>{{ choice_labels['full'] }}</option></select>
+    <p class="help">{{ meta['preview_card'][1] }}</p>
+  </div>
+  <div class="field"><label for="s-portal_contact">{{ meta['portal_contact'][0] }}</label>
+    <input id="s-portal_contact" name="portal_contact" value="{{ s['portal_contact'] }}" data-help="set:portal_contact">
+    <p class="help">{{ meta['portal_contact'][1] }}</p>
+  </div>
   <div class="form-actions"><button class="btn primary" data-help="save-settings" title="Записва настройките; важат веднага">Запиши настройките</button></div>
 </form>
 {% endblock %}

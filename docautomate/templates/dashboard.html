@@ -21,7 +21,7 @@
 <p class="muted small">Период: {{ start|bgdate }} – {{ end|bgdate }} (двете дати се включват). Забавянията, статусите и сроковете на пребиваване са към днес, {{ today|bgdate }}.</p>
 
 <section class="kpis">
-  <details class="kpi {{ 'red' if delayed|selectattr('delay', 'eq', 'red')|list }}">
+  <details class="kpi {{ 'red' if delayed|selectattr('delay', 'eq', 'red')|list }}" data-sheet-details data-sheet-title="Забавяния">
     <summary data-help="kpi-delays" title="Работници, които стоят в статуса си по-дълго от позволеното (оранжево, после червено). Кликнете за списъка.">
       <b>{{ delayed|length }}</b><span>забавяния</span>
       <small>{{ delayed|selectattr('delay', 'eq', 'red')|list|length }} червени · {{ delayed|selectattr('delay', 'eq', 'orange')|list|length }} оранжеви</small></summary>
@@ -29,25 +29,25 @@
     {% for x in delayed %}<tr><td>{{ worker_link(x.r) }}</td><td>{{ x.r.employer or '' }}</td><td><span class="tag delay-{{ x.delay }}">{{ x.r.status }}</span></td><td class="num">{{ x.days_in_status }}</td><td>{{ x.r.assigned }}</td></tr>{% endfor %}
     </tbody></table>{% else %}<p class="empty">Няма забавяния.</p>{% endif %}
   </details>
-  <details class="kpi {{ 'orange' if stalled }}">
+  <details class="kpi {{ 'orange' if stalled }}" data-sheet-details data-sheet-title="Без движение">
     <summary data-help="kpi-stalled" title="Работници без смяна на статуса от {{ stall_days }} или повече дни, които имат следваща стъпка. Кликнете за списъка.">
       <b>{{ stalled|length }}</b><span>без движение</span><small>{{ stall_days }}+ дни в същия статус</small></summary>
     {% if stalled %}<table class="list small"><thead><tr><th>Работник</th><th>Статус</th><th class="num">Дни</th><th>Следваща стъпка</th><th>Отговорник</th></tr></thead><tbody>
     {% for x in stalled %}<tr><td>{{ worker_link(x.r) }}</td><td>{{ x.r.status }}</td><td class="num">{{ x.days }}</td><td>{{ x.next }}</td><td>{{ x.r.assigned }}</td></tr>{% endfor %}
     </tbody></table>{% else %}<p class="empty">Всички работници са в движение.</p>{% endif %}
   </details>
-  <details class="kpi">
+  <details class="kpi" data-sheet-details data-sheet-title="Работници по статус">
     <summary data-help="kpi-status" title="Брой работници във всеки статус. Кликнете за разбивката."><b>{{ rows|length }}</b><span>работници</span><small>по статус – кликнете</small></summary>
     <ul class="status-counts">{% for s, n in status_counts %}<li><a href="{{ url_for('schedule', **dict(keep_args, status=s)) }}" data-help="status-link" title="Отваря Справки (График) с този статус и същите филтри">{{ s }}</a> <b>{{ n }}</b></li>{% endfor %}</ul>
   </details>
-  <details class="kpi {{ 'red' if permits.rows|selectattr('delay', 'eq', 'red')|list }}">
+  <details class="kpi {{ 'red' if permits.rows|selectattr('delay', 'eq', 'red')|list }}" data-sheet-details data-sheet-title="Получено разрешение в периода">
     <summary data-help="kpi-permits" title="Разрешенията, получени в избрания период (по датата „Получено разрешение“), какъвто и да е статусът на работника сега. Кликнете за списъка.">
       <b>{{ permits.rows|length }}</b><span>получено разрешение</span><small>получени в периода</small></summary>
     {% if permits.rows %}<table class="list small"><thead><tr><th>Работник</th><th>Работодател</th><th>Тип виза</th><th>Получено на</th><th class="num">Дни</th><th>Статус</th><th>Отговорник</th></tr></thead><tbody>
     {% for x in permits.rows %}<tr><td>{{ worker_link(x.r) }}</td><td>{{ x.r.employer or '' }}</td><td>{{ x.r.visa_type or '' }}</td><td><span class="tag {{ 'delay-' ~ x.delay if x.delay }}">{{ x.date|bgdate }}</span></td><td class="num">{{ x.days }}</td><td>{{ x.r.status }}</td><td>{{ x.r.assigned }}</td></tr>{% endfor %}
     </tbody></table>{% else %}<p class="empty">Няма получени разрешения в този период.</p>{% endif %}
   </details>
-  <details class="kpi {{ 'red' if residence.red else '' }}">
+  <details class="kpi {{ 'red' if residence.red else '' }}" data-sheet-details data-sheet-title="Пребиваване изтича скоро">
     <summary data-help="kpi-residence" title="Дни до „Срок на пребиваване“: червено 0–60, оранжево 61–90, жълто 91–120. Кликнете за списъците.">
       <b>{{ residence.red|length + residence.orange|length + residence.yellow|length }}</b><span>пребиваване изтича скоро</span>
       <small><span class="res-red">{{ residence.red|length }}</span> · <span class="res-orange">{{ residence.orange|length }}</span> · <span class="res-yellow">{{ residence.yellow|length }}</span> · изтекли {{ residence.expired|length }} · без дата {{ residence.none|length }}</small></summary>
@@ -57,12 +57,35 @@
     {% endfor %}
     {% if residence.none %}<p class="muted small">Без въведена дата: {{ residence.none|length }}</p>{% endif %}
   </details>
-  <details class="kpi">
+  <details class="kpi" data-sheet-details data-sheet-title="Събития за периода">
     <summary data-help="kpi-events" title="Дата на входиране, интервю за виза, пристигане, регистрация, подаване и взимане на ЛК в избрания период. Кликнете за списъка."><b>{{ events|length }}</b><span>събития за периода</span>
       <small>{% for k, l in event_kinds %}{{ l }} {{ event_counts[k] }}{{ ' · ' if not loop.last }}{% endfor %}</small></summary>
     {% if events %}<ul class="plain">{% for e in events %}<li>{{ e.date|bgdate }} · <b>{{ e.label }}</b> · {{ worker_link(e.r) }} · {{ e.r.employer or '' }} · {{ e.r.assigned }}</li>{% endfor %}</ul>
     {% else %}<p class="empty">Няма събития в периода.</p>{% endif %}
   </details>
+</section>
+
+{# „Чакат ход“ (Компас stage 5, from design В): who needs the next move today – the delayed first (red, then orange,
+   as the card above lists them), then those without movement. Built from the same two lists as the cards; read-only:
+   each entry is a link to the worker, where the status is changed. #}
+{% set next_of = {} %}{% for x in stalled %}{% set _ = next_of.update({x.r.id: x.next}) %}{% endfor %}
+{% set waiting = [] %}{% set seen = [] %}
+{% for x in delayed %}{% if x.r.id not in seen %}{% set _ = seen.append(x.r.id) %}{% set _ = waiting.append({'r': x.r, 'days': x.days_in_status, 'why': x.delay, 'next': next_of.get(x.r.id)}) %}{% endif %}{% endfor %}
+{% for x in stalled %}{% if x.r.id not in seen %}{% set _ = seen.append(x.r.id) %}{% set _ = waiting.append({'r': x.r, 'days': x.days, 'why': 'stalled', 'next': x.next}) %}{% endif %}{% endfor %}
+<section class="panel waiting" id="waiting" aria-labelledby="waiting-h">
+  <div class="head-row"><h2 id="waiting-h">Чакат ход <span class="muted">{{ waiting|length }}</span></h2></div>
+  <p class="help">Първо забавените (червено, после оранжево), после тези без движение от {{ stall_days }}+ дни. Тук само се гледа: следващата стъпка се прави в профила на работника.</p>
+  {% if waiting %}<ol class="waiting-list">
+  {% for w in waiting[:12] %}<li class="w-{{ w.why }}">
+    <a href="{{ url_for('candidate', cid=w.r.id) }}" data-help="waiting-link" title="Отваря профила на работника, за да направите следващата стъпка">№ {{ w.r.ref_no }} {{ w.r.name_cyr or w.r.name_lat }}</a>
+    <span class="tag {{ 'delay-' ~ w.why if w.why != 'stalled' }}">{{ w.r.status }}</span>
+    <span class="w-days">{{ w.days }} дни</span>
+    {% if w.next %}<span class="w-next">следва: {{ w.next }}</span>{% endif %}
+    {% if w.r.assigned %}<small class="muted">{{ w.r.assigned }}</small>{% endif %}
+  </li>{% endfor %}
+  </ol>
+  {% if waiting|length > 12 %}<p class="muted small">И още {{ waiting|length - 12 }} – в картите „забавяния“ и „без движение“ горе.</p>{% endif %}
+  {% else %}<p class="empty">Никой не чака ход днес.</p>{% endif %}
 </section>
 
 <section class="panel" id="calendar">
@@ -98,3 +121,4 @@
 </section>
 {% if not pdf %}<p class="muted small">На сървъра няма програма за PDF: документите излизат само в Word.</p>{% endif %}
 {% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='sheet.js') }}"></script>{% endblock %}

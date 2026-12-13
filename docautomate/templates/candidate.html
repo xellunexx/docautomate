@@ -97,7 +97,7 @@
 {% set st, dls = step %}
 <section class="panel" id="pipeline">
   <div class="head-row"><h2>Процес</h2>
-    <form method="post" action="{{ url_for('worker_run', cid=row.id) }}" onsubmit="return confirm('Да пусна ли процеса? Може да смени статуса няколко етапа напред, да запише текстове в длъжността и да генерира документи.')"><button class="btn primary" id="run-btn" data-help="run" {{ 'disabled' if not st.next }} title="Минава сам през етапите, докъдето стигат данните: сменя статуса (може няколко пъти), генерира документите и, ако AI е включен, пише липсващата обосновка и ДХ в длъжността. Спира, където липсват данни или трябва човек да потвърди.">▶ Пусни процеса</button></form></div>
+    <form method="post" action="{{ url_for('worker_run', cid=row.id) }}" data-confirm="Да пусна ли процеса? Може да смени статуса няколко етапа напред, да запише текстове в длъжността и да генерира документи." data-confirm-ok="Пусни"><button class="btn primary" id="run-btn" data-help="run" {{ 'disabled' if not st.next }} title="Минава сам през етапите, докъдето стигат данните: сменя статуса (може няколко пъти), генерира документите и, ако AI е включен, пише липсващата обосновка и ДХ в длъжността. Спира, където липсват данни или трябва човек да потвърди.">▶ Пусни процеса</button></form></div>
   {% if run %}
   <div class="run-result run-{{ run.stop.kind if run.stop else 'end' }}" id="run-result" role="status">
     {% if run.done %}<p><b>Направено:</b> {% for a, b in run.done %}„{{ a }}“ → „{{ b }}“{{ ', ' if not loop.last }}{% endfor %}.</p>
@@ -254,7 +254,7 @@
 </section>
 <div id="attachments">{{ attachments(attach_groups, files, 'worker', row.id, mrz=ocr) }}</div>
 {% if current_user.is_super %}
-<form method="post" action="{{ url_for('candidate_delete', cid=row.id) }}" class="danger-zone" onsubmit="return confirm('Да изтрия ли работника, неговите случаи, генерирани документи и прикачени файлове? Не може да се върне.')">
+<form method="post" action="{{ url_for('candidate_delete', cid=row.id) }}" class="danger-zone" data-confirm="Да изтрия ли работника, неговите случаи, генерирани документи и прикачени файлове? Не може да се върне." data-confirm-ok="Изтрий">
   <button class="btn danger" data-help="delete" title="Изтрива работника, случаите му, генерираните документи и файловете. Само за супер юзър. Изтриването се записва в историята; четенето от Airtable няма да го върне.">Изтрий работника</button>
 </form>
 {% endif %}

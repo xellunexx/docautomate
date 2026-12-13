@@ -86,13 +86,22 @@ def video_embed(url: str | None) -> dict | None:
 
 SESSION_SQL = """
 SELECT s.*, l.employer_id, l.contract_id, l.active AS link_active, l.valid_until, l.contact_email, l.visibility,
-       c.status AS contract_status, c.number AS contract_number, e.name AS employer_name
+       c.status AS contract_status, c.number AS contract_number, e.name AS employer_name,
+       (p.link_id IS NOT NULL) AS is_preview
 FROM a3_portal_session s
 JOIN a3_link l ON l.id = s.link_id
 JOIN a3_contract c ON c.id = l.contract_id
 JOIN employer e ON e.id = l.employer_id
+LEFT JOIN a3_link_preview p ON p.link_id = l.id
 WHERE s.sid_hash = ? AND s.expires_at > ?
 """
+# A preview session (docs/leasing.md §10) reaches only these; every other portal page answers 403, so a page added
+# later is closed to previews until it is put here. With the full card the photo and the CV join them.
+PREVIEW_OK = {"lease_portal.home", "lease_portal.worker", "lease_portal.code", "lease_portal.code_send",
+              "lease_portal.logout"}
+PREVIEW_FULL_CARD = {"lease_portal.photo", "lease_portal.cv", "lease_portal.cv_view"}
+PREVIEW_CLOSED = ("Това е линк за преглед: в него се виждат само работниците. Резервация се прави след подписан "
+                  "договор – свържете се с нас.")
 
 
 def sha(text: str) -> str:
@@ -104,9 +113,42 @@ def stamp(dt: datetime) -> str:
 
 
 def link_usable(row, today: date) -> bool:
-    status = row["contract_status"]
-    return bool(row["link_active"] if "link_active" in row.keys() else row["active"]) and status == "signed" and (
-        not row["valid_until"] or row["valid_until"] >= today.isoformat())
+    """The one rule for both kinds of link (docs/leasing.md §10). A full link works while its contract is signed; a
+    preview link while its contract is a draft, and only up to its end date. The preview flag is read by name: a
+    query that did not select it raises instead of treating a preview as a full link."""
+    active = bool(row["link_active"] if "link_active" in row.keys() else row["active"])
+    until = row["valid_until"]
+    if row["is_preview"]:
+        return active and row["contract_status"] == "draft" and bool(until) and until >= today.isoformat()
+    return active and row["contract_status"] == "signed" and (not until or until >= today.isoformat())
+
+
+def link_state(row, today: date) -> tuple[str, str]:
+    """The one wording of a link's state for every staff page (docs/leasing.md §11): (tone, text), tone "ok" exactly
+    when `link_usable` is true, "warn" when the link is on but does not work, "off" when staff stopped it."""
+    active = bool(row["link_active"] if "link_active" in row.keys() else row["active"])
+    until = row["valid_until"]
+    usable = link_usable(row, today)
+    if not active:
+        tone, text = "off", "Спрян"
+    elif usable:
+        tone, text = "ok", f"Работи до {lease_status.bg(lease_status.d(until))}" if until else "Работи"
+    elif row["contract_status"] != ("draft" if row["is_preview"] else "signed"):
+        tone, text = "warn", f"Не работи: договорът е „{dict(lease_db.CONTRACT_STATUSES)[row['contract_status']]}“"
+    elif until:
+        tone, text = "warn", f"Изтекъл: важеше до {lease_status.bg(lease_status.d(until))}"
+    else:
+        tone, text = "warn", "Не работи: няма дата „Валиден до“"
+    return tone, text
+
+
+def preview_card(db) -> str:
+    """The card a prospect sees: „short“ (default) or „full“ (setting preview_card)."""
+    return "full" if lease_db.setting(db, "preview_card") == "full" else "short"
+
+
+def _card_mode(db) -> str | None:
+    return preview_card(db) if g.portal["is_preview"] else None
 
 
 def who() -> str:
@@ -157,6 +199,9 @@ def _gate():
         return None
     if g.portal is None:
         return _closed()
+    if g.portal["is_preview"] and request.endpoint not in (
+            PREVIEW_OK | (PREVIEW_FULL_CARD if preview_card(db) == "full" else set())):
+        return _closed(403, PREVIEW_CLOSED)
     if request.method == "POST" and not hmac.compare_digest(request.form.get("csrf", ""), g.portal["csrf"]):
         return _closed(400, "Формулярът е остарял. Отворете страницата отново и опитайте пак.")
     if g.portal["verified_at"] is None and request.endpoint not in UNVERIFIED_OK:
@@ -203,9 +248,12 @@ def _portal_globals():
     level, sep, notice_text = (raw_notice or "").partition("\x1f")
     if not sep:
         level, notice_text = "error", raw_notice
+    preview = bool(g.portal["is_preview"])
     return {"P": {"employer": g.portal["employer_name"], "contract": g.portal["contract_number"],
                   "csrf": g.portal["csrf"], "notice": notice_text, "notice_level": level,
-                  "brand": lease_db.portal_name(db), "verified": bool(g.portal["verified_at"])}}
+                  "brand": lease_db.portal_name(db), "verified": bool(g.portal["verified_at"]),
+                  "preview": preview, "until": g.portal["valid_until"] if preview else "",
+                  "contact": lease_db.setting(db, "portal_contact").strip() if preview else ""}}
 
 
 # ---------------------------------------------------------------- entry and e-mail code
@@ -214,7 +262,8 @@ def _portal_globals():
 def enter(token):
     db = get_db()
     today = date.today()
-    link = db.execute("SELECT l.*, c.status AS contract_status FROM a3_link l JOIN a3_contract c ON c.id=l.contract_id"
+    link = db.execute("SELECT l.*, c.status AS contract_status, (p.link_id IS NOT NULL) AS is_preview FROM a3_link l"
+                      " JOIN a3_contract c ON c.id=l.contract_id LEFT JOIN a3_link_preview p ON p.link_id=l.id"
                       " WHERE l.token_hash=?", (sha(token),)).fetchone() if len(token) < 200 else None
     if link is None or not link_usable(link, today):
         return _closed(404, "Този линк не е активен. Свържете се с нас за нов линк.")
@@ -357,7 +406,7 @@ def home():
     db = get_db()
     today = date.today()
     soon_days = lease_db.int_setting(db, "soon_days")
-    cards = lease_workers.portal_cards(db, _visible(db, today), today)
+    cards = lease_workers.portal_cards(db, _visible(db, today), today, preview=_card_mode(db))
     soon_until = today + timedelta(days=soon_days)
     for c in cards:
         c["soon"] = c["status_key"] in ("working", "planned") and c["free_from"] is not None and \
@@ -409,7 +458,7 @@ def worker(cid):
     vis = _visible(db, today, [cid])
     if cid not in vis:
         abort(404)
-    card = lease_workers.portal_cards(db, vis, today, with_cv=True)[0]
+    card = lease_workers.portal_cards(db, vis, today, with_cv=True, preview=_card_mode(db))[0]
     start = max(card["free_from"] or today, today + timedelta(days=1))
     video = video_embed(card["video_url"])
     if video:   # this page, and only it, may load the one player or video server the card needs

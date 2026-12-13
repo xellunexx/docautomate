@@ -755,6 +755,55 @@ reason and no way to find a month that works. Design approved („Yes, build it�
 Consequence said plainly: the list is checked month by month with the same assignments and hours a pro forma reads,
 so it never offers a month the pro forma would refuse as empty; a month whose rates are missing is still offered and
 the pro forma then names the missing rate. In the demo the list also shows the invented history months (Бета
-January–April, Хотел Алфа May–October 2026): they have hours and were never invoiced. Not done: the leasing sub-menu
-does not light its tab on the refused page or on the deduction edit page (`_lease_nav.html`, outside this lane's file
-list). Measured: `df5c4c9`; new tests 5 red → 5 green; lease files 146 passed, 0 failed (15 files; test_help.py 5 passed); full suite 527 passed, 0 failed, 3 skipped in 26:49 (before: 522; +5 = tests/test_lease_invoice_months.py). Demo: Sunita Rai е при Ресторант Бета от 01.11.2026 с 168 ч за ноември. През линка: „Направи проформа“ за Бета, декември 2028 → „Ресторант Бета ООД няма работник по преотдаване през Декември 2028. Месеци с часове без фактура: Януари 2026, Февруари 2026, Март 2026, Април 2026, Ноември 2026.“; декември 2026 → „има работници … (Sunita Rai), но за месеца няма въведени часове“ с връзка към часовете; изборът остава; „Чакат проформа“ показва 11 месеца (измислената история на Бета и Хотел Алфа плюс ноември на Бета); отказите не записват нищо. Проформата за Бета, ноември 2026 не е направена – оставена за Xel.
+January–April, Хотел Алфа May–October 2026): they have hours and were never invoiced. The leasing sub-menu now lights its tab on the refused page („Фактури“) and on the deduction edit page
+(„Заплати“): `_lease_nav.html`, outside this lane's file list, edited with the operator's approval („Yes, edit it“),
+`2793e44`; a test checks that every leasing office page of the help sweep lights exactly one tab (5 pages failed
+before, none after); lease files 147 passed, 0 failed (15 files; test_help.py 5 passed); full suite 528 passed, 0 failed, 3 skipped in 27:21 (before: 527; +1 = the menu test). Measured: `df5c4c9`; new tests 5 red → 5 green; lease files 146 passed, 0 failed (15 files; test_help.py 5 passed); full suite 527 passed, 0 failed, 3 skipped in 26:49 (before: 522; +5 = tests/test_lease_invoice_months.py). Demo: Sunita Rai е при Ресторант Бета от 01.11.2026 с 168 ч за ноември. През линка: „Направи проформа“ за Бета, декември 2028 → „Ресторант Бета ООД няма работник по преотдаване през Декември 2028. Месеци с часове без фактура: Януари 2026, Февруари 2026, Март 2026, Април 2026, Ноември 2026.“; декември 2026 → „има работници … (Sunita Rai), но за месеца няма въведени часове“ с връзка към часовете; изборът остава; „Чакат проформа“ показва 11 месеца (измислената история на Бета и Хотел Алфа плюс ноември на Бета); отказите не записват нищо. Проформата за Бета, ноември 2026 не е направена – оставена за Xel.
+
+### After turn 4 — a preview link for prospects (2026-12-05)
+
+The operator asked how a potential employer gets a link to the worker cards. Today none can: a link is made only
+for a signed contract and works only while it is signed. Design `docs/leasing.md` §10 („Yes, write it up“), built
+with its defaults („Build with defaults“), `4286016`:
+
+| What | Where |
+|---|---|
+| „Линк за преглед“ on a draft contract; 14 days by default, at most 30 (two settings) | `lease_admin.link_new`, `lease_db.preview_until` |
+| one rule for both kinds: full → signed, preview → draft and up to its end date; the flag is read by name | `lease_portal.link_usable` |
+| a preview reaches only the worker list, the worker page, the code pages and „изход“; every other portal page answers 403 | `lease_portal._gate`, `PREVIEW_OK` |
+| the short card: first name and initial, age, no photo, CV, video, work before Bulgaria, comments, hours; firm names never | `lease_workers.portal_cards(preview=…)` |
+| the offered price from the draft's rates; a contact line from the settings | `lease_portal_worker.html`, `portal_contact` |
+| signing or terminating stops the previews and ends their sessions, with a journal line | `lease_admin._stop_previews` |
+| a mail of its own | `lease_mail_preview.html` |
+| the client list counts the links that work today by the same rule; a working preview is shown apart (before, an expired full link was counted) | `lease_admin.clients`, `lease_clients.html` |
+
+Existing test changed: `tests/test_lease_portal.py::settings_form` (the helper that posts every setting of the settings page) gained the four new settings; without them the page refuses the form, as it refuses any missing number setting.
+Measured: tests/test_lease_preview.py 9 red → 9 green; four deliberate breaks each caught; lease files 156 passed, 0 failed (16 files; test_help.py 5 passed);
+full suite 537 passed, 0 failed, 3 skipped in 32:22 (before: 528; +9 = tests/test_lease_preview.py). Demo: over the link: a new invented firm Хотел Гама ЕООД, a draft „Оферта 12/2026“ with rates 12.50 / 12.00 / 11.50; „Линк за преглед“ until 19.12.2026; after the code the menu is only „Работници“, the header says „Преглед до 19.12.2026“, 4 cards with short names and ages, 0 reserve buttons; the worker page shows the status and „Цена по оферта 12,50 евро/час без ДДС“, no photo, CV or video; reservations, invoices, the photo and a reserve POST answer 403; the client page says „преглед до 19.12.2026“; the client list says „0 + 1 за преглед“. Found on the demo and fixed
+before the measured runs: the preview page printed „свободен от“ with the earliest reservation day for a worker
+still preparing documents; it now shows the status line only. Not checked: the legal question (for the lawyer).
+
+### After turn 4 — the link generator redesigned (2026-12-11)
+
+The operator: „staff mngmt leasing module link generator brought to perfection … designed, executed, verified …
+in a single sweep“. Design `docs/leasing.md` §11. The illness: a link's state was worded in three templates by three
+copies of the rule, and the contract page said „активен“ for a link that no longer worked.
+
+| What | Where |
+|---|---|
+| one state wording on top of `link_usable`; green exactly when the link works | `lease_portal.link_state` |
+| one list of links for the contract and the client page (kind, state, who it sees, e-mail, settings) | `lease_links_list.html`, `lease_admin._link_rows` |
+| where the next link goes, said before „Генерирай линк“ | `lease_admin._delivery` |
+| the hand-over card: „Копирай“, the delivery line, „Напиши имейл“ (subject, text, link), „Какво следва“ | `lease_link_created.html`, `lease_admin._link_mail` |
+| link settings: fact cards, a waiting code shown large, three tiles, profession chips, worker search and count | `lease_link.html` |
+| styles only from the theme tokens, prefixed `lk-`; staff-side leasing rules with fixed colours moved to tokens | `static/lease.css` |
+
+Merged first: the live branch's LFX1 fixes (`60680fc`, `7e9b091`), conflicts kept from both sides (`lease_portal.py`
+`_portal_globals`, `lease_portal_base.html`, `lease_portal_workers.html`); merge commit `c41a834`, redesign `d6f1af6`.
+Existing test changed: `tests/test_lease_preview.py` looked for the client page's old words „преглед до …“; it now
+checks the shared list's row (`>Преглед<`, „Работи до …“).
+Measured: tests/test_lease_links_ui.py 4 red → 4 green; full suite 558 passed, 0 failed, 3 skipped in 25:23 (before: 537; +17 = tests/test_lease_lfx1.py from the merge, +4 = tests/test_lease_links_ui.py). Browser: the demo at 1280 and 375 px, and a
+local copy of `sm/kompas` (the server's design) in light and dark mode; what was found and fixed is in §11.5.
+Not ours, reported: in Компас's dark mode every form field of the program is white with pale text (`style.css`
+`input, select, textarea { background: #fff }` on `sm/kompas`).
+Not done here: merging into the line the server runs and deploying — the operator's step under this lane's rules.
