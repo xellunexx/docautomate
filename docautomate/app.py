@@ -507,7 +507,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                                statuses=sched.worker_statuses(), sched_text=sched.TEXT_FIELDS,
                                sched_dates=sched.DATE_FIELDS, sm_dates=dict(sched.date_fields()[len(sched.DATE_FIELDS):]),
                                history=d.execute("SELECT * FROM status_history WHERE candidate_id=?"
-                                                 " ORDER BY id DESC", (cid or 0,)).fetchall(),
+                                                 " AND deleted_at IS NULL ORDER BY id DESC", (cid or 0,)).fetchall(),
                                plan=worker_doc_plan(cid) if row else None,
                                iplan=worker_doc_plan(cid, stage="interview") if row else None, users=auth.active_users([row["assigned_user_id"]] if row else []),
                                gens=_worker_generations(cid) if row else ([], {}), pdf=render.converter_name(),
@@ -1549,6 +1549,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             _drop_thumbs(a)
         d.execute("DELETE FROM attachment WHERE owner_type='worker' AND owner_id=?", (cid,))
         airtable_sync.forget_deleted(d, cid, label)   # else the next Airtable read adds the worker again
+        dbm.retire_status_history(d, cid)   # REPORTS-1: SQLite reuses the id for the next new worker
         d.execute("DELETE FROM candidate WHERE id=?", (cid,))
         auth.log("delete", "candidate", cid, label, "", json.dumps(dict(row), ensure_ascii=False, default=str), "")
         d.commit()

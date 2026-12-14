@@ -39,12 +39,13 @@
     <pre class="mail-preview">{{ g.mail[1] }}</pre>
   </details>{% endif %}
   <div class="form-actions">
-    <a class="btn" href="{{ url_for('insurance_xlsx', eid=g.employer.id) }}" data-help="ins-xlsx" title="Сваля Excel файла за застрахователя за този работодател">Свали Excel</a>
+    {% if g.no_rows %}<button type="button" class="btn" data-help="ins-xlsx" title="Няма файл: {{ g.no_rows }}" disabled>Свали Excel</button>
+    {% else %}<a class="btn" href="{{ url_for('insurance_xlsx', eid=g.employer.id) }}" data-help="ins-xlsx" title="Сваля Excel файла за застрахователя за този работодател">Свали Excel</a>{% endif %}
     <form method="post" action="{{ url_for('insurance_send', eid=g.employer.id) }}" style="display:inline" onsubmit="this.querySelector('button').disabled=true">
       <button class="btn primary" data-help="ins-send" title="{{ 'Не може да се изпрати: ' ~ g.blockers|join('; ') if g.blockers else 'Изпраща писмото с Excel файла до застрахователя' }}" {{ 'disabled' if g.blockers }}>Изпрати на застрахователя</button>
     </form>
     <form method="post" action="{{ url_for('insurance_mark', eid=g.employer.id) }}" style="display:inline" onsubmit="this.querySelector('button').disabled=true">
-      <button class="btn" data-help="ins-mark" title="Отбелязва работниците с пълни данни като заявени ръчно, без да праща писмо">Отбележи като изпратено</button>
+      <button class="btn" data-help="ins-mark" title="{{ 'Няма какво да се отбележи: ' ~ g.no_rows if g.no_rows else 'Отбелязва работниците с пълни данни като заявени ръчно, без да праща писмо' }}" {{ 'disabled' if g.no_rows }}>Отбележи като изпратено</button>
     </form>
   </div>
   {% if g.blockers %}<p class="muted small">Изпращането не е възможно: {{ g.blockers|join('; ') }}.</p>{% endif %}

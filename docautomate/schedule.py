@@ -140,12 +140,21 @@ RESIDENCE_BANDS = (("red", 0, 60), ("orange", 61, 90), ("yellow", 91, 120))
 
 
 def _day(value) -> date | None:
+    """A stored date as a day: ISO (with or without time) or Bulgarian dd.mm.yyyy, the one date reader of the
+    program (REPORTS-6). None when empty or unreadable."""
     if not value:
         return None
+    if isinstance(value, datetime):
+        return value.date()
     if isinstance(value, date):
         return value
+    text = str(value).strip()
     try:
-        return datetime.fromisoformat(str(value)[:19]).date()
+        return datetime.fromisoformat(text[:19]).date()
+    except ValueError:
+        pass
+    try:
+        return datetime.strptime(text[:10].strip(), "%d.%m.%Y").date()
     except ValueError:
         return None
 
@@ -154,19 +163,16 @@ def _day(value) -> date | None:
 # row an import writes for the first status has old_status ''). Add it to a worker query as `status_entered_at`
 # (the alias of the candidate table is `ca`) so that a return to „Нов“ restarts the clock (battery D7-02).
 STATUS_ENTERED_SQL = ("(SELECT max(h.changed_at) FROM status_history h WHERE h.candidate_id=ca.id"
-                      " AND h.new_status=ca.status AND h.old_status<>'') AS status_entered_at")
+                      " AND h.new_status=ca.status AND h.old_status<>'' AND h.deleted_at IS NULL) AS status_entered_at")
 
 
 def status_start(status: str, status_changed_at, created_at, entered_at=None) -> date | None:
     """Day the status was set in the program: creation for „Нов“ (for workers from Airtable, their creation
     there), else the manual change. A worker moved BACK to „Нов“ (entered_at: the history row of that move)
-    counts from that move, not from creation. A move dated before the record's own creation belongs to a deleted
-    worker whose id SQLite reused (status_history is kept on delete) and is ignored (REP-2)."""
+    counts from that move, not from creation. A deleted worker's history is tagged and never read as entered_at
+    (STATUS_ENTERED_SQL, db.retire_status_history), so a later worker on the reused id is not affected."""
     if status == "Нов":
-        entered, created = _day(entered_at), _day(created_at)
-        if entered and (created is None or entered >= created):
-            return entered
-        return created or _day(status_changed_at)
+        return _day(entered_at) or _day(created_at) or _day(status_changed_at)
     return _day(status_changed_at) or _day(created_at)
 
 

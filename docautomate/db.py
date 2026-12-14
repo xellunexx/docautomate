@@ -325,7 +325,9 @@ CREATE TABLE IF NOT EXISTS status_history (
     old_status TEXT NOT NULL DEFAULT '',
     new_status TEXT NOT NULL,
     changed_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-    changed_by TEXT NOT NULL DEFAULT ''
+    changed_by TEXT NOT NULL DEFAULT '',
+    deleted_at TEXT                        -- set when the worker is deleted: the row stays as a record but is
+                                           -- never read as the history of a later worker on the same id
 );
 CREATE INDEX IF NOT EXISTS ix_status_history_candidate ON status_history(candidate_id);
 
@@ -487,6 +489,10 @@ _ADDED_COLUMNS = {
     "sync_state": [
         ("linked_at", "TEXT"),
     ],
+    # REPORTS-1: candidate ids are reused by SQLite after a delete; the deleted worker's history is tagged
+    "status_history": [
+        ("deleted_at", "TEXT"),
+    ],
 }
 
 
@@ -630,6 +636,8 @@ def init_db(conn: sqlite3.Connection) -> None:
     conn.execute("INSERT OR IGNORE INTO sync_deleted (airtable_id, label) SELECT airtable_id, '(изтрит по-рано)'"
                  " FROM sync_state WHERE candidate_id NOT IN (SELECT id FROM candidate)")
     conn.execute("DELETE FROM sync_state WHERE candidate_id NOT IN (SELECT id FROM candidate)")
+    # REPORTS-1: history of workers deleted before deleted_at existed (or by any path that skipped the tag)
+    retire_status_history(conn)
     for iso3, name, official, ru_gen, ru_instr, aliases in COUNTRIES:
         conn.execute(
             "INSERT OR IGNORE INTO country (iso3, name, name_official, name_ru_gen, name_ru_instr, aliases)"
@@ -677,6 +685,19 @@ def init_db(conn: sqlite3.Connection) -> None:
         conn.execute("UPDATE country SET name_en=? WHERE iso3=? AND name_en=''", (name_en, iso3))
         conn.execute("UPDATE country SET embassy=? WHERE iso3=? AND embassy=''", (embassy, iso3))
     conn.commit()
+
+
+def retire_status_history(conn: sqlite3.Connection, candidate_id: int | None = None) -> None:
+    """Tag status_history rows of a deleted worker (REPORTS-1). The rows stay as a record, but SQLite gives the
+    next new worker the same id (candidate.id has no AUTOINCREMENT), so every reader of a worker's history skips
+    tagged rows. With candidate_id: that worker, called by the delete before the row goes. Without: every row
+    whose worker no longer exists (the start-up migration; idempotent)."""
+    if candidate_id is None:
+        conn.execute("UPDATE status_history SET deleted_at=datetime('now','localtime')"
+                     " WHERE deleted_at IS NULL AND candidate_id NOT IN (SELECT id FROM candidate)")
+    else:
+        conn.execute("UPDATE status_history SET deleted_at=datetime('now','localtime')"
+                     " WHERE deleted_at IS NULL AND candidate_id=?", (candidate_id,))
 
 
 def step_done(conn: sqlite3.Connection, name: str) -> bool:
