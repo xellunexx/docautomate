@@ -30,9 +30,20 @@ staffconsult.tenderops.io {
 	request_body {
 		max_size 60MB
 	}
-	reverse_proxy 127.0.0.1:5000
+	reverse_proxy 127.0.0.1:5000 {
+		header_up -Cf-Connecting-Ip
+		header_up -Cf-Ray
+	}
 }
 ```
+
+**Visitor address (sign-in limits).** Behind Caddy the program takes the visitor's address from the right-most
+`X-Forwarded-For` entry, for a host listed in `PORTAL_HOSTS` (compared without port, trailing dot or case). A
+`Cf-Connecting-Ip`/`Cf-Ray` sent by a browser is never believed on the gateway: only Стаф Мениджмънт believes them,
+from the gateway's relay on this machine. Only if a Cloudflare tunnel (cloudflared) is put in front of the gateway,
+set `Environment=DOCAUTOMATE_TRUST_CF=1` in `docautomate.service` (and then do not expose port 5000 to anything
+else). The two `header_up -…` lines above are defence in depth: Caddy drops the browser's copies before they reach
+the program (`sudo systemctl reload caddy` after the edit).
 
 ## Units
 

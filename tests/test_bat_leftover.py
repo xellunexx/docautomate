@@ -22,6 +22,8 @@ def test_portal_session_address_follows_the_one_visitor_rule(lapp, monkeypatch):
     web server for a PORTAL_HOSTS address a Cf-Connecting-Ip the browser sent is still ignored."""
     ns = seed(lapp)
     monkeypatch.setenv("PORTAL_HOSTS", "portal.example")
+    monkeypatch.setenv("DOCAUTOMATE_PORTAL_KEY", "stafconsult")  # battery 3 AUTH-3: behind the gateway, as on the server;
+    # only there a loopback Cf-Connecting-Ip is the gateway's own
     lapp.test_client().get(f"/naem/l/{ns.ta}", headers={"Cf-Connecting-Ip": "192.168.1.23"})
     lapp.test_client().get(f"/naem/l/{ns.tb}", headers={"Host": "portal.example", "Cf-Connecting-Ip": "198.51.100.9",
                                                         "Cf-Ray": "forged", "X-Forwarded-For": "203.0.113.5"})

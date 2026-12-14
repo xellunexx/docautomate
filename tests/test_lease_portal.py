@@ -238,13 +238,15 @@ def test_suspend_and_renew_end_the_sessions_at_once(lapp, staff):
 
 # ---------------------------------------------------------------------------------------- the portal cookie
 
-def test_the_portal_cookie_is_its_own_and_never_a_staff_login(lapp, staff):
+def test_the_portal_cookie_is_its_own_and_never_a_staff_login(lapp, staff, monkeypatch):
     ns = seed(lapp)
     c = lapp.test_client()
     r = c.get(f"/naem/l/{ns.ta}")
     cookie = r.headers["Set-Cookie"]
     assert cookie.startswith("naem_sid=") and "HttpOnly" in cookie and "SameSite=Lax" in cookie
     assert "Path=/naem" in cookie and "Secure" not in cookie
+    monkeypatch.setenv("DOCAUTOMATE_PORTAL_KEY", "stafconsult")  # battery 3 AUTH-3: behind the gateway, as on the server;
+    # only there a loopback Cf-Connecting-Ip is the gateway's own
     r = lapp.test_client().get(f"/naem/l/{ns.ta}", headers={"Cf-Connecting-Ip": "203.0.113.7", "Cf-Ray": "x"})
     assert "Secure" in r.headers["Set-Cookie"]                            # opened through the tunnel
     c = portal(lapp, ns.ta)
@@ -592,6 +594,7 @@ def test_employer_link_works_through_the_main_instance(tmp_path, monkeypatch):
         c = main.test_client()
         c.set_cookie("portal", "synchro")                                # whatever the chooser said
         c.set_cookie("stafconsult_session", "staff-secret")
+        monkeypatch.setenv("DOCAUTOMATE_TRUST_CF", "1")  # battery 3 AUTH-3: a declared tunnel in front
         tunnel = {"Cf-Connecting-Ip": "203.0.113.7", "Cf-Ray": "x"}
         r = c.get(f"/naem/l/{ns.ta}", headers=tunnel)
         assert r.status_code == 302 and r.headers["Location"] == "/naem/kod"

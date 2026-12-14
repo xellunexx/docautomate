@@ -161,7 +161,7 @@ def who() -> str:
 
 def _secure() -> bool:
     from . import portal
-    return request.is_secure or portal.via_tunnel()
+    return portal.https_visitor()
 
 
 def _set_cookie(resp, sid: str, days: int):
