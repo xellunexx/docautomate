@@ -569,8 +569,9 @@ def test_overlapping_good_sign_ins_leave_the_counter_as_they_found_it(app, monke
     assert _ip_row(app, office) == before  # before the fix: last_at moved to the sign-ins' time
 
 
-def test_an_old_throttle_table_gets_the_pending_columns(tmp_path):
-    """A database made before round 4 keeps its counters and gains the columns for the attempts in flight."""
+def test_an_old_throttle_table_keeps_its_counters_and_gains_the_attempt_table(tmp_path):
+    """A database made before the attempts in flight were tracked keeps its counters as they are; the attempts in
+    flight get a table of their own."""
     import sqlite3
     conn = sqlite3.connect(tmp_path / "old.db")
     conn.execute("CREATE TABLE candidate (id INTEGER PRIMARY KEY)")
@@ -581,6 +582,136 @@ def test_an_old_throttle_table_gets_the_pending_columns(tmp_path):
     conn.commit()
     auth.init(conn)
     auth.init(conn)  # twice: nothing added the second time
-    row = conn.execute("SELECT failures, last_at, locked_until, pending, pending_at FROM login_throttle").fetchone()
+    row = conn.execute("SELECT failures, last_at, locked_until FROM login_throttle").fetchone()
+    attempts = conn.execute("SELECT count(*) FROM login_attempt").fetchone()[0]
     conn.close()
-    assert row == (3, 100.0, 0, 0, 0)
+    assert row == (3, 100.0, 0) and attempts == 0
+
+
+# ---------------------------------------------------------------- review round 5
+
+def _attempts_in_flight(app):
+    conn = connect(Path(app.config["DATABASE"]))
+    try:
+        return conn.execute("SELECT count(*) FROM login_attempt").fetchone()[0]
+    finally:
+        conn.close()
+
+
+def _settle_hits(monkeypatch, make_error, times):
+    """After the password check, the first `times` writes of the settlement raise make_error() (a write lock another
+    writer holds past SQLite's busy timeout, or a fault in the settlement itself)."""
+    real_check, real_begin = auth.check_password_hash, auth._begin_write
+    state = {"checked": False, "left": times}
+
+    def checking(h, pw):
+        state["checked"] = True
+        return real_check(h, pw)
+
+    def begin(d):
+        if state["checked"] and state["left"] > 0:
+            state["left"] -= 1
+            raise make_error()
+        return real_begin(d)
+    monkeypatch.setattr(auth, "check_password_hash", checking)
+    monkeypatch.setattr(auth, "_begin_write", begin)
+    return state
+
+
+def test_a_settlement_that_cannot_get_the_write_lock_is_retried(app, monkeypatch, clock):
+    """R4-AUTH-1: the settlement of a good sign-in meets a write lock held past the busy timeout. Before: the request
+    raised 'database is locked' and the attempt stayed pending, so at IP_FAILS-1 every colleague waited 5 s and got
+    429, and PENDING_STALE later counted the good sign-in as a failure. Now it is retried and nothing is left."""
+    import sqlite3
+    office = "198.51.100.70"
+    make_user(app, "boris")
+    make_user(app, "vesela")
+    for i in range(auth.IP_FAILS - 1):
+        _login(app.test_client(), f"typo{i}", "x", ip=office)
+    before = _ip_row(app, office)
+    monkeypatch.setattr(auth.time, "sleep", lambda s: None)  # the backoff between tries
+    state = _settle_hits(monkeypatch, lambda: sqlite3.OperationalError("database is locked"), 1)
+    assert _login(app.test_client(), "boris", "parola-123", ip=office).status_code == 302
+    assert state["left"] == 0 and _attempts_in_flight(app) == 0
+    monkeypatch.undo()
+    assert _login(app.test_client(), "vesela", "parola-123", ip=office).status_code == 302
+    assert _ip_row(app, office) == before
+
+
+def test_a_settlement_that_keeps_failing_still_clears_its_own_attempt(app, monkeypatch, clock):
+    """R4-AUTH-1: the settlement itself fails (not the lock). The request ends in an error, but the attempt's own
+    reservation is cleared in a separate short write, so it neither blocks the office nor turns into a failure."""
+    office = "198.51.100.71"
+    make_user(app, "boris")
+    make_user(app, "vesela")
+    for i in range(auth.IP_FAILS - 1):
+        _login(app.test_client(), f"typo{i}", "x", ip=office)
+    before = _ip_row(app, office)
+    monkeypatch.setattr(auth, "_fail_one", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("settle fault")))
+    with pytest.raises(RuntimeError):
+        _login(app.test_client(), "boris", "wrong", ip=office)
+    assert _attempts_in_flight(app) == 0
+    monkeypatch.undo()
+    import time
+    t0 = time.monotonic()
+    assert _login(app.test_client(), "vesela", "parola-123", ip=office).status_code == 302
+    assert time.monotonic() - t0 < 2  # before: waited PENDING_WAIT (5 s), then 429
+    assert _ip_row(app, office) == before
+
+
+def test_a_dead_check_goes_stale_on_its_own_at_a_busy_address(app, monkeypatch, clock):
+    """R4-AUTH-2: a check whose process died never settles. Before: staleness was dated from the newest reservation at
+    the key, so at an address signing in more often than PENDING_STALE the dead attempt stayed counted for good. Each
+    reservation now has its own time: the dead one is dropped after PENDING_STALE, uncounted (its outcome is unknown)."""
+    office = "198.51.100.72"
+    make_user(app, "boris")
+    for i in range(3):
+        _login(app.test_client(), f"typo{i}", "x", ip=office)
+    before = _ip_row(app, office)
+    real_settle = auth._settle_attempt
+    monkeypatch.setattr(auth, "_settle_attempt", lambda *a, **k: None)  # the process dies before settling
+    _login(app.test_client(), "boris", "parola-123", ip=office)
+    monkeypatch.setattr(auth, "_settle_attempt", real_settle)
+    for _ in range(10):
+        clock[0] += 100  # a sign-in every 100 s, less than PENDING_STALE apart
+        assert _login(app.test_client(), "boris", "parola-123", ip=office).status_code == 302
+    assert _attempts_in_flight(app) == 0
+    assert _ip_row(app, office) == before  # before the fix: one more failure, still pending
+
+
+def test_waiting_for_a_check_in_flight_takes_no_write_lock(app, monkeypatch, clock):
+    """R4-AUTH-3: at IP_FAILS-1 a colleague arriving during another's check waits for its outcome. Before: each 20 ms
+    poll took BEGIN IMMEDIATE (dozens per wait, competing with the staff's saves). Now the wait only reads; the write
+    lock is taken once to count the attempt and once to settle it."""
+    import threading
+    import time
+    office = "198.51.100.73"
+    make_user(app, "boris")
+    make_user(app, "vesela")
+    for i in range(auth.IP_FAILS - 1):
+        _login(app.test_client(), f"typo{i}", "x", ip=office)
+    real_check, real_begin = auth.check_password_hash, auth._begin_write
+    writes, out, vesela_waiting = {}, {}, threading.Event()
+
+    def begin(d):
+        writes[threading.get_ident()] = writes.get(threading.get_ident(), 0) + 1
+        return real_begin(d)
+
+    def vesela():
+        out["ident"] = threading.get_ident()
+        vesela_waiting.set()
+        out["code"] = _login(app.test_client(), "vesela", "parola-123", ip=office).status_code
+
+    def checking(h, pw):
+        if "thread" not in out:
+            out["thread"] = threading.Thread(target=vesela)
+            out["thread"].start()
+            vesela_waiting.wait(2)
+            time.sleep(0.4)  # boris's check is slow; vesela waits for it
+        return real_check(h, pw)
+    monkeypatch.setattr(auth, "_begin_write", begin)
+    monkeypatch.setattr(auth, "check_password_hash", checking)
+    assert _login(app.test_client(), "boris", "parola-123", ip=office).status_code == 302
+    out["thread"].join(10)
+    assert out.get("code") == 302
+    assert writes.get(out["ident"]) == 2  # before the fix: ~20

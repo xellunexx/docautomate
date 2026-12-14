@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import secrets
+import sqlite3
 import time
 from datetime import timedelta
 from functools import wraps
@@ -62,18 +63,27 @@ CREATE INDEX IF NOT EXISTS ix_app_session_user ON app_session(user_id);
 
 -- Sign-in attempts, per user name at one visitor address (kind 'user', key 'name|address'), per visitor address
 -- (kind 'ip') and per user name from anywhere (kind 'acct', never a lock: a slow path for unknown browsers).
--- Attempts are counted before the password check (failures and pending go up); only a failed check writes last_at
--- and the lock. A good sign-in clears its name|address row and takes back its own count from the other two.
+-- Only a failed check writes here (failures, last_at, the lock). A good sign-in clears its name|address row and
+-- leaves the other two as it found them.
 CREATE TABLE IF NOT EXISTS login_throttle (
     kind TEXT NOT NULL,
     key TEXT NOT NULL,
-    failures INTEGER NOT NULL DEFAULT 0,    -- failed attempts, plus the attempts still being checked (pending)
+    failures INTEGER NOT NULL DEFAULT 0,    -- failed attempts (forgotten FORGET_AFTER after last_at)
     last_at REAL NOT NULL DEFAULT 0,        -- unix time of the last failure
     locked_until REAL NOT NULL DEFAULT 0,   -- unix time; no sign-in for this name/address before it
-    pending INTEGER NOT NULL DEFAULT 0,     -- attempts counted whose password check has not ended yet
-    pending_at REAL NOT NULL DEFAULT 0,     -- unix time of the latest of them
     PRIMARY KEY (kind, key)
 );
+-- Attempts counted before their password check and not settled yet, one row per attempt and counter, each with its
+-- own time: a check that never ends (its process died) goes stale on its own, whatever comes after it at the key.
+CREATE TABLE IF NOT EXISTS login_attempt (
+    rid TEXT NOT NULL,                      -- one per attempt
+    kind TEXT NOT NULL,
+    key TEXT NOT NULL,
+    at REAL NOT NULL,                       -- unix time it was counted
+    PRIMARY KEY (rid, kind, key)
+);
+CREATE INDEX IF NOT EXISTS ix_login_attempt_key ON login_attempt(kind, key);
+CREATE INDEX IF NOT EXISTS ix_login_attempt_at ON login_attempt(at);
 """
 
 # Sign-in throttling: after USER_FAILS attempts at one name from one address, or IP_FAILS from one address (any
@@ -87,13 +97,17 @@ CREATE TABLE IF NOT EXISTS login_throttle (
 # browser that has not signed in to that user before waits ACCT_DELAY seconds after the last attempt at the name. It
 # is never a lock: a browser a good sign-in marked (KNOWN_DAYS, signed cookie) goes straight on. The mark holds the
 # user id and a digest of the password hash and the active flag, so a new password or stopping the user voids it.
-# An attempt is counted (pending) before its password check and settled after it: a failure writes last_at and the
-# lock, a good sign-in only takes its count back. An attempt arriving while counted attempts are still being checked,
-# whose failure would lock (or start the slow path), waits up to PENDING_WAIT seconds for them to end and is then
-# judged by what they turned out to be. A pending count older than PENDING_STALE (a process that died mid-check)
-# is settled as a failure.
+# An attempt is counted (login_attempt) before its password check and settled after it: a failure writes failures,
+# last_at and the lock, a good sign-in only removes its own row. An attempt arriving while counted attempts are still
+# being checked, whose failure would lock (or start the slow path), waits (reading only, no write lock) for them to
+# end and is then judged by what they turned out to be. Such attempts go through one at a time, so the k-th of N
+# arriving together waits about k-1 check times; past PENDING_WAIT seconds it is refused (429, "1 s"). A settlement
+# that cannot write is retried (SETTLE_TRIES, backoff); if it still fails, its own row is removed in a separate short
+# write. An attempt row older than PENDING_STALE (a process that died mid-check) is dropped, uncounted: its outcome
+# is unknown, and a good sign-in must not become a failure that locks the office.
 USER_FAILS, IP_FAILS = 5, 20
 PENDING_WAIT, PENDING_POLL, PENDING_STALE = 5.0, 0.02, 120
+SETTLE_TRIES, SETTLE_BACKOFF = 3, 0.1
 LOCK_BASE, LOCK_MAX, FORGET_AFTER = 30, 15 * 60, 60 * 60
 ACCT_FAILS, ACCT_DELAY, KNOWN_DAYS = 30, 30, 180
 SESSION_MAX_DAYS = 30  # a sign-in older than this ends even if the browser kept using it (checked in _load_user)
@@ -113,10 +127,6 @@ PUBLIC_PREFIXES = ("lease_portal.", "lease_intake.")
 
 def init(conn) -> None:
     conn.executescript(SCHEMA)
-    throttle = {r[1] for r in conn.execute("PRAGMA table_info(login_throttle)")}
-    for col, decl in (("pending", "INTEGER NOT NULL DEFAULT 0"), ("pending_at", "REAL NOT NULL DEFAULT 0")):
-        if col not in throttle:  # a database made before the attempts in flight were tracked
-            conn.execute(f"ALTER TABLE login_throttle ADD COLUMN {col} {decl}")
     have = {r[1] for r in conn.execute("PRAGMA table_info(candidate)")}
     if "assigned_user_id" not in have:
         conn.execute("ALTER TABLE candidate ADD COLUMN assigned_user_id INTEGER REFERENCES app_user(id)"
@@ -223,14 +233,21 @@ def _limit(kind: str) -> int:
 
 
 def _settled(row, now: float) -> int:
-    """The failures of a (failures, last_at, locked_until, pending) row that are over and not yet forgotten."""
-    settled = max(0, row[0] - row[3])
-    return 0 if settled and now - row[1] > FORGET_AFTER else settled
+    """The failures of a (failures, last_at, locked_until) row that are not yet forgotten."""
+    if not row or not row[0] or now - row[1] > FORGET_AFTER:
+        return 0
+    return row[0]
 
 
 def _row(d, kind: str, key: str):
-    return d.execute("SELECT failures, last_at, locked_until, pending, pending_at FROM login_throttle"
-                     " WHERE kind=? AND key=?", (kind, key)).fetchone()
+    return d.execute("SELECT failures, last_at, locked_until FROM login_throttle WHERE kind=? AND key=?",
+                     (kind, key)).fetchone()
+
+
+def _in_flight(d, kind: str, key: str, now: float) -> int:
+    """Attempts counted at (kind, key) whose check has not ended, stale ones (PENDING_STALE) left out."""
+    return d.execute("SELECT count(*) FROM login_attempt WHERE kind=? AND key=? AND at>=?",
+                     (kind, key, now - PENDING_STALE)).fetchone()[0]
 
 
 def _wait_seconds(d, keys, now: float, known: bool = False) -> int:
@@ -254,8 +271,8 @@ def _undecided(d, keys, now: float, known: bool = False) -> bool:
     for kind, key in keys:
         if kind == "acct" and known:
             continue
-        row = _row(d, kind, key)
-        if row and row[3] > 0 and _settled(row, now) + row[3] >= _limit(kind):
+        flying = _in_flight(d, kind, key, now)
+        if flying and _settled(_row(d, kind, key), now) + flying >= _limit(kind):
             return True
     return False
 
@@ -275,108 +292,120 @@ def _lock_for(kind: str, n: int, at: float) -> float:
 
 
 def _fail_one(d, kind: str, key: str, at: float) -> None:
-    """Inside a write: one counted attempt at (kind, key) ended in a failure (or was given up as stale): it stops
-    being pending, last_at and the lock follow it."""
+    """Inside a write: one counted attempt at (kind, key), counted at `at`, ended in a failure: one more failure (the
+    earlier ones unless forgotten), last_at and the lock follow it."""
     row = _row(d, kind, key)
-    if row is None:
-        return
-    pending = max(0, row[3] - 1)
-    settled = max(0, row[0] - pending)
-    last = max(row[1], at)
-    d.execute("UPDATE login_throttle SET pending=?, last_at=?, locked_until=? WHERE kind=? AND key=?",
-              (pending, last, max(row[2], _lock_for(kind, settled, last)), kind, key))
-    if kind == "acct" and settled == ACCT_FAILS:
+    kept = _settled(row, at)
+    n = kept + 1
+    last = max(row[1], at) if kept else at
+    lock = max(row[2] if kept else 0, _lock_for(kind, n, last))
+    d.execute("INSERT INTO login_throttle (kind, key, failures, last_at, locked_until) VALUES (?,?,?,?,?)"
+              " ON CONFLICT(kind, key) DO UPDATE SET failures=excluded.failures, last_at=excluded.last_at,"
+              " locked_until=excluded.locked_until", (kind, key, n, last, lock))
+    if kind == "acct" and n == ACCT_FAILS:
         current_app.logger.warning("login: %s attempts at user=%r within %ss, unknown browsers now wait %ss"
-                                   " per attempt", settled, key, FORGET_AFTER, ACCT_DELAY)
+                                   " per attempt", n, key, FORGET_AFTER, ACCT_DELAY)
 
 
-def _settle_stale(d, keys, now: float) -> None:
-    """Inside a write: a pending count with no reservation newer than PENDING_STALE belongs to a check that never
-    ended (its process died); it is settled as failures, so it neither blocks nor is forgiven forever."""
-    for kind, key in keys:
-        row = _row(d, kind, key)
-        if row and row[3] > 0 and now - row[4] > PENDING_STALE:
-            for _ in range(row[3]):
-                _fail_one(d, kind, key, row[4])
+def _drop_stale(d, now: float) -> None:
+    """Inside a write: attempt rows older than PENDING_STALE belong to checks that never ended (a process died, or
+    a settlement and its clean-up both failed). Their outcome is unknown: they are dropped, uncounted."""
+    gone = d.execute("DELETE FROM login_attempt WHERE at<?", (now - PENDING_STALE,)).rowcount
+    if gone:
+        current_app.logger.warning("login: %s attempt(s) still unsettled after %ss dropped (a check never ended)",
+                                   gone, PENDING_STALE)
 
 
-def _reserve_attempt(d, keys, known: bool = False) -> tuple[int, dict]:
-    """Before the password check: (the seconds still to wait, {}), or (0, what was counted: {(kind, key): time}) after
-    counting this attempt as pending. Nothing about the lock or last_at is written here: only the outcome of the
-    check does that (_settle_attempt).
-    A refused attempt only reads (no write lock: a flood of refused attempts does not hold up the staff's saves).
-    Otherwise check and count happen in one write transaction, so requests arriving together cannot all pass the
-    check before any of them is counted; one arriving while counted attempts whose failure would lock are still
-    being checked waits for their outcome (_undecided), so a burst still gets no more checks than the limit and a
-    colleague's good sign-in is not refused for a lock that never comes."""
+def _reserve_attempt(d, keys, known: bool = False) -> tuple[int, tuple]:
+    """Before the password check: (the seconds still to wait, ()), or (0, (attempt id, {(kind, key): time})) after
+    counting this attempt in flight. Nothing about failures, the lock or last_at is written here: only the outcome
+    of the check does that (_settle_attempt).
+    A refused attempt and an attempt waiting for others only read: no write lock is held while waiting, so neither a
+    flood of refused attempts nor a queue of waiting colleagues holds up the staff's saves. The write lock is taken
+    once, to check again and count; so requests arriving together cannot all pass the check before any of them is
+    counted. One arriving while counted attempts whose failure would lock are still being checked waits for their
+    outcome (_undecided): a burst still gets no more checks than the limit, and a colleague's good sign-in is not
+    refused for a lock that never comes. Those attempts go one at a time: the k-th of N waits about k-1 check times,
+    and one still waiting after PENDING_WAIT seconds is refused with a 1 s wait."""
     deadline = time.monotonic() + PENDING_WAIT
     while True:
+        if d.in_transaction:
+            d.commit()
         now = _now()
         wait = _wait_seconds(d, keys, now, known)
         if wait:
-            if d.in_transaction:
-                d.commit()
-            return wait, {}
-        _begin_write(d)
-        try:
-            _settle_stale(d, keys, now)
-            wait = _wait_seconds(d, keys, now, known)
-            if wait:
-                d.commit()
-                return wait, {}
-            if _undecided(d, keys, now, known):
-                d.commit()
-                if time.monotonic() >= deadline:
-                    return 1, {}
-                time.sleep(PENDING_POLL)
-                continue
-            counted = {}
-            for kind, key in keys:
-                row = _row(d, kind, key)
-                pending = (row[3] if row else 0) + 1
-                settled = _settled(row, now) if row else 0
-                forgotten = bool(row) and settled == 0 and row[0] > row[3]
-                d.execute("INSERT INTO login_throttle (kind, key, failures, last_at, locked_until, pending, pending_at)"
-                          " VALUES (?,?,?,0,0,?,?) ON CONFLICT(kind, key) DO UPDATE SET failures=excluded.failures,"
-                          " pending=excluded.pending, pending_at=excluded.pending_at"
-                          + (", last_at=0, locked_until=0" if forgotten else ""),
-                          (kind, key, settled + pending, pending, now))
-                counted[(kind, key)] = now
-            d.commit()
-            return 0, counted
-        except BaseException:
-            d.rollback()
-            raise
+            return wait, ()
+        if not _undecided(d, keys, now, known):
+            _begin_write(d)
+            try:
+                _drop_stale(d, now)
+                wait = _wait_seconds(d, keys, now, known)
+                if wait:
+                    d.commit()
+                    return wait, ()
+                if not _undecided(d, keys, now, known):
+                    rid = secrets.token_hex(8)
+                    d.executemany("INSERT INTO login_attempt (rid, kind, key, at) VALUES (?,?,?,?)",
+                                  [(rid, kind, key, now) for kind, key in keys])
+                    d.commit()
+                    return 0, (rid, {k: now for k in keys})
+                d.commit()  # another attempt was counted between the read and the write: wait for it too
+            except BaseException:
+                d.rollback()
+                raise
+        if time.monotonic() >= deadline:
+            return 1, ()
+        time.sleep(PENDING_POLL)
 
 
-def _settle_attempt(d, counted: dict, good: bool) -> None:
-    """After the password check. A failure: each counter keeps the count, and last_at and the lock follow it
+def _settle_once(d, rid: str, counted: dict, good: bool) -> None:
+    """One write: this attempt's rows go; a failure: each counter gets one more failure, last_at and the lock follow it
     (_fail_one). A good password: the name|address counter loses its failures (the person is proven at this address;
-    others' attempts still being checked stay counted); the address and the name-anywhere counters lose only this
-    attempt's own count. A good sign-in writes neither last_at nor the lock, so it never locks anyone nor renews the
-    forget window, also when good sign-ins overlap; attempts counted meanwhile keep their count, time and lock."""
+    others' attempts still being checked keep their own rows); the address and the name-anywhere counters stay as
+    they were. A good sign-in writes neither last_at nor the lock, so it never locks anyone nor renews the forget
+    window, also when good sign-ins overlap."""
     _begin_write(d)
     try:
+        d.execute("DELETE FROM login_attempt WHERE rid=?", (rid,))
         for (kind, key), at in counted.items():
             if not good:
                 _fail_one(d, kind, key, at)
-                continue
-            row = _row(d, kind, key)
-            if row is None:
-                continue
-            pending = max(0, row[3] - 1)
-            failures = pending if kind == "user" else max(0, row[0] - 1)
-            if failures == 0 and pending == 0:
-                d.execute("DELETE FROM login_throttle WHERE kind=? AND key=?", (kind, key))
             elif kind == "user":
-                d.execute("UPDATE login_throttle SET failures=?, pending=?, last_at=0, locked_until=0"
-                          " WHERE kind=? AND key=?", (failures, pending, kind, key))
-            else:
-                d.execute("UPDATE login_throttle SET failures=?, pending=? WHERE kind=? AND key=?",
-                          (failures, pending, kind, key))
+                d.execute("DELETE FROM login_throttle WHERE kind=? AND key=?", (kind, key))
         d.commit()
     except BaseException:
         d.rollback()
+        raise
+
+
+def _settle_attempt(d, reserved: tuple, good: bool) -> None:
+    """After the password check. A settlement that cannot get the write lock (another writer held it past SQLite's busy
+    timeout) is tried again, SETTLE_TRIES times in all with a growing pause. If it still fails, or fails for another
+    reason, this attempt's own rows are removed in a separate short write (the attempt then counts for nothing) and
+    the error goes on. Should that fail too, the rows go stale on their own after PENDING_STALE (_drop_stale)."""
+    rid, counted = reserved
+    try:
+        for n in range(SETTLE_TRIES):
+            try:
+                return _settle_once(d, rid, counted, good)
+            except sqlite3.OperationalError:
+                if n == SETTLE_TRIES - 1:
+                    raise
+                time.sleep(SETTLE_BACKOFF * 2 ** n)
+    except BaseException:
+        current_app.logger.exception("login: settling a %s attempt failed; clearing its own count",
+                                     "good" if good else "failed")
+        try:
+            _begin_write(d)
+            d.execute("DELETE FROM login_attempt WHERE rid=?", (rid,))
+            d.commit()
+        except Exception:  # noqa: BLE001 - the rows go stale on their own; the first error is the one to raise
+            try:
+                d.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+            current_app.logger.exception("login: clearing the attempt's own count failed too; it goes stale in %ss",
+                                         PENDING_STALE)
         raise
 
 
@@ -385,7 +414,7 @@ def _password_attempt(d, name: str, u, password: str) -> tuple[int, bool, list]:
     refused while a wait is on. Returns (seconds to wait, good, the counters). Good only for an active user with the
     right password; then this attempt's count is taken back, else it is settled as a failure."""
     keys = _throttle_keys(name)
-    wait, counted = _reserve_attempt(d, keys, known=_known_browser(u))
+    wait, reserved = _reserve_attempt(d, keys, known=_known_browser(u))
     if wait:
         return wait, False, keys
     good = False
@@ -393,8 +422,8 @@ def _password_attempt(d, name: str, u, password: str) -> tuple[int, bool, list]:
         # always one password check, also for an unknown or stopped name: the answer time tells nothing
         ok = check_password_hash(u["password_hash"] if u else _dummy_hash(), password)
         good = bool(u and u["is_active"] and ok)
-    finally:  # a check that raised counts as a failure, never stays pending
-        _settle_attempt(d, counted, good)
+    finally:  # a check that raised counts as a failure, never stays in flight
+        _settle_attempt(d, reserved, good)
     return 0, good, keys
 
 
