@@ -28,7 +28,7 @@
       <div class="lp-video-frame"><iframe src="{{ video.src }}" title="Видео представяне на {{ w.name }}" loading="lazy"
         referrerpolicy="strict-origin-when-cross-origin" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></div>
       {% elif video %}
-      <video class="lp-video-file" controls preload="metadata" playsinline><source src="{{ video.src }}" type="{{ video.type }}">Браузърът не може да пусне видеото.</video>
+      <video class="lp-video-file" controls preload="metadata" playsinline><source src="{{ video.src }}" type="{{ video.type }}">{% if video.subtitles %}<track kind="subtitles" srclang="bg" label="Български" src="{{ video.subtitles }}" default>{% endif %}Браузърът не може да пусне видеото.</video>
       {% else %}
       <p><a class="btn small" href="{{ video_link }}" target="_blank" rel="noopener noreferrer" data-help="p-video" title="Отваря видео представянето в нов раздел">Видео представяне</a></p>
       {% endif %}

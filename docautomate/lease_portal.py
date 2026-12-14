@@ -102,7 +102,8 @@ WHERE s.sid_hash = ? AND s.expires_at > ?
 # later is closed to previews until it is put here. With the full card the photo and the CV join them.
 PREVIEW_OK = {"lease_portal.home", "lease_portal.worker", "lease_portal.code", "lease_portal.code_send",
               "lease_portal.logout"}
-PREVIEW_FULL_CARD = {"lease_portal.photo", "lease_portal.video", "lease_portal.cv", "lease_portal.cv_view"}
+PREVIEW_FULL_CARD = {"lease_portal.photo", "lease_portal.video", "lease_portal.subtitles",
+                     "lease_portal.cv", "lease_portal.cv_view"}
 PREVIEW_CLOSED = ("Това е линк за преглед: в него се виждат само работниците. Резервация се прави след подписан "
                   "договор – свържете се с нас.")
 
@@ -630,6 +631,7 @@ def worker(cid):
             "kind": "file",
             "src": url_for(".video", cid=cid),
             "type": lease_video.video_mime(card["video_file"]),
+            "subtitles": url_for(".subtitles", cid=cid) if card.get("video_subtitles_file") else "",
             "origin": "'self'",
         }
     else:
@@ -644,7 +646,8 @@ def worker(cid):
         video=video, video_link=video_link(card["video_url"]))
 
 
-def _send_file(cid: int, column: str, download: bool, *, check_consent: bool = False, conditional: bool = False):
+def _send_file(cid: int, column: str, download: bool, *, check_consent: bool = False,
+               conditional: bool = False, mimetype: str | None = None):
     db = get_db()
     if cid not in _visible(db, date.today(), [cid]):
         abort(404)
@@ -658,8 +661,10 @@ def _send_file(cid: int, column: str, download: bool, *, check_consent: bool = F
     resolved = lease_video.clean_rel_path(root, row[0])
     if resolved is None:
         abort(404)
-    resp = send_from_directory(root, resolved.relative_to(root.resolve()).as_posix(),
-                               as_attachment=download, conditional=conditional, max_age=0)
+    kwargs = {"as_attachment": download, "conditional": conditional, "max_age": 0}
+    if mimetype:
+        kwargs["mimetype"] = mimetype
+    resp = send_from_directory(root, resolved.relative_to(root.resolve()).as_posix(), **kwargs)
     resp.headers["X-Content-Type-Options"] = "nosniff"
     return resp
 
@@ -672,6 +677,12 @@ def photo(cid):
 @bp.get("/rabotnik/<int:cid>/video")
 def video(cid):
     return _send_file(cid, "video_file", False, check_consent=True, conditional=True)
+
+
+@bp.get("/rabotnik/<int:cid>/subtitles")
+def subtitles(cid):
+    return _send_file(cid, "video_subtitles_file", False, check_consent=True, conditional=True,
+                      mimetype="text/vtt; charset=utf-8")
 
 
 @bp.get("/rabotnik/<int:cid>/cv")

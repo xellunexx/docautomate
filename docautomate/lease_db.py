@@ -140,6 +140,7 @@ CREATE TABLE IF NOT EXISTS a3_worker (
     languages TEXT NOT NULL DEFAULT '',
     video_url TEXT NOT NULL DEFAULT '',
     video_file TEXT NOT NULL DEFAULT '',
+    video_subtitles_file TEXT NOT NULL DEFAULT '',
     invitation_file TEXT NOT NULL DEFAULT '',
     media_consent_at TEXT NOT NULL DEFAULT '',
     media_consent_revoked_at TEXT NOT NULL DEFAULT '',
@@ -509,6 +510,7 @@ def init(conn) -> None:
     w_cols = {r[1] for r in conn.execute("PRAGMA table_info(a3_worker)")}
     for col, ddl in (
         ("video_file", "TEXT NOT NULL DEFAULT ''"),
+        ("video_subtitles_file", "TEXT NOT NULL DEFAULT ''"),
         ("invitation_file", "TEXT NOT NULL DEFAULT ''"),
         ("media_consent_at", "TEXT NOT NULL DEFAULT ''"),
         ("media_consent_revoked_at", "TEXT NOT NULL DEFAULT ''"),

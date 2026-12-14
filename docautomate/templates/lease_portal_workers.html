@@ -76,7 +76,7 @@
           </div></div>
           <div class="lp-rw-acts">
             <a class="btn lp-rw-peek" href="{{ url_for('lease_portal.worker', cid=c.id) }}" data-rw-peek data-help="w-profile" title="{{ 'Профилът: опит, езици и оценки' if P.preview else 'Досието: опит, езици, оценки и резервация' }}">Профил</a>
-            {% if c.video_file %}<button type="button" class="lp-rw-video-badge" data-rw-video="{{ url_for('lease_portal.video', cid=c.id) }}" data-rw-video-name="{{ c.name }}" data-help="w-video" title="Пуска краткото видео представяне на работника">Видео</button>{% endif %}
+            {% if c.video_file %}<button type="button" class="lp-rw-video-badge" data-rw-video="{{ url_for('lease_portal.video', cid=c.id) }}" data-rw-video-name="{{ c.name }}"{% if c.video_subtitles_file %} data-rw-video-subs="{{ url_for('lease_portal.subtitles', cid=c.id) }}"{% endif %} data-help="w-video" title="Пуска краткото видео представяне на работника">Видео</button>{% endif %}
             {% if c.reservable and not P.preview %}<button type="button" class="btn lp-rw-team" data-rw-team aria-pressed="false" data-help="w-team" title="Добавя работника в избрания екип; екипът се резервира наведнъж" hidden>{{ icon('plus') }}<span class="tl">Добави в екипа</span></button>{% endif %}
           </div>
         </div>

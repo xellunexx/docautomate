@@ -17,6 +17,7 @@ from . import db as dbm, lease_db, lease_source
 
 MAX_VIDEO_BYTES = 100 * 1024 * 1024  # 100 MB per worker video
 MAX_PDF_BYTES = 15 * 1024 * 1024     # 15 MB per invitation PDF
+MAX_VTT_BYTES = 2 * 1024 * 1024      # 2 MB per WebVTT subtitle file
 
 VIDEO_MIMES = {
     ".mp4": "video/mp4",
@@ -121,6 +122,34 @@ def store_invitation(files_dir: Path, cid: int, data: bytes) -> str:
     name = f"{cid}-invitation-{secrets.token_hex(8)}.pdf"
     (idir / name).write_bytes(data)
     return _safe_rel(idir, files_dir, name)
+
+
+def validate_vtt_bytes(data: bytes) -> bytes:
+    """Verify WebVTT subtitle payload; returns normalized UTF-8 bytes."""
+    if not data:
+        raise ValueError("Субтитри: файлът е празен")
+    if len(data) > MAX_VTT_BYTES:
+        raise ValueError(f"Субтитри: файлът надвишава {MAX_VTT_BYTES // (1024 * 1024)} MB")
+    if b"\x00" in data:
+        raise ValueError("Субтитри: невалидни байтове в WebVTT файл")
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ValueError("Субтитри: очаква се UTF-8 WebVTT файл") from exc
+    norm = text.replace("\r\n", "\n").replace("\r", "\n")
+    first = next((ln.strip() for ln in norm.split("\n") if ln.strip()), "")
+    if not first.startswith("WEBVTT"):
+        raise ValueError("Субтитри: файлът не започва с WEBVTT")
+    return (norm.rstrip("\n") + "\n").encode("utf-8")
+
+
+def store_subtitles(files_dir: Path, cid: int, data: bytes) -> str:
+    norm = validate_vtt_bytes(data)
+    sdir = files_dir / "subtitles"
+    sdir.mkdir(parents=True, exist_ok=True)
+    name = f"{cid}-bg-{secrets.token_hex(8)}.vtt"
+    (sdir / name).write_bytes(norm)
+    return _safe_rel(sdir, files_dir, name)
 
 
 def clean_rel_path(files_dir: Path, stored_rel: str) -> Path | None:
@@ -350,16 +379,83 @@ def ingest_zip_folder(db_path: Path, files_dir: Path, zip_dir: Path, *, dry_run:
     return report
 
 
+def ingest_subtitles_dir(db_path: Path, files_dir: Path, vtt_dir: Path, *, dry_run: bool = True) -> dict:
+    """Ingest per-candidate `<candidate_id>.vtt` Bulgarian subtitle files into Staff Management DB."""
+    conn = dbm.connect(Path(db_path))
+    lease_db.init(conn)
+    vtt_root = Path(vtt_dir)
+    files = sorted(vtt_root.glob("*.vtt")) if vtt_root.is_dir() else []
+
+    report = {
+        "dry_run": dry_run,
+        "vtt_files_found": len(files),
+        "subtitles_stored": 0,
+        "skipped_same_hash": 0,
+        "skipped_missing_video": [],
+        "skipped_bad_name": [],
+        "errors": [],
+        "details": [],
+    }
+
+    for vp in files:
+        if not vp.stem.isdigit():
+            report["skipped_bad_name"].append(vp.name)
+            continue
+        cid = int(vp.stem)
+        row = conn.execute(
+            "SELECT video_file, video_subtitles_file FROM a3_worker WHERE candidate_id=?", (cid,)
+        ).fetchone()
+        if not row or not (row["video_file"] or "").strip():
+            report["skipped_missing_video"].append({"candidate_id": cid, "file": vp.name})
+            continue
+        raw = vp.read_bytes()
+        try:
+            norm = validate_vtt_bytes(raw)
+        except ValueError as exc:
+            report["errors"].append(f"cid={cid}: {exc}")
+            report["details"].append({"candidate_id": cid, "file": vp.name, "status": f"error:{exc}"})
+            continue
+        new_sha = _sha256(norm)
+        cur_rel = (row["video_subtitles_file"] or "").strip()
+        cur_path = clean_rel_path(files_dir, cur_rel) if cur_rel else None
+        if cur_path is not None and _sha256(cur_path.read_bytes()) == new_sha:
+            report["skipped_same_hash"] += 1
+            report["details"].append({"candidate_id": cid, "file": vp.name, "status": "unchanged"})
+            continue
+        if dry_run:
+            report["details"].append({"candidate_id": cid, "file": vp.name, "status": "would-store"})
+            continue
+        rel_s = store_subtitles(files_dir, cid, norm)
+        conn.execute(
+            "UPDATE a3_worker SET video_subtitles_file=?, updated_at=datetime('now','localtime') WHERE candidate_id=?",
+            (rel_s, cid),
+        )
+        if cur_rel:
+            delete_stored(files_dir, cur_rel)
+        report["subtitles_stored"] += 1
+        report["details"].append({"candidate_id": cid, "file": vp.name, "status": "stored"})
+
+    if not dry_run:
+        conn.commit()
+    conn.close()
+    return report
+
+
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="Ingest worker videos & invitation letters into Staff Management DB")
+    ap = argparse.ArgumentParser(description="Ingest worker videos, invitations & WebVTT subtitles into Staff Management DB")
     ap.add_argument("--db", required=True, help="Path to Staff Management docautomate.db")
     ap.add_argument("--files-dir", default="", help="Lease files directory (defaults to <db_dir>/lease)")
-    ap.add_argument("--dir", required=True, help="Folder of worker zip archives")
+    src = ap.add_mutually_exclusive_group(required=True)
+    src.add_argument("--dir", default="", help="Folder of worker zip archives")
+    src.add_argument("--subtitles-dir", default="", help="Folder of <candidate_id>.vtt Bulgarian subtitle files")
     ap.add_argument("--apply", action="store_true", help="Write files and update DB (default: dry-run)")
     args = ap.parse_args(argv)
     db_path = Path(args.db)
     files_dir = Path(args.files_dir) if args.files_dir else (db_path.parent / "lease")
-    res = ingest_zip_folder(db_path, files_dir, Path(args.dir), dry_run=not args.apply)
+    if args.subtitles_dir:
+        res = ingest_subtitles_dir(db_path, files_dir, Path(args.subtitles_dir), dry_run=not args.apply)
+    else:
+        res = ingest_zip_folder(db_path, files_dir, Path(args.dir), dry_run=not args.apply)
     print(json.dumps(res, ensure_ascii=False, indent=2))
     return 0
 

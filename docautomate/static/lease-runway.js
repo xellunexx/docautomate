@@ -545,10 +545,14 @@
   var vmodal = $("[data-rw-vmodal]");
   var vplayer = vmodal ? $("[data-rw-vplayer]", vmodal) : null;
   var vtitle = vmodal ? $("[data-rw-vm-title]", vmodal) : null;
+  function clearVideoTracks() {
+    if (!vplayer) return;
+    $$("track", vplayer).forEach(function (t) { t.remove(); });
+  }
   function closeVideoModal() {
     if (!vmodal) return;
     vmodal.hidden = true;
-    if (vplayer) { vplayer.pause(); vplayer.removeAttribute("src"); vplayer.load(); }
+    if (vplayer) { vplayer.pause(); clearVideoTracks(); vplayer.removeAttribute("src"); vplayer.load(); }
   }
   if (vmodal && vplayer) {
     root.addEventListener("click", function (ev) {
@@ -558,7 +562,23 @@
       var src = btn.getAttribute("data-rw-video");
       if (!src) return;
       if (vtitle) vtitle.textContent = btn.getAttribute("data-rw-video-name") || "Видео представяне";
+      clearVideoTracks();
       vplayer.src = src;
+      var subs = btn.getAttribute("data-rw-video-subs");
+      if (subs) {
+        var tr = document.createElement("track");
+        tr.kind = "subtitles";
+        tr.srclang = "bg";
+        tr.label = "Български";
+        tr.src = subs;
+        tr.default = true;
+        vplayer.appendChild(tr);
+        var enableBg = function () {
+          if (vplayer.textTracks && vplayer.textTracks.length) vplayer.textTracks[0].mode = "showing";
+        };
+        enableBg();
+        vplayer.addEventListener("loadedmetadata", enableBg, { once: true });
+      }
       vmodal.hidden = false;
       vplayer.play().catch(function () {});
     });
