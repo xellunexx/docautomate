@@ -6,6 +6,7 @@
   --sm-cream: #FEF1E4;
   --sm-bg: #FBFBFA;
   --sm-border: #E5E7EB;
+  --sm-cream-edge: #F3D9C0;
   --sm-head-font: "Piazzolla", Georgia, "Times New Roman", serif;
   --sm-body-font: "Open Sans", "Golos Text", system-ui, -apple-system, sans-serif;
 }
@@ -85,7 +86,7 @@ body.lease-portal .btn {
 .lp-preview,
 .sm-cream-card {
   background: var(--sm-cream);
-  border-left: 3px solid var(--sm-red);
+  border: 1px solid var(--sm-cream-edge);
   color: var(--sm-graphite);
 }
 
@@ -131,7 +132,6 @@ body.lease-portal .btn {
 .lp-vmodal-box {
   background: var(--sm-bg);
   border-radius: 12px;
-  border-top: 3px solid var(--sm-red);
   max-width: 720px;
   width: 100%;
   padding: 16px;
@@ -143,6 +143,8 @@ body.lease-portal .btn {
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 2px solid var(--sm-red);
 }
 
 .lp-vmodal-player {
