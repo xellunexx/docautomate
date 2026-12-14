@@ -270,6 +270,12 @@
     try { history.replaceState(null, "", url); } catch (err) { /* a sandboxed frame may refuse */ }
     var back = document.querySelector('[data-rw-form] input[name="back"]');
     if (back) back.value = url;
+    /* „Карти“ / „Таблица“ keep the filters the page shows now */
+    $$("[data-rw-view]").forEach(function (a) {
+      var v = new URLSearchParams(p.toString());
+      v.set("view", a.getAttribute("data-rw-view"));
+      a.setAttribute("href", location.pathname + "?" + v.toString());
+    });
   }
   if (form) {
     form.addEventListener("submit", function (e) { if (!D.partial) { e.preventDefault(); apply(); } });
@@ -308,6 +314,13 @@
   var team = [];
   try { team = JSON.parse(sessionStorage.getItem(TEAM_KEY) || "[]"); } catch (err) { team = []; }
   if (!Array.isArray(team)) team = [];
+  /* a member is done only when the server holds him for you (D.mine: your pending reservations); a refused one
+     stays in the team, so a refusal never silently empties it */
+  var mine = D.mine || [];
+  if (team.some(function (m) { return mine.indexOf(m.id) >= 0; })) {
+    team = team.filter(function (m) { return mine.indexOf(m.id) < 0; });
+    try { sessionStorage.setItem(TEAM_KEY, JSON.stringify(team)); } catch (err) { /* private mode */ }
+  }
   var tray = $("[data-rw-tray]");
   function inTeam(id) { return team.some(function (m) { return m.id === id; }); }
   function toggleTeam(id) {
@@ -442,7 +455,7 @@
         ul.appendChild(li);
       });
       s2.appendChild(ul);
-    } else s2.appendChild(el("p", "lp-rw-none", "Първо назначение в България."));
+    } else s2.appendChild(el("p", "lp-rw-none", c.first_in_bg ? "Първо назначение в България." : "Няма история за показване." ));
     body.appendChild(s2);
     body.scrollTop = 0;
     var full = $("[data-d-full]", drawer);
@@ -480,10 +493,10 @@
       mi.appendChild(el("b", "", m.name));
       mi.appendChild(el("span", "", [m.profession, cards[id] ? cards[id].avail : ""].filter(Boolean).join(" · ")));
       li.appendChild(mi);
-      if (formIds.length > 1) {
-        var rm = el("button", "btn", "Махни");
-        rm.type = "button";
-        rm.title = "Маха работника от тази резервация";
+      var tpl = panel.querySelector("[data-f-remove-tpl]");
+      if (formIds.length > 1 && tpl && tpl.content.firstElementChild) {
+        /* the button comes from the page's <template>, with its help key and hover text (the page's help rule) */
+        var rm = tpl.content.firstElementChild.cloneNode(true);
         rm.addEventListener("click", function () {
           openForm(formIds.filter(function (x) { return x !== id; }));
           if (inTeam(id)) toggleTeam(id);
@@ -504,12 +517,6 @@
   }
   if (panel) {
     $("[data-rw-fclose]", panel).addEventListener("click", function () { close(panel); });
-    panel.addEventListener("submit", function () {
-      /* the reservation goes through: the team it held is done */
-      var sent = formIds.slice();
-      team = team.filter(function (m) { return sent.indexOf(m.id) < 0; });
-      try { sessionStorage.setItem(TEAM_KEY, JSON.stringify(team)); } catch (err) { /* private mode */ }
-    });
   }
   if (scrim) scrim.addEventListener("click", function () { close(panel); close(drawer); });
   document.addEventListener("keydown", function (e) {

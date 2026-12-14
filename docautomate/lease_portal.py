@@ -213,7 +213,10 @@ def _gate():
 
 @bp.after_request
 def _headers(resp):
-    resp.headers["Cache-Control"] = "no-store"
+    if request.endpoint != "lease_portal.asset" or resp.status_code not in (200, 304):
+        # pages hold the employer's data: never cached. A static file keeps the 1 hour `asset` gives it (D10-06),
+        # so a fix to the portal's script reaches every employer within the hour, as documented.
+        resp.headers["Cache-Control"] = "no-store"
     resp.headers["Referrer-Policy"] = "no-referrer"
     resp.headers["X-Content-Type-Options"] = "nosniff"
     if g.get("lp_frameable"):
@@ -258,7 +261,10 @@ def _portal_globals():
 
 # ---------------------------------------------------------------- entry and e-mail code
 
-@bp.get("/l/<token>")
+SESSIONS_PER_HOUR = 30   # new sessions one address may open for one link in an hour (S1-07)
+
+
+@bp.route("/l/<token>", methods=["GET", "POST"])
 def enter(token):
     db = get_db()
     today = date.today()
@@ -268,8 +274,21 @@ def enter(token):
     if link is None or not link_usable(link, today):
         return _closed(404, "Този линк не е активен. Свържете се с нас за нов линк.")
     cur = g.get("portal")
-    if cur is not None and cur["link_id"] == link["id"] and cur["verified_at"]:
-        return redirect(url_for(".home"))
+    if cur is not None and cur["link_id"] == link["id"]:
+        # this browser already has a session for this link: use it (a new one per click would only pile up rows)
+        return redirect(url_for(".home") if cur["verified_at"] else url_for(".code"))
+    if cur is not None and cur["verified_at"]:
+        # signed in through ANOTHER link: opening a link (a GET anyone can trigger) never signs this browser out;
+        # only the employer's own „Продължи“ (a POST with the current session's CSRF token) replaces the session
+        if request.method != "POST":
+            return render_template("lease_portal_switch.html", action=url_for(".enter", token=token))
+        if not hmac.compare_digest(request.form.get("csrf", ""), cur["csrf"]):
+            return _closed(400, "Формулярът е остарял. Отворете линка отново.")
+        db.execute("DELETE FROM a3_portal_session WHERE id=?", (cur["id"],))   # „ще излезете от сегашния вход“
+    recent = db.execute("SELECT count(*) FROM a3_portal_session WHERE link_id=? AND ip=? AND created_at>=?",
+                        (link["id"], _ip(), stamp(datetime.now() - timedelta(hours=1)))).fetchone()[0]
+    if recent >= SESSIONS_PER_HOUR:
+        return _closed(429, "Линкът е отварян твърде много пъти. Опитайте пак след час.")
     db.execute("DELETE FROM a3_portal_session WHERE verified_at IS NULL AND created_at < ?",
                (stamp(datetime.now() - timedelta(days=1)),))
     sid, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
@@ -280,9 +299,17 @@ def enter(token):
 
 
 def _ip() -> str:
+    """The visitor's address, for the journal and the per-address limits. A client's own Cf-Connecting-Ip is never
+    believed: behind the web server for a PORTAL_HOSTS address the right-most X-Forwarded-For (the one that server
+    appended) counts; Cf-Connecting-Ip only when the request came through the Cloudflare tunnel (Cf-Ray set)."""
     from . import portal
     if portal.via_tunnel():
-        return (request.headers.get("Cf-Connecting-Ip") or request.remote_addr or "")[:64]
+        if (request.host or "").split(":")[0].lower() in portal.portal_hosts():
+            forwarded = [p.strip() for p in request.headers.get("X-Forwarded-For", "").split(",") if p.strip()]
+            if forwarded:
+                return forwarded[-1][:64]
+        elif request.headers.get("Cf-Ray") and request.headers.get("Cf-Connecting-Ip"):
+            return request.headers["Cf-Connecting-Ip"][:64]
     return (request.remote_addr or "")[:64]
 
 
@@ -305,12 +332,19 @@ def code():
     max_attempts = lease_db.int_setting(db, "code_attempts")
     if request.method == "POST":
         entered = "".join(ch for ch in request.form.get("code", "") if ch.isdigit())[:6]
-        if last is None or last["expires_at"] < stamp(datetime.now()) or last["attempts"] >= max_attempts:
+        # the attempt is counted BEFORE the comparison, in one statement that also checks the limit (S1-01): two
+        # requests at the same moment can never both pass `attempts < limit` with the same count
+        taken = last is not None and db.execute(
+            "UPDATE a3_portal_code SET attempts=attempts+1 WHERE id=? AND attempts<? AND used_at IS NULL"
+            " AND expires_at>=?", (last["id"], max_attempts, stamp(datetime.now()))).rowcount == 1
+        db.commit()
+        if not taken:
             error = "Кодът е изтекъл или е използван. Поискайте нов код."
-        elif hmac.compare_digest(last["code_hash"], sha(f"{s['id']}:{entered}")):
+        elif hmac.compare_digest(last["code_hash"], sha(f"{s['id']}:{entered}")) and db.execute(
+                "UPDATE a3_portal_code SET used_at=datetime('now','localtime') WHERE id=? AND used_at IS NULL",
+                (last["id"],)).rowcount == 1:
             sid = secrets.token_urlsafe(32)   # a new cookie value once confirmed: an earlier one is worthless
             days = lease_db.int_setting(db, "device_days")
-            db.execute("UPDATE a3_portal_code SET used_at=datetime('now','localtime') WHERE id=?", (last["id"],))
             db.execute("UPDATE a3_portal_session SET sid_hash=?, verified_at=datetime('now','localtime'),"
                        " expires_at=? WHERE id=?", (sha(sid), stamp(datetime.now() + timedelta(days=days)), s["id"]))
             db.execute("UPDATE a3_link SET email_confirmed_at=coalesce(email_confirmed_at, datetime('now','localtime'))"
@@ -320,9 +354,9 @@ def code():
             db.commit()
             return _set_cookie(redirect(url_for(".home")), sid, days)
         else:
-            db.execute("UPDATE a3_portal_code SET attempts=attempts+1 WHERE id=?", (last["id"],))
             db.commit()
-            left = max_attempts - last["attempts"] - 1
+            left = max_attempts - db.execute("SELECT attempts FROM a3_portal_code WHERE id=?",
+                                             (last["id"],)).fetchone()[0]
             error = f"Грешен код. Остават {left} опита." if left > 0 else "Грешен код. Поискайте нов код."
         last = db.execute("SELECT * FROM a3_portal_code WHERE id=?", (last["id"],)).fetchone() if last else None
     live = last is not None and last["expires_at"] >= stamp(datetime.now()) and last["attempts"] < max_attempts
@@ -338,6 +372,9 @@ def code_send():
     if s["verified_at"]:
         return redirect(url_for(".home"))
     per_hour = lease_db.int_setting(db, "codes_per_hour")
+    # count and insert in one write transaction (S1-02): a second request waits here and then sees the first
+    # one's code, so a burst cannot pass the hourly limit
+    lease_reserve.begin(db)
     sent = db.execute("SELECT count(*) FROM a3_portal_code WHERE link_id=? AND created_at>=?",
                       (s["link_id"], stamp(datetime.now() - timedelta(hours=1)))).fetchone()[0]
     if sent >= per_hour:
@@ -408,10 +445,11 @@ def home():
     soon_days = lease_db.int_setting(db, "soon_days")
     cards = lease_workers.portal_cards(db, _visible(db, today), today, preview=_card_mode(db))
     soon_until = today + timedelta(days=soon_days)
-    for c in cards:
-        c["soon"] = c["status_key"] in ("working", "planned") and c["free_from"] is not None and \
-            today < c["free_from"] <= soon_until
-    counts = {"free": sum(1 for c in cards if c["status_key"] == "free"),
+    for c in cards:   # a worker someone else holds cannot be reserved, so he is not „soon free“ either (S6-10)
+        c["soon"] = c["status_key"] in ("working", "planned") and bool(c["reservable"]) and \
+            c["free_from"] is not None and today < c["free_from"] <= soon_until
+    # „свободни сега“ counts with the rule of the „Сега“ stop (S6-06): the same workers, the same number
+    counts = {"free": sum(1 for c in cards if _can_start(c) is not None and _can_start(c) <= today),
               "soon": sum(1 for c in cards if c["soon"])}
     professions = sorted({c["profession"] for c in cards if c["profession"]})
     view = "b" if request.args.get("view") == "b" else "a"
@@ -440,7 +478,12 @@ def home():
         runway = {"cards": [_runway_card(c) for c in shown], "partial": filtered, "total": len(cards),
                   "preview": bool(g.portal["is_preview"]), "hold_days": hold_days,
                   "prices": {p: lease_db.fmt_eur(v) for p, v in prices.items() if v is not None},
-                  "stops": [{"key": s["key"], "by": s["by"].isoformat() if s["by"] else ""} for s in stops]}
+                  "stops": [{"key": s["key"], "by": s["by"].isoformat() if s["by"] else ""} for s in stops],
+                  # the workers this employer holds now: the script drops them from „Избран екип“ (S10-05), and
+                  # only them, so a refused reservation leaves the team as it was
+                  "mine": sorted(r[0] for r in db.execute(
+                      "SELECT DISTINCT candidate_id FROM a3_reservation WHERE employer_id=? AND status='pending'"
+                      " AND hold_until>=?", (g.portal["employer_id"], today.isoformat())))}
     return render_template(
         "lease_portal_workers.html", cards=shown, counts=counts, professions=professions, view=view, q=q,
         f_status=f_status, f_prof=f_prof, f_by=f_by, f_rated=f_rated, soon_days=soon_days, today=today,
@@ -482,11 +525,17 @@ def _can_start(c):
 
 
 def _when_stops(today: date) -> list:
-    """„Кога ви трябва работник?“: now, within 7 days, by the end of this month, any time (no `by`)."""
-    month_end = (today.replace(day=28) + timedelta(days=4))
-    month_end -= timedelta(days=month_end.day)
-    return [("now", "Сега", today), ("week", "До 7 дни", today + timedelta(days=7)),
-            ("month", "Този месец", month_end), ("later", "По-късно", None)]
+    """„Кога ви трябва работник?“: now, within 7 days, by the end of this month, any time (no `by`). In the last
+    week of a month its end comes before „До 7 дни“: the third stop is then the end of the next month (S6-08), so
+    the stops always get later from left to right."""
+    def last_day(day: date) -> date:
+        nxt = day.replace(day=28) + timedelta(days=4)
+        return nxt - timedelta(days=nxt.day)
+    week = today + timedelta(days=7)
+    month = ("Този месец", last_day(today))
+    if month[1] <= week:
+        month = ("Следващия месец", last_day(month[1] + timedelta(days=1)))
+    return [("now", "Сега", today), ("week", "До 7 дни", week), ("month", *month), ("later", "По-късно", None)]
 
 
 def _reserve_label(c) -> str:
@@ -495,18 +544,18 @@ def _reserve_label(c) -> str:
         return "Зает"
     if c["preliminary"]:
         return "Предварителна резервация"
-    if c["status_key"] == "working" and c["free_from"]:
+    if c["free_from"] and c["free_from"] > date.today():
         return f"Резервирай от {c['free_from']:%d.%m}"
     return "Резервирай"
 
 
 def _availability(c) -> str:
-    """One short, gender-neutral line under the status: when the worker can start."""
+    """One short, gender-neutral line under the status: when the worker can start (the day `_can_start` gives)."""
     if c["status_key"] == "preparing":
         return f"Пристига ~{c['arrival']:%d.%m}" if c["arrival"] else "Подготвя документите"
     if not c["reservable"] or c["free_from"] is None:
         return "Не може да се резервира сега"
-    if c["status_key"] in ("free", "planned"):
+    if c["free_from"] <= date.today():
         return "Може да започне веднага"
     return f"Може да започне от {c['free_from']:%d.%m}"
 
@@ -528,6 +577,7 @@ def _runway_card(c) -> dict:
         "reserve_label": c["reserve_label"], "avail": c["avail"],
         "photo": url_for(".photo", cid=c["id"]) if c["photo"] else "", "url": url_for(".worker", cid=c["id"]),
         "previous": [{k: h.get(k) for k in RUNWAY_PREVIOUS} for h in c["previous"]],
+        "first_in_bg": bool(c["first_in_bg"]),
     }
 
 
@@ -585,12 +635,13 @@ def reserve():
     ids = []
     for raw in request.form.getlist("worker"):
         try:
-            ids.append(int(raw))
+            wid = int(raw)
         except ValueError:
             continue
+        if 1 <= wid <= SQLITE_MAX_ID:   # an id SQLite cannot hold is no worker (S1-06), not a server error
+            ids.append(wid)
     ids = list(dict.fromkeys(ids))
-    back = request.form.get("back", "")
-    back = back if back.startswith("/naem/") and not back.startswith("//") else url_for(".home")
+    back = _safe_back(request.form.get("back", ""))
     if not ids:
         _notice("Изберете поне един работник.")
         db.commit()
@@ -633,6 +684,18 @@ def reserve():
     _notice(" ".join(parts), "ok" if created and not refused else "error")
     db.commit()
     return redirect(url_for(".reservations") if created else back)
+
+
+SQLITE_MAX_ID = 2 ** 63 - 1
+
+
+def _safe_back(back: str) -> str:
+    """Where a portal form returns: a portal path only (never another site, `//host` or `/\\host`), and nothing a
+    header cannot carry (control characters); anything else is the catalogue."""
+    if (back.startswith("/naem/") and not back.startswith("//") and "\\" not in back
+            and not any(ord(ch) < 32 or ord(ch) == 127 for ch in back)):
+        return back
+    return url_for(".home")
 
 
 def _hhmm(value: str) -> str | None:

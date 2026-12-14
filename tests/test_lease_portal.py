@@ -18,6 +18,16 @@ from docautomate.app import create_app
 from docautomate.db import connect
 from docautomate.lease_portal import sha
 
+# The portal's Content-Security-Policy, written out (docs/leasing.md §5): no inline script, no eval, no other site.
+# Tests compare with this literal, never with lease_portal.CSP, so a change to the constant turns them red.
+PORTAL_CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; "
+              "font-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'")
+
+
+def csp_directives(header: str) -> dict:
+    return {p.split()[0]: p.split()[1:] for p in (x.strip() for x in header.split(";")) if p}
+
+
 # values that must never reach a portal page (passport, phone, address, ЛНЧ, the Cyrillic name, pay rate)
 SECRETS = {"passport": "PZ9988776", "phone": "0899123456", "address": "ул. Скрита 7", "lnch": "1002003004",
            "cyr": "Рамеш Кумарски", "pay": "3,21"}
@@ -272,8 +282,10 @@ def test_portal_responses_are_not_cached_or_framed_and_leak_no_referrer(lapp):
     a = portal(lapp, ns.ta)
     r = a.get("/naem/")
     assert r.headers["Cache-Control"] == "no-store" and r.headers["Referrer-Policy"] == "no-referrer"
-    assert r.headers["X-Frame-Options"] == "DENY" and "script-src 'self'" in r.headers["Content-Security-Policy"]
-    assert "<script>" not in r.get_data(as_text=True)                      # no inline script under that policy
+    assert r.headers["X-Frame-Options"] == "DENY"
+    assert r.headers["Content-Security-Policy"] == PORTAL_CSP                # the literal policy, not the constant
+    from test_lease_runway import inline_scripts
+    assert inline_scripts(r.get_data(as_text=True)) == []                  # no inline script under that policy
     assert lapp.test_client().get("/naem/static/lease.css").status_code == 200
     assert lapp.test_client().get("/naem/static/../lease_portal.py").status_code == 404
     assert lapp.test_client().get("/naem/static/agrid.js").status_code == 404
@@ -546,7 +558,10 @@ def test_settings_drive_the_portal_text_and_only_the_super_user_edits_them(lapp,
     assert staff.post("/leasing/settings", data=settings_form()).status_code == 302
     page = a.get("/naem/").get_data(as_text=True)
     assert "държи работника за вас 5 работни дни" in page and "Тест Наем" in page
-    assert "32 г." in page or "31 г." in page or "33 г." in page                   # age instead of the date
+    from docautomate import lease_status
+    ramesh = re.search(r'data-id="%d">(.*?)</article>' % ns.ramesh, page, re.S).group(1)
+    assert f"{lease_status.age('1994-03-12', date.today())} г." in ramesh             # age instead of the date
+    assert "12.03.1994" not in ramesh
     make_user(lapp, "ivana", "Ивана Колева")
     plain = lapp.test_client()
     plain.post("/login", data={"username": "ivana", "password": "parola-123"})

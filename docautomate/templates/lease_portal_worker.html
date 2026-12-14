@@ -42,7 +42,7 @@
           <p class="muted small">{{ h.position }}{{ ' · ' if h.position }}{{ h.period }}{% if h.hours %} · {{ h.hours }} {{ h.hours|count_word('отработен час','отработени часа') }}{% endif %}</p>
           {% if h.comment %}<p>„{{ h.comment }}“</p>{% endif %}
         </div>
-      {% else %}<p class="muted">Първо назначение в България.</p>{% endfor %}
+      {% else %}<p class="muted">{{ 'Първо назначение в България' if w.first_in_bg else 'Няма история за показване' }}.</p>{% endfor %}
     </section>
     {% if w.history %}
     <section class="lp-card">

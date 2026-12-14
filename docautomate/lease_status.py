@@ -75,6 +75,24 @@ def end_of_period(start: date, n: int, unit: str) -> date:
 
 # ---------------------------------------------------------------- status
 
+# The shortest period a reservation can ask for (lease_reserve.DURATIONS: 1 week = 7 days; a test keeps the two
+# equal). A gap between assignments shorter than this fits no reservation, so it is not a day the worker can start.
+MIN_PERIOD_DAYS = 7
+
+
+def first_fit(busy, frm: date, days: int = MIN_PERIOD_DAYS) -> date | None:
+    """The first day from `frm` on where `days` days in a row clash with no busy (start, end|None) span: the same
+    test period_conflict() applies to a reservation. None when an open-ended span blocks every such period."""
+    day = frm
+    while True:
+        last = day + timedelta(days=days - 1)
+        clash = [e for s, e in busy if s <= last and (e is None or e >= day)]
+        if not clash:
+            return day
+        if any(e is None for e in clash):
+            return None
+        day = max(clash) + timedelta(days=1)
+
 @dataclass(frozen=True)
 class Status:
     key: str                       # free | working | planned | reserved | preparing | inactive
@@ -101,7 +119,8 @@ def derive(*, today: date, gender: str = "", stage: str = "", arrival=None, resi
     `pending_hold_until`: the hold day of a pending reservation, if there is one (an expired one is ignored)."""
     if inactive or (stage and stage in inactive_stages) or (d(residence_until) and d(residence_until) < today):
         return Status("inactive", word("inactive", gender), False)
-    spans = sorted((d(s), d(e)) for s, e in assignments if d(s))
+    # by start, an open end last: two spans on one day must not compare None with a date
+    spans = sorted(((d(s), d(e)) for s, e in assignments if d(s)), key=lambda se: (se[0], se[1] or date.max))
     busy = tuple((s, e) for s, e in spans if e is None or e >= today)
     # first free day from today on, walking through back-to-back assignments
     free_from, moved = today, True
@@ -114,20 +133,24 @@ def derive(*, today: date, gender: str = "", stage: str = "", arrival=None, resi
                 break
     hold = d(pending_hold_until)
     held = bool(hold and hold >= today)
+    # the first day a reservation of the shortest period fits (S6-01): what the card offers and the check accepts
+    fits = first_fit(busy, today)
     current = next(((s, e) for s, e in busy if s <= today), None)
     if current:
         s, e = current
         until = None if free_from is None else free_from - timedelta(days=1)
         label = f"На работа до {bg(until)}" if until else "На работа"
-        return Status("working", label, free_from is not None and not held, free_from=free_from, until=until, busy=busy)
+        return Status("working", label, fits is not None and not held, free_from=fits, until=until, busy=busy)
     if held:
         return Status("reserved", f"{word('reserved', gender)} до {bg(hold)}", False, until=hold, busy=busy)
     if busy:
         s, e = busy[0]
         label = f"{word('planned', gender)} от {bg(s)}" + (f" до {bg(e)}" if e else "")
-        return Status("planned", label, True, free_from=today, until=e, busy=busy)
+        return Status("planned", label, fits is not None, free_from=fits, until=e, busy=busy)
     if stage not in docs_ready_stages:
         arr = d(arrival)
+        if arr and arr < today:   # an expected arrival that has passed is out of date: not known, not a start day
+            arr = None
         label = "Подготовка документи" + (f" · пристига ~{bg(arr)}" if arr else "")
         return Status("preparing", label, True, preliminary=True, free_from=today, arrival=arr, busy=busy)
     return Status("free", word("free", gender), True, free_from=today, busy=busy)
