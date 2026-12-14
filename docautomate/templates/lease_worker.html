@@ -22,7 +22,19 @@
         <label class="check"><input type="checkbox" name="drop_cv" value="1" data-help="p:drop_cv" title="Маха автобиографията от портала"> махни я</label>{% endif %}
       <input id="p-cv" type="file" name="cv" accept="application/pdf" data-help="p:cv" title="Автобиография във формат PDF, която работодателят може да изтегли">
       <p class="help">Без паспортни данни, адрес и телефон.</p></div>
+    <div class="field"><label for="p-video-file">Локално видео представяне (MP4/WebM)</label>
+      {% if p.video_file %}<a href="{{ url_for('lease_admin.worker_file', cid=st.w.id, kind='video') }}" target="_blank">прегледай видеото</a>
+        <label class="check"><input type="checkbox" name="drop_video" value="1" data-help="p:drop_video" title="Маха локалното видео представяне от портала"> махни видеото</label>{% endif %}
+      <input id="p-video-file" type="file" name="video_file" accept="video/mp4,video/webm,video/quicktime" data-help="p:video_file" title="Качва локален видео файл (MP4/WebM), който се пуска директно в карусела и профила">
+      <p class="help">Директен видео файл (до 100 MB); има предимство пред външен адрес.</p></div>
+    <div class="field"><label for="p-invitation">Подписана покана (PDF — само за офиса)</label>
+      {% if p.invitation_file %}<a href="{{ url_for('lease_admin.worker_file', cid=st.w.id, kind='invitation') }}" target="_blank">отвори поканата (PDF)</a>
+        <label class="check"><input type="checkbox" name="drop_invitation" value="1" data-help="p:drop_invitation" title="Маха прикачения PDF на поканата"> махни поканата</label>{% endif %}
+      <input id="p-invitation" type="file" name="invitation_file" accept="application/pdf" data-help="p:invitation" title="Подписана покана (PDF) в досието на работника">
+      <p class="help">Съхранява се в базата на Стаф Мениджмънт.</p></div>
   </div>
+  {% if p.media_consent_at %}<p class="muted small">Писмено медийно съгласие записано: {{ p.media_consent_at }}{% if p.media_consent_revoked_at %} · <strong>Оттеглено: {{ p.media_consent_revoked_at }}</strong>{% endif %}</p>{% endif %}
+  <label class="check"><input type="checkbox" name="revoke_media_consent" value="1" {{ 'checked' if p.media_consent_revoked_at }} data-help="p:revoke_consent" title="Спира показването на снимка и видео в портала при оттеглено съгласие"> оттеглено медийно съгласие (скрива снимка/видео)</label>
   <label class="check"><input type="checkbox" name="hidden" value="1" {{ 'checked' if p.hidden }} data-help="p:hidden" title="Работникът не се вижда в портала, без да е неактивен"> скрит от портала</label>
   <label class="check"><input type="checkbox" name="inactive" value="1" {{ 'checked' if p.inactive }} data-help="p:inactive" title="Неактивен: не се вижда и не може да се резервира (напуснал, изтекли документи и др.)"> неактивен</label>
   <div class="field"><label for="p-reason">Причина (неактивен)</label><input id="p-reason" name="inactive_reason" value="{{ p.inactive_reason or '' }}" data-help="p:inactive_reason"></div>

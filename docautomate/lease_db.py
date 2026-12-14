@@ -139,13 +139,53 @@ CREATE TABLE IF NOT EXISTS a3_worker (
     experience TEXT NOT NULL DEFAULT '',
     languages TEXT NOT NULL DEFAULT '',
     video_url TEXT NOT NULL DEFAULT '',
+    video_file TEXT NOT NULL DEFAULT '',
+    invitation_file TEXT NOT NULL DEFAULT '',
+    media_consent_at TEXT NOT NULL DEFAULT '',
+    media_consent_revoked_at TEXT NOT NULL DEFAULT '',
     photo_file TEXT NOT NULL DEFAULT '',
     cv_file TEXT NOT NULL DEFAULT '',
+    intake_id INTEGER,
     hidden INTEGER NOT NULL DEFAULT 0,
     inactive INTEGER NOT NULL DEFAULT 0,
     inactive_reason TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
+
+-- a3: worker email self-intake questionnaire + office dossier & consent record
+CREATE TABLE IF NOT EXISTS a3_worker_intake (
+    id INTEGER PRIMARY KEY,
+    token_hash TEXT NOT NULL UNIQUE,
+    token_tail TEXT NOT NULL DEFAULT '',
+    candidate_id INTEGER REFERENCES candidate(id) ON DELETE SET NULL,
+    invite_email TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'submitted', 'approved', 'rejected')),
+    expires_at TEXT NOT NULL,
+    submitted_at TEXT,
+    approved_at TEXT,
+    approved_by TEXT NOT NULL DEFAULT '',
+    answers_json TEXT NOT NULL DEFAULT '{}',
+    generated_cv_file TEXT NOT NULL DEFAULT '',
+    notify_sent_at TEXT,
+    notify_error TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS ix_a3_worker_intake_cand ON a3_worker_intake(candidate_id);
+
+CREATE TABLE IF NOT EXISTS a3_worker_intake_file (
+    id INTEGER PRIMARY KEY,
+    intake_id INTEGER NOT NULL REFERENCES a3_worker_intake(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('photo', 'licence', 'recommendation')),
+    stored_name TEXT NOT NULL,
+    original_name TEXT NOT NULL DEFAULT '',
+    mime TEXT NOT NULL DEFAULT '',
+    size INTEGER NOT NULL DEFAULT 0,
+    sha256 TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS ix_a3_intake_file_intake ON a3_worker_intake_file(intake_id, kind);
 
 -- a3: a reservation (spec 6 „Резервация“). „Изтекла“ is derived: pending and the hold day has passed.
 CREATE TABLE IF NOT EXISTS a3_reservation (
@@ -369,7 +409,7 @@ SETTINGS = [
     ("docs_ready_stages", "Етапи с готови документи", "stages", "Пристигане България\nРаботещ",
      "Работник в някой от тези етапи (етапът на случая „Стаф Мениджмънт“, иначе статусът му) е с готови документи и "
      "може да е „Свободен“. Другите са „Подготовка документи“"),
-    ("inactive_stages", "Етапи, при които работникът е неактивен", "stages", "Отказ\nУволнен\nИзбягал",
+    ("inactive_stages", "Етапи, при които работникът е неактивен", "stages", "Нов\nОтказ",
      "Работник в някой от тези етапи не се вижда в портала и не може да се резервира"),
     ("employer_of_record_id", "Работодател по трудов договор (плаща осигуровките)", "employer", "",
      "Фирмата, която има трудовия договор с работника и затова плаща осигуровките му при всяко назначение "
@@ -428,6 +468,8 @@ SETTINGS = [
      "коментари. „пълна“: като за клиент. И в двата случая предишните работодатели са само обобщено и резервация няма"),
     ("portal_contact", "Контакт в линка за преглед", "text", "",
      "Телефон или имейл, който фирмата с линк за преглед вижда, за да се свърже с вас. Празно = не се показва"),
+    ("intake_notify_email", "Имейл за анкети от кандидати", "text", "office@staffconsulting-bg.com",
+     "Имейл адрес, на който се изпращат всички попълнени анкети от работници и автоматично генерираните автобиографии"),
 ]
 SETTING_KEYS = {s[0] for s in SETTINGS}
 DEFAULTS = {s[0]: s[3] for s in SETTINGS}
@@ -440,7 +482,7 @@ ENTITY_LABELS = {
     "a3_setting": "Настройка на преотдаването", "a3_portal": "Вход в портала",
     "a3_hours": "Отработени часове", "a3_hours_period": "Потвърждение на часове", "a3_rating": "Оценка",
     "a3_extension": "Удължаване", "a3_deduction": "Удръжка", "a3_cost": "Разход на фирмата",
-    "a3_invoice": "Фактура", "a3_payment": "Плащане по фактура",
+    "a3_invoice": "Фактура", "a3_payment": "Плащане по фактура", "a3_worker_intake": "Анкета на кандидат",
 }
 
 CONTRACT_STATUSES = (("draft", "Чернова"), ("signed", "Подписан"), ("terminated", "Прекратен"))
@@ -464,6 +506,16 @@ def init(conn) -> None:
     # columns added after the table first shipped (CREATE TABLE IF NOT EXISTS leaves an existing table as it was)
     if "closed_at" not in {r[1] for r in conn.execute("PRAGMA table_info(a3_link_preview)")}:
         conn.execute("ALTER TABLE a3_link_preview ADD COLUMN closed_at TEXT")
+    w_cols = {r[1] for r in conn.execute("PRAGMA table_info(a3_worker)")}
+    for col, ddl in (
+        ("video_file", "TEXT NOT NULL DEFAULT ''"),
+        ("invitation_file", "TEXT NOT NULL DEFAULT ''"),
+        ("media_consent_at", "TEXT NOT NULL DEFAULT ''"),
+        ("media_consent_revoked_at", "TEXT NOT NULL DEFAULT ''"),
+        ("intake_id", "INTEGER"),
+    ):
+        if col not in w_cols:
+            conn.execute(f"ALTER TABLE a3_worker ADD COLUMN {col} {ddl}")
     stop_left_open_links(conn)
 
 

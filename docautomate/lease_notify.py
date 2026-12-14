@@ -23,7 +23,8 @@ def staff_recipients(conn) -> list[str]:
     return mailer.recipients(conn)
 
 
-def send_later(subject: str, template: str, to: list[str], kind: str, ref: str, on_result=None, **ctx) -> bool:
+def send_later(subject: str, template: str, to: list[str], kind: str, ref: str, on_result=None,
+               attachments: list[tuple[str, bytes, str]] | None = None, **ctx) -> bool:
     """Render now (inside the request), send in a thread with its own connection. False when mail is not set up.
     `on_result(conn, ok)` runs after the attempt in the same thread (e.g. hand a code to staff when mail failed)."""
     app = current_app._get_current_object()
@@ -36,7 +37,7 @@ def send_later(subject: str, template: str, to: list[str], kind: str, ref: str, 
         from .db import connect
         conn = connect(Path(app.config["DATABASE"]))
         try:
-            ok, _err = mailer.deliver(conn, to, subject, html, kind, ref)
+            ok, _err = mailer.deliver(conn, to, subject, html, kind, ref, attachments=attachments)
             if on_result is not None:
                 on_result(conn, ok)
         finally:

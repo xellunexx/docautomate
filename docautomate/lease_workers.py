@@ -7,16 +7,19 @@ from datetime import date
 
 from . import lease_db, lease_source, lease_status
 
-PROFILE_DEFAULTS = {"profession": "", "experience": "", "languages": "", "video_url": "", "photo_file": "",
-                    "cv_file": "", "hidden": 0, "inactive": 0, "inactive_reason": ""}
+PROFILE_DEFAULTS = {"profession": "", "experience": "", "languages": "", "video_url": "",
+                    "video_file": "", "invitation_file": "", "media_consent_at": "",
+                    "media_consent_revoked_at": "", "photo_file": "", "cv_file": "",
+                    "intake_id": None, "hidden": 0, "inactive": 0, "inactive_reason": ""}
 
 # The ONLY keys a portal page receives about a worker (spec 4.2; never passport, address, phone, personal
 # numbers, base attachments, pay rate, or who else reserved). tests/test_lease_portal.py renders every portal
 # page and fails if a forbidden value appears.
 PORTAL_FIELDS = ("id", "name", "initials", "born", "profession", "country", "status_key", "status_label",
                  "reservable", "preliminary", "free_from", "arrival", "docs_valid_to", "photo", "cv",
-                 "experience", "languages", "video_url", "in_bg_since", "history", "rating", "rating_count",
-                 "employers_rated", "previous", "first_in_bg")
+                 "experience", "languages", "video_url", "video_file", "media_consent_revoked",
+                 "in_bg_since", "history", "rating", "rating_count", "employers_rated", "previous",
+                 "first_in_bg")
 
 
 @dataclass
@@ -221,9 +224,12 @@ def portal_cards(conn, sts: dict[int, WorkerState], today: date, with_cv: bool =
             "free_from": status.free_from, "arrival": status.arrival,
             "docs_valid_to": lease_status.d(w.residence_until).strftime("%m.%Y") if w.residence_until and
             lease_status.d(w.residence_until) else "",
-            "photo": bool(p.get("photo_file")) and not short, "cv": bool(p.get("cv_file")) and not short,
+            "media_consent_revoked": bool((p.get("media_consent_revoked_at") or "").strip()),
+            "photo": bool(p.get("photo_file")) and not short and not (p.get("media_consent_revoked_at") or "").strip(),
+            "cv": bool(p.get("cv_file")) and not short,
             "experience": p.get("experience") or "", "languages": p.get("languages") or "",
-            "video_url": "" if short else (p.get("video_url") or ""),
+            "video_url": "" if (short or (p.get("media_consent_revoked_at") or "").strip()) else (p.get("video_url") or ""),
+            "video_file": "" if (short or (p.get("media_consent_revoked_at") or "").strip()) else (p.get("video_file") or ""),
             "in_bg_since": arrival.strftime("%m.%Y") if arrival and arrival <= today and status.key != "preparing" else "",
             "history": lease_source.cv(conn, cid) if with_cv and not short else [],
             "rating": (sum(stars) / len(stars)) if stars else None, "rating_count": len(stars),

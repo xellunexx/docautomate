@@ -22,7 +22,7 @@ from flask import (Blueprint, abort, current_app, g, make_response, redirect, re
                    send_from_directory, url_for)
 
 from . import (lease_calc, lease_db, lease_notify, lease_ops, lease_reserve, lease_source, lease_status,
-               lease_workers)
+               lease_video, lease_workers)
 from .db import get_db
 from .portal import LEASE_COOKIE, LEASE_PREFIX
 
@@ -30,7 +30,10 @@ bp = Blueprint("lease_portal", __name__, url_prefix=LEASE_PREFIX)
 COOKIE = LEASE_COOKIE          # the main instance passes only this cookie through (portal.py)
 COOKIE_PATH = LEASE_PREFIX     # the browser sends it only to portal pages: staff pages never even see it
 STATIC = Path(__file__).resolve().parent / "static"
-STATIC_FILES = {"style.css", "lease.css", "help.js", "lease-runway.css", "lease-runway.js"}
+STATIC_FILES = {
+    "style.css", "lease.css", "brand-sm.css", "help.js", "lease-runway.css", "lease-runway.js",
+    "brand/staff-management-light.svg", "brand/staff-management-dark.svg", "brand/staff-management-white.svg",
+}
 OPEN_ENDPOINTS = {"lease_portal.enter", "lease_portal.asset"}
 UNVERIFIED_OK = {"lease_portal.code", "lease_portal.code_send", "lease_portal.logout"}
 CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; "
@@ -99,7 +102,7 @@ WHERE s.sid_hash = ? AND s.expires_at > ?
 # later is closed to previews until it is put here. With the full card the photo and the CV join them.
 PREVIEW_OK = {"lease_portal.home", "lease_portal.worker", "lease_portal.code", "lease_portal.code_send",
               "lease_portal.logout"}
-PREVIEW_FULL_CARD = {"lease_portal.photo", "lease_portal.cv", "lease_portal.cv_view"}
+PREVIEW_FULL_CARD = {"lease_portal.photo", "lease_portal.video", "lease_portal.cv", "lease_portal.cv_view"}
 PREVIEW_CLOSED = ("Това е линк за преглед: в него се виждат само работниците. Резервация се прави след подписан "
                   "договор – свържете се с нас.")
 
@@ -489,6 +492,9 @@ def home():
     stop_on = next((s["key"] for s in stops if s["by"] == f_by), None)
     filtered = bool(q or f_prof or f_status or f_by or f_rated)
     hold_days = lease_db.int_setting(db, "hold_working_days")
+    has_local_video = any(bool(c.get("video_file")) for c in shown)
+    if has_local_video:
+        g.lp_csp = {"media-src": ["'self'"]}
     runway = None
     if view == "a":
         prices = {p: _price(db, p) for p in {c["profession"] for c in shown if c["profession"]}}
@@ -619,9 +625,18 @@ def worker(cid):
         abort(404)
     card = lease_workers.portal_cards(db, vis, today, with_cv=True, preview=_card_mode(db))[0]
     start = start_default([card], today)
-    video = video_embed(card["video_url"])
+    if card.get("video_file"):
+        video = {
+            "kind": "file",
+            "src": url_for(".video", cid=cid),
+            "type": lease_video.video_mime(card["video_file"]),
+            "origin": "'self'",
+        }
+    else:
+        video = video_embed(card["video_url"])
     if video:   # this page, and only it, may load the one player or video server the card needs
-        g.lp_csp = {("frame-src" if video["kind"] == "youtube" else "media-src"): ["'self'", video["origin"]]}
+        origins = [video["origin"]] if video["origin"] != "'self'" else []
+        g.lp_csp = {("frame-src" if video["kind"] == "youtube" else "media-src"): ["'self'", *origins]}
     return render_template(
         "lease_portal_worker.html", w=card, price=_price(db, card["profession"]), start=start,
         durations=lease_reserve.DURATIONS, duration_label=lease_reserve.duration_label,
@@ -629,20 +644,34 @@ def worker(cid):
         video=video, video_link=video_link(card["video_url"]))
 
 
-def _send_file(cid: int, column: str, download: bool):
+def _send_file(cid: int, column: str, download: bool, *, check_consent: bool = False, conditional: bool = False):
     db = get_db()
     if cid not in _visible(db, date.today(), [cid]):
         abort(404)
-    row = db.execute(f"SELECT {column} FROM a3_worker WHERE candidate_id=?", (cid,)).fetchone()
+    row = db.execute(f"SELECT {column}, media_consent_revoked_at FROM a3_worker WHERE candidate_id=?", (cid,)).fetchone()
     if not row or not row[0]:
         abort(404)
+    if check_consent and (row["media_consent_revoked_at"] or "").strip():
+        abort(404)
     from . import lease_admin
-    return send_from_directory(lease_admin.files_dir(), row[0], as_attachment=download, max_age=0)
+    root = lease_admin.files_dir()
+    resolved = lease_video.clean_rel_path(root, row[0])
+    if resolved is None:
+        abort(404)
+    resp = send_from_directory(root, resolved.relative_to(root.resolve()).as_posix(),
+                               as_attachment=download, conditional=conditional, max_age=0)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
 
 
 @bp.get("/rabotnik/<int:cid>/snimka")
 def photo(cid):
-    return _send_file(cid, "photo_file", False)
+    return _send_file(cid, "photo_file", False, check_consent=True)
+
+
+@bp.get("/rabotnik/<int:cid>/video")
+def video(cid):
+    return _send_file(cid, "video_file", False, check_consent=True, conditional=True)
 
 
 @bp.get("/rabotnik/<int:cid>/cv")

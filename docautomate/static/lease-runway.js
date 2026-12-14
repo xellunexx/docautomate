@@ -541,6 +541,33 @@
     else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
   });
 
+  /* ------------------------------------------------------------------ lazy click-to-play video modal */
+  var vmodal = $("[data-rw-vmodal]");
+  var vplayer = vmodal ? $("[data-rw-vplayer]", vmodal) : null;
+  var vtitle = vmodal ? $("[data-rw-vm-title]", vmodal) : null;
+  function closeVideoModal() {
+    if (!vmodal) return;
+    vmodal.hidden = true;
+    if (vplayer) { vplayer.pause(); vplayer.removeAttribute("src"); vplayer.load(); }
+  }
+  if (vmodal && vplayer) {
+    root.addEventListener("click", function (ev) {
+      var btn = ev.target.closest("[data-rw-video]");
+      if (!btn) return;
+      ev.preventDefault();
+      var src = btn.getAttribute("data-rw-video");
+      if (!src) return;
+      if (vtitle) vtitle.textContent = btn.getAttribute("data-rw-video-name") || "Видео представяне";
+      vplayer.src = src;
+      vmodal.hidden = false;
+      vplayer.play().catch(function () {});
+    });
+    var vclose = $("[data-rw-vclose]", vmodal);
+    if (vclose) vclose.addEventListener("click", closeVideoModal);
+    vmodal.addEventListener("click", function (ev) { if (ev.target === vmodal) closeVideoModal(); });
+    document.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && !vmodal.hidden) closeVideoModal(); });
+  }
+
   /* ------------------------------------------------------------------ start */
   renderTeam();
   buildRuler();

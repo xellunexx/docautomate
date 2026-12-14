@@ -187,7 +187,15 @@ def sender_ready(conn) -> bool:
     return bool(s.get("smtp_host") and s.get("mail_from"))
 
 
-def deliver(conn, to: list[str], subject: str, html: str, kind: str, period: str) -> tuple[bool, str]:
+def deliver(
+    conn,
+    to: list[str],
+    subject: str,
+    html: str,
+    kind: str,
+    period: str,
+    attachments: list[tuple[str, bytes, str]] | None = None,
+) -> tuple[bool, str]:
     """Send one HTML message through the configured mailbox and keep the outcome in mail_log."""
     s = settings(conn)
     if not sender_ready(conn) or not to:
@@ -199,6 +207,9 @@ def deliver(conn, to: list[str], subject: str, html: str, kind: str, period: str
         msg["Subject"], msg["From"], msg["To"] = subject, s["mail_from"], ", ".join(to)
         msg.set_content("Отворете писмото в програма за поща, която показва HTML.")
         msg.add_alternative(html, subtype="html")
+        for fname, data, mime in (attachments or []):
+            maintype, _, subtype = (mime or "application/octet-stream").partition("/")
+            msg.add_attachment(data, maintype=maintype or "application", subtype=subtype or "octet-stream", filename=fname)
         port = int(s.get("smtp_port") or 465)
         if s.get("smtp_security") == "starttls":
             with smtplib.SMTP(s["smtp_host"], port, timeout=30) as smtp:
