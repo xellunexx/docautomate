@@ -77,14 +77,22 @@ def stalled_days(w: dict, today: date | None = None, *, family: str = FAMILY_SC)
     """Days without a status change when that is STALL_DAYS or more and the worker still has a next step."""
     if not next_status(w.get("status") or "", w.get("visa_type") or "", family=family):
         return None
-    d = sched.days_in_status(w.get("status"), w.get("status_changed_at"), w.get("created_at"), today)
+    d = sched.days_in_status(w.get("status"), w.get("status_changed_at"), w.get("created_at"), today,
+                             w.get("status_entered_at"))
     return d if d is not None and d >= STALL_DAYS else None
 
 
-def stalled(rows, today: date | None = None) -> list[dict]:
-    """Workers without movement for STALL_DAYS or more, longest first (dashboard list)."""
-    out = [{"r": r, "days": n, "next": next_status(r["status"], r["visa_type"])}
-           for r in rows if (n := stalled_days(dict(r), today)) is not None]
+def instance_family() -> str:
+    """The case family of the running instance: Стаф Мениджмънт walks the apostille path."""
+    return FAMILY_SM if sched.sm_instance() else FAMILY_SC
+
+
+def stalled(rows, today: date | None = None, family: str | None = None) -> list[dict]:
+    """Workers without movement for STALL_DAYS or more, longest first (dashboard list). The path is the one of
+    the running instance unless `family` is given, so SM's „Подаден за апостил“ has its next step (D8-09)."""
+    family = family_key(family or instance_family())
+    out = [{"r": r, "days": n, "next": next_status(r["status"], r["visa_type"], family)}
+           for r in rows if (n := stalled_days(dict(r), today, family=family)) is not None]
     return sorted(out, key=lambda x: -x["days"])
 
 
@@ -171,6 +179,15 @@ def plan_step(w: dict, *, attachments: set, doc_plan: dict | None, position: dic
         c.append(Check(_filled(w, key), f"Попълнено: {label}", hard, link, miss=f"Не е попълнено: {label}",
                        auto=auto))
 
+    def happened(key, label, hard=True, auto=False):
+        """A date that proves a past event: filled in and not in the future (a planned date is not proof)."""
+        link = f"#s-{key}" if key in sched.EDITABLE else "#schedule"
+        d = sched._day(w.get(key))
+        ok = _filled(w, key) and (d is None or d <= today)
+        miss = (f"Датата „{label}“ е в бъдещето – събитието още не е станало" if _filled(w, key)
+                else f"Не е попълнено: {label}")
+        c.append(Check(ok, f"Попълнено: {label}", hard, link, miss=miss, auto=auto))
+
     def attach(cat, label, hard=False, auto=False):
         c.append(Check(cat in attachments, f"Прикачен файл: {label}", hard, "#attachments",
                        miss=f"Няма прикачен файл: {label}", auto=auto))
@@ -204,14 +221,14 @@ def plan_step(w: dict, *, attachments: set, doc_plan: dict | None, position: dic
     elif nxt in FILING_STATUSES and not any(s in FILING_STATUSES for s in path[:path.index(nxt)]):
         # the first filing of this path: the incoming number and date are known now
         need("in_no", "Входящ номер")
-        need("filed_date", "Дата на входиране")
+        happened("filed_date", "Дата на входиране")
         step.generate = True   # the control sheet carries the incoming number
     elif nxt in FILING_STATUSES:
         # DEFAULT: no field records the filing at the Employment Agency, so the run asks a person
         step.manual = (f"Няма поле, от което програмата да разбере, че работникът е „{nxt}“. Натиснете „Следваща стъпка: {nxt}“,"
                        " когато е направено, и пуснете процеса пак.")
     elif nxt == "Получено разрешение":
-        need("permit_date", "Получено разрешение Миграция")
+        happened("permit_date", "Получено разрешение Миграция")
         attach("permit", "Разрешение Миграция")
     elif nxt == "Интервю за виза":
         need("visa_interview_date", "Интервю за виза")
@@ -224,15 +241,15 @@ def plan_step(w: dict, *, attachments: set, doc_plan: dict | None, position: dic
         c.append(Check(bool(d and d <= today), "Датата на интервюто за виза е минала", False, "#s-visa_interview_date",
                        miss="Датата на интервюто за виза още не е минала или липсва", auto=True))
     elif nxt == "Получена виза":
-        need("visa_date", "Получена виза")
+        happened("visa_date", "Получена виза")
     elif nxt == "Пристигане България":
-        need("arrival_date", "Дата на пристигане")
+        happened("arrival_date", "Дата на пристигане")
         need("ticket_date", "Самолетен билет", hard=False)
     elif nxt == "Работещ":
         if visa == "Удължаване":
             need("residence_until", "Срок на пребиваване", hard=False, auto=True)
         else:
-            need("migration_reg_date", "Регистрация Миграция", hard=False, auto=True)
+            happened("migration_reg_date", "Регистрация Миграция", hard=False, auto=True)
             attach("nap", "НАП")
     return step
 

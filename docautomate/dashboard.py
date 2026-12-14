@@ -106,12 +106,16 @@ def register(app):
     def mail_settings():
         d = get_db()
         if request.method == "POST":
-            mailer.save_settings(d, request.form.to_dict())
+            errors = mailer.save_settings(d, request.form.to_dict())
+            if errors:
+                labels = {k: label for k, label, _ in mailer.FIELDS}
+                flash("Не е записано (старата стойност остава): " + "; ".join(
+                    f"„{labels[k]}“ – {why}" for k, why in errors.items()) + ".", "error")
             if request.form.get("test"):
                 ok, err = mailer.send(d, "delays", date.today().isoformat(), log_kind="test")
                 flash("Тестовият рапорт е изпратен." if ok else f"Изпращането не успя. Проверете сървъра, порта, потребителя и паролата. Техническа причина: {err}", "ok" if ok else "error")
             else:
-                flash("Настройките са записани.", "ok")
+                flash("Останалите настройки са записани." if errors else "Настройките са записани.", "ok")
             return redirect(url_for("mail_settings"))
         return render_template("mail_settings.html", s=mailer.settings(d), fields=mailer.FIELDS,
                                to=mailer.recipients(d), ready=mailer.configured(d),
