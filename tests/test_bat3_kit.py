@@ -1,8 +1,8 @@
 """Round 3, kit (KIT-PDF-1, KIT-PDF-4): no test opens a real mail connection unless it opts in, and one that
 tries fails even when the program swallows the refusal, while a test's own fake sending through mailer.deliver stays
 green; every environment variable the program reads is covered by the conftest scrub rule (REV-KIT-1, REV-KIT-2)."""
+import ast
 import os
-import re
 import smtplib
 import subprocess
 import sys
@@ -76,23 +76,174 @@ def test_a_local_fake_replaces_the_guard(app, monkeypatch, _no_real_smtp):
 # every os.environ / os.getenv in docautomate/ and fails for a name the rule does not scrub, unless the name is a kept
 # test-kit switch (_KEPT_ENV) or an operating-system variable listed below.
 OS_NAMES = frozenset({"WINDIR", "PROGRAMFILES", "PROGRAMFILES(X86)", "TZ"})  # set by Windows / the OS, never a switch
-_ENV_CALL = re.compile(r"\b(?:environ\s*(?:\.\s*(?:get|pop|setdefault)\s*\(|(?P<sub>\[))|getenv\s*\()"
-                       r"""\s*(?P<arg>[rbuRBU]?(?P<q>["'])[^"'\n]*(?P=q)|[^\s,)\]]+)"""
-                       r"(?P<concat>\s*\+)?(?P<store>\s*\]\s*=(?!=))?")
-_LITERAL = re.compile(r"""^[rbuRBU]?(["'])(?P<name>[^"']+)\1$""")
+# The detector parses the source (ast), so a read is found whatever its layout: os.environ / os.getenv through the
+# module, an alias of it (import os as _os) or an inline __import__("os"), environ / getenv imported from os or bound to another name (an
+# assignment or a parameter default), a get / pop / setdefault call, a subscript, and an in / not in test. A use of
+# environ it cannot name (iteration, .items(), passing it on) is reported too, so nothing reads past the check.
+_ENV_METHODS = frozenset({"get", "pop", "setdefault", "__getitem__", "__contains__"})
+_PASS_ON = frozenset({"copy"})  # hands the whole (scrubbed) environment on, e.g. to a child process: reads no name
+
+
+def _key(expr):
+    """("name", NAME) for a literal name, ("prefix", PREFIX) for a literal head joined to something computed
+    (+, an f-string, % or .format), ("dynamic", source) for a name with no literal head."""
+    if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+        return "name", expr.value
+    head = expr
+    while isinstance(head, ast.BinOp) and isinstance(head.op, (ast.Add, ast.Mod)):
+        head = head.left
+    if head is not expr and isinstance(head, ast.Constant) and isinstance(head.value, str):
+        return "prefix", head.value.split("%")[0]
+    if isinstance(expr, ast.JoinedStr):
+        lead = expr.values[0] if expr.values else None
+        if all(isinstance(v, ast.Constant) for v in expr.values):
+            return "name", "".join(v.value for v in expr.values)
+        if isinstance(lead, ast.Constant):
+            return "prefix", lead.value
+    if (isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute) and expr.func.attr == "format"
+            and isinstance(expr.func.value, ast.Constant) and isinstance(expr.func.value.value, str)):
+        return "prefix", expr.func.value.value.split("{")[0]
+    return "dynamic", ast.unparse(expr)
+
+
+class _Scope:
+    """What a name means inside one module or function body: the os module, os.environ, os.getenv, or (shadowed
+    by a local binding) none of them."""
+
+    def __init__(self, node, outer):
+        self.outer, self.local = outer, {}
+        args = getattr(node, "args", None)
+        if args is not None:
+            params = args.posonlyargs + args.args + args.kwonlyargs + [a for a in (args.vararg, args.kwarg) if a]
+            defaults = [None] * (len(args.posonlyargs + args.args) - len(args.defaults)) + list(args.defaults)
+            defaults += list(args.kw_defaults) + [None] * (len(params) - len(defaults) - len(args.kw_defaults))
+            for param, default in zip(params, defaults):
+                self.local[param.arg] = outer.kind(default) if default is not None else None
+        body = node.body if isinstance(node.body, list) else [node.body]
+        for stmt in body:
+            for sub in _walk_scope(stmt):
+                self._bind(sub)
+
+    def _bind(self, node):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                if a.name == "os" or a.name.startswith("os."):
+                    self.local[a.asname or "os"] = "os"
+        elif isinstance(node, ast.ImportFrom) and node.module == "os":
+            for a in node.names:
+                if a.name in ("environ", "getenv"):
+                    self.local[a.asname or a.name] = a.name
+        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for t in targets:
+                if isinstance(t, ast.Name):
+                    self.local[t.id] = self.kind(node.value)
+
+    def lookup(self, name):
+        if name in self.local:
+            return self.local[name]
+        if self.outer is not None:
+            return self.outer.lookup(name)
+        return "os" if name == "os" else None  # "os" by convention, even where the import is out of view
+
+    def kind(self, expr):
+        """"environ" / "getenv" when expr is os.environ / os.getenv (directly or by alias), else None."""
+        if isinstance(expr, ast.Name):
+            found = self.lookup(expr.id)
+            return found if found in ("environ", "getenv") else None
+        if isinstance(expr, ast.Attribute) and expr.attr in ("environ", "getenv") and self.is_os(expr.value):
+            return expr.attr
+        return None
+
+    def is_os(self, expr) -> bool:
+        """expr is the os module: a name bound to it, or an inline __import__("os") / import_module("os")."""
+        if isinstance(expr, ast.Name):
+            return self.lookup(expr.id) == "os"
+        if isinstance(expr, ast.Call) and expr.args and isinstance(expr.args[0], ast.Constant):
+            func = expr.func
+            name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ""
+            return name in ("__import__", "import_module") and expr.args[0].value == "os"
+        return False
+
+
+_FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+
+
+def _walk_scope(node):
+    """node and everything under it that belongs to the same scope: a function met on the way is yielded with its
+    defaults and decorators (evaluated here), but its body is its own scope and is not entered."""
+    yield node
+    if isinstance(node, _FUNCS):
+        yield from (d for a in (node.args.defaults, node.args.kw_defaults) for x in a if x for d in ast.walk(x))
+        if not isinstance(node, ast.Lambda):
+            yield from (d for x in node.decorator_list for d in ast.walk(x))
+        return
+    for child in ast.iter_child_nodes(node):
+        yield from _walk_scope(child)
 
 
 def _env_reads(source: str):
-    """(kind, value, line) for every environment read in a source text: ("name", NAME) for a literal name,
-    ("prefix", PREFIX) for a literal joined with + to something computed, ("dynamic", expr) for a computed name.
-    A store under a computed name (os.environ[k] = v, the .env loader) is not a read and is skipped."""
-    for m in _ENV_CALL.finditer(source):
-        line = source.count("\n", 0, m.start()) + 1
-        lit = _LITERAL.match(m.group("arg"))
-        if lit:
-            yield ("prefix" if m.group("concat") else "name"), lit.group("name"), line
-        elif not (m.group("sub") and m.group("store")):
-            yield "dynamic", m.group("arg"), line
+    """(kind, value, line) for every environment read in a source text: ("name", NAME), ("prefix", PREFIX) or
+    ("dynamic", expr) as _key gives them, and ("unnamed", expr) for a use of environ that names no variable. A store
+    under a computed name (os.environ[k] = v) and the copy-in test before it (if k not in os.environ, the .env
+    loader: it only avoids overwriting what the shell set) read no switch and are skipped."""
+    tree = ast.parse(source)
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    yield from _scope_reads(tree, _Scope(tree, None), parents)
+
+
+def _scope_reads(scope_node, scope, parents):
+    body = scope_node.body if isinstance(scope_node.body, list) else [scope_node.body]
+    nodes = [n for stmt in body for n in _walk_scope(stmt)]  # the body only: defaults were read by the outer scope
+    stored = {ast.dump(n.slice) for n in nodes
+              if isinstance(n, ast.Subscript) and isinstance(n.ctx, ast.Store) and scope.kind(n.value) == "environ"}
+    for node in nodes:
+        if isinstance(node, _FUNCS):
+            yield from _scope_reads(node, _Scope(node, scope), parents)
+            continue
+        if not isinstance(node, (ast.Name, ast.Attribute)) or isinstance(getattr(node, "ctx", None), ast.Store):
+            continue
+        what = scope.kind(node)
+        if what is None:
+            continue
+        up = parents.get(node)
+        if what == "getenv":
+            if isinstance(up, ast.Call) and up.func is node and (up.args or up.keywords):
+                yield (*_key(up.args[0] if up.args else up.keywords[0].value), node.lineno)
+            elif not _binds_alias(node, up):
+                yield "unnamed", ast.unparse(up if up is not None else node), node.lineno
+            continue
+        call = parents.get(up)
+        if isinstance(up, ast.Attribute) and up.attr in _ENV_METHODS and isinstance(call, ast.Call) and call.func is up:
+            arg = call.args[0] if call.args else (call.keywords[0].value if call.keywords else None)
+            if arg is None:
+                yield "unnamed", ast.unparse(call), node.lineno
+            else:
+                yield (*_key(arg), arg.lineno)
+        elif isinstance(up, ast.Subscript) and up.value is node:
+            key = _key(up.slice)
+            if not (isinstance(up.ctx, ast.Store) and key[0] == "dynamic"):
+                yield (*key, up.slice.lineno)
+        elif isinstance(up, ast.Compare) and node in up.comparators:
+            i = up.comparators.index(node)
+            left = up.left if i == 0 else up.comparators[i - 1]
+            if isinstance(up.ops[i], (ast.In, ast.NotIn)):
+                key = _key(left)
+                if not (key[0] == "dynamic" and ast.dump(left) in stored):
+                    yield (*key, left.lineno)
+            else:
+                yield "unnamed", ast.unparse(up), node.lineno
+        elif isinstance(up, ast.Attribute) and up.attr in _PASS_ON and isinstance(call, ast.Call) and call.func is up:
+            continue
+        elif not _binds_alias(node, up):
+            yield "unnamed", ast.unparse(up if isinstance(up, ast.Attribute) else node), node.lineno
+
+
+def _binds_alias(node, up) -> bool:
+    """node is the value of an alias binding (x = os.environ, def f(environ=os.environ), from os import ...)."""
+    if isinstance(up, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and up.value is node:
+        return all(isinstance(t, ast.Name) for t in (up.targets if isinstance(up, ast.Assign) else [up.target]))
+    return isinstance(up, ast.arguments)
 
 
 def _uncovered(reads, scrubbed, kept) -> list:
@@ -105,6 +256,8 @@ def _uncovered(reads, scrubbed, kept) -> list:
             out.append((where, value + "*"))
         elif kind == "dynamic":
             out.append((where, f"<computed name {value}>"))
+        elif kind == "unnamed":
+            out.append((where, f"<unnamed use of os.environ: {value}>"))
     return out
 
 
@@ -133,6 +286,55 @@ def test_the_env_detector_flags_a_switch_outside_the_scrubbed_families(request):
     found = _uncovered(_env_reads(invented), rule._scrubbed, rule._KEPT_ENV)
     assert found == [(1, "SMTP_PASSWORD"), (2, "GMAIL_APP_TOKEN"), (4, "MAILBOX_*"), (6, "<computed name name>"),
                      (9, "SMTP_*"), (11, "MAIL(X)_KEY")]
+
+
+def test_the_env_detector_follows_membership_tests_and_aliases(request):
+    """Reads the old text pattern missed: a membership test, os.environ / getenv under another name (assigned,
+    imported or a parameter default), a name split over lines or built with an f-string, and an environ use the
+    detector cannot name. A WSGI environ, request.environ and the .env loader's copy-in are not the process
+    environment's switches and stay quiet."""
+    rule = _conftest(request)
+    invented = "\n".join([
+        "import os",                                                   # 1
+        "import os as _o",                                             # 2
+        "from os import environ as E, getenv as ge",                   # 3
+        'a = "SMTP_HOST" in os.environ',                               # 4  membership
+        'b = "GMAIL_USER" not in _o.environ',                          # 5  membership through a module alias
+        "env = os.environ",                                            # 6
+        'c = env.get("MAILBOX_PW")',                                   # 7  assigned alias
+        'd = E["SMTP_USER"]',                                          # 8  imported alias
+        'e = ge("SMTP_PORT")',                                         # 9  imported getenv
+        "def f(environ=os.environ):",                                  # 10
+        '    return environ.get("GMAIL_TOKEN")',                       # 11 parameter-default alias
+        "def wsgi(environ, start):",                                   # 12
+        '    return environ.get("HTTP_HOST")',                         # 13 a WSGI dict: not the process env
+        'g = request.environ.get("REMOTE_ADDR")',                      # 14 not the os module: quiet
+        "h = os.environ.get(",                                         # 15
+        '    "SMTP_SPLIT")',                                           # 16 a name on the next line
+        'i = os.getenv(f"MAIL_{kind}_KEY")',                           # 17 f-string: prefix MAIL_
+        'j = os.getenv(f"DOCAUTOMATE_{kind}")',                        # 18 f-string under a scrubbed prefix
+        "def load(pairs):",                                            # 19
+        "    for k, v in pairs:",                                      # 20
+        "        if k not in os.environ:",                             # 21 the .env loader: copy-in, quiet
+        "            os.environ[k] = v",                               # 22
+        "for k2 in os.environ.items(): pass",                          # 23 a use the detector cannot name
+        'z = "TZ" in os.environ',                                      # 24 an OS variable
+        'y = "DOCAUTOMATE_X" in os.environ',                           # 25 a scrubbed family
+        'def w(x=os.getenv("SMTP_DEFAULT")): pass',                    # 26 a read in a default: counted once
+        "q = lambda: os.environ.get('GMAIL_LAMBDA')",                  # 27 a read inside a lambda
+        "def once():",                                                 # 28
+        "    local_env = os.environ",                                  # 29 an alias local to once()
+        '    return os.environ["SMTP_ONCE"]',                          # 30 counted once, in once()'s scope
+        'u = local_env.get("NOT_AN_ENV_READ")',                        # 31 the alias does not leak out
+        't = __import__("os").environ.get("SMTP_INLINE")',             # 32 os imported inline
+        "import importlib",                                            # 33
+        "s = importlib.import_module('os').getenv('GMAIL_INLINE')",    # 34
+    ])
+    found = _uncovered(_env_reads(invented), rule._scrubbed, rule._KEPT_ENV)
+    assert found == [(4, "SMTP_HOST"), (5, "GMAIL_USER"), (7, "MAILBOX_PW"), (8, "SMTP_USER"), (9, "SMTP_PORT"),
+                     (11, "GMAIL_TOKEN"), (16, "SMTP_SPLIT"), (17, "MAIL_*"),
+                     (23, "<unnamed use of os.environ: os.environ.items>"), (26, "SMTP_DEFAULT"),
+                     (27, "GMAIL_LAMBDA"), (30, "SMTP_ONCE"), (32, "SMTP_INLINE"), (34, "GMAIL_INLINE")]
 
 
 def test_every_env_variable_the_program_reads_is_scrubbed(request):

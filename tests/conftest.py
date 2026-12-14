@@ -21,7 +21,9 @@ if os.environ.get("DOCAUTOMATE_TEST_ALLOW_COM") != "1":
 # goes except the test-kit switches in _KEPT_ENV, and so does every variable of the families in _SCRUBBED_PREFIXES
 # and _SCRUBBED_NAMES. A switch added later inside these families (a new DOCAUTOMATE_* say) is covered without touching
 # this file; one outside them (a bare SMTP_PASSWORD, a GMAIL_*) is not, and tests/test_bat3_kit.py
-# (test_every_env_variable_the_program_reads_is_scrubbed) fails until a family here covers it. Every test starts
+# (test_every_env_variable_the_program_reads_is_scrubbed) fails until a family here covers it: it parses
+# docautomate/ and checks every name read through os.environ or os.getenv (an alias, an in-test, a split line
+# included) against _scrubbed below, apart from the OS variables it lists by name (OS_NAMES). Every test starts
 # from the main instance with no token, no key and no mailbox; a test that needs one sets its own with monkeypatch.
 # The scrub runs once here (so session fixtures such as the seeded data_dir are built clean too) and again before
 # every test (so a value one test leaked into os.environ is gone for the next).
