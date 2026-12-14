@@ -107,11 +107,10 @@ body.lease-portal .btn {
 .lp-rw-video-badge::before {
   content: "";
   display: inline-block;
-  width: 0;
-  height: 0;
-  border-left: 6px solid var(--sm-red);
-  border-top: 4px solid transparent;
-  border-bottom: 4px solid transparent;
+  width: 6px;
+  height: 8px;
+  background: var(--sm-red);
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
 }
 
 .lp-vmodal {
