@@ -54,14 +54,15 @@ def test_pdf_page_is_rendered_in_a_child_process(tmp_path, monkeypatch):
 
 
 def test_original_size_over_max_pixels_is_refused_in_the_parent(tmp_path, monkeypatch):
-    """MAX_PIXELS holds for the size the file declares, before JPEG's reduced-scale decoding, and is read from
-    the header: no child is started for it."""
-    p = _jpeg(tmp_path / "prog.jpg", (2000, 1500), progressive=True)
+    """MAX_PIXELS holds for the size the file declares and is read from the header: no child is started for it.
+    (A JPEG is capped by its decoded size instead: see test_a_108_mpx_phone_jpeg_opens_again.)"""
+    p = tmp_path / "big.png"
+    Image.new("RGB", (2000, 1500), (1, 2, 3)).save(p)
     monkeypatch.setattr(mrz, "MAX_PIXELS", 2000 * 1500 - 1)
     started = []
     monkeypatch.setattr(childproc, "run_python", lambda *a: started.append(a) or (0, ""))
     with pytest.raises(mrz.MrzError) as e:
-        mrz.open_image(p, 480)                  # at 480 the reduced decode would be 250x188
+        mrz.open_image(p, 480)
     assert e.value.kind == "too_big" and "2000x1500" in str(e.value)
     assert not started
 
@@ -353,3 +354,41 @@ def test_flash_is_capped_at_the_source(app):
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
+
+
+# ------------------------------------------------------------------ JPEG: the cap is the decoded size (review R6)
+
+def test_a_108_mpx_phone_jpeg_opens_again(tmp_path):
+    """Review of round 6 (measured): applying MAX_PIXELS to a JPEG's ORIGINAL size refused 108 and 200 MP phone
+    photos, which a reduced-scale (draft) decode opens cheaply. A baseline JPEG is capped by what is decoded."""
+    p = tmp_path / "phone.jpg"
+    Image.new("L", (12000, 9000), 128).save(p, "JPEG", quality=60)     # 108 Mpx > MAX_PIXELS (100 Mpx)
+    assert 12000 * 9000 > mrz.MAX_PIXELS
+    img = mrz.open_image(p, mrz.MAX_WORK_SIDE)
+    assert img.size == (4000, 3000)
+
+
+def test_a_progressive_jpeg_is_counted_by_its_full_size_coefficient_buffer_in_the_parent(tmp_path, monkeypatch):
+    """A progressive JPEG keeps a full-size coefficient buffer (2 bytes a sample) whatever draft picks: it is
+    counted from the frame header (SOF2) and an oversized one never starts a child."""
+    p = _jpeg(tmp_path / "prog.jpg", (2000, 1500), progressive=True)
+    started = []
+    monkeypatch.setattr(childproc, "run_python", lambda *a: started.append(a) or (0, ""))
+    monkeypatch.setattr(mrz, "MAX_DECODE_BYTES", 2000 * 1500 * 3 * 2 - 1)
+    with pytest.raises(mrz.MrzError) as e:
+        mrz.open_image(p, 480)
+    assert e.value.kind == "too_big" and not started
+
+
+def test_the_same_size_baseline_jpeg_is_not_charged_the_progressive_buffer(tmp_path, monkeypatch):
+    p = _jpeg(tmp_path / "base.jpg", (2000, 1500))
+    monkeypatch.setattr(mrz, "MAX_DECODE_BYTES", 2000 * 1500 * 3 * 2 - 1)
+    assert mrz.open_image(p, 480).size == (480, 360)
+
+
+def test_pillows_own_bomb_limit_reads_as_too_big_not_as_a_wrong_format(tmp_path, monkeypatch):
+    p = _jpeg(tmp_path / "a.jpg", (400, 300))
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 1000)                 # in-process: call the child's code
+    with pytest.raises(mrz.MrzError) as e:
+        mrz._decode(p, 480, mrz.MAX_PIXELS, mrz.MAX_DECODE_BYTES)
+    assert e.value.kind == "too_big"

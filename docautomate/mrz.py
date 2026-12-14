@@ -292,6 +292,22 @@ _JPEG_NO_LENGTH = frozenset((0x01, *range(0xD0, 0xDA)))
 def _jpeg_size(f) -> tuple[int, int] | None:
     """The size a JPEG's first frame header (SOFn) declares, found by stepping over the segments before it
     (a few reads, no decoding); None when there is none before the scan data."""
+    frame = _jpeg_frame(f)
+    return frame[:2] if frame else None
+
+
+# Progressive (and lossless/hierarchical) JPEG frames: libjpeg keeps every DCT coefficient of the whole picture
+# (2 bytes a sample, per component) for the full original size, whatever scale draft() picks.
+_JPEG_BUFFERED_SOF = frozenset((0xC2, 0xC6, 0xCA, 0xCE))
+
+
+def _jpeg_coefficient_bytes(w: int, h: int, components: int, progressive: bool) -> int:
+    return w * h * components * 2 if progressive else 0
+
+
+def _jpeg_frame(f) -> tuple[int, int, int, bool] | None:
+    """(width, height, components, progressive) from a JPEG's first frame header; None when there is none
+    before the scan data."""
     f.seek(2)
     for _ in range(1000):
         b = f.read(1)
@@ -309,8 +325,11 @@ def _jpeg_size(f) -> tuple[int, int] | None:
             return None
         length = int.from_bytes(seg, "big")
         if marker in _JPEG_SOF:
-            body = f.read(5)
-            return (int.from_bytes(body[3:5], "big"), int.from_bytes(body[1:3], "big")) if len(body) == 5 else None
+            body = f.read(6)
+            if len(body) < 6:
+                return None
+            return (int.from_bytes(body[3:5], "big"), int.from_bytes(body[1:3], "big"), body[5],
+                    marker in _JPEG_BUFFERED_SOF)
         if length < 2:
             return None
         f.seek(length - 2, 1)
@@ -394,6 +413,16 @@ def _check_header(path: Path, max_side: int) -> None:
     """The parent's first line: the size the header declares, over MAX_PIXELS (or, for a WEBP, over the
     decode count) is refused without starting a child."""
     _check_webp_header(path, max_side)
+    with open(path, "rb") as f:
+        frame = _jpeg_frame(f) if f.read(2) == b"\xff\xd8" else None
+    if frame:
+        # A JPEG is capped by what is decoded (draft scales 108/200 MP phone photos down to 1/2..1/8), not by
+        # its original size - except a progressive one's full-size coefficient buffer.
+        w, h, components, progressive = frame
+        if (-(-w // 8)) * (-(-h // 8)) > MAX_PIXELS or \
+                _jpeg_coefficient_bytes(w, h, components, progressive) > MAX_DECODE_BYTES:
+            raise _too_big(w, h)
+        return
     size = _header_size(path)
     if size and size[0] * size[1] > MAX_PIXELS:
         raise _too_big(*size)
@@ -513,9 +542,24 @@ def _decode(path: Path, max_side: int, max_pixels: int, max_decode_bytes: int):
     from PIL import Image, UnidentifiedImageError
     try:
         _check_webp_header(path, max_side, max_pixels, max_decode_bytes)
-        with Image.open(path, formats=RASTER_FORMATS) as im:
+        try:
+            im = Image.open(path, formats=RASTER_FORMATS)
+        except Image.DecompressionBombError as exc:   # Pillow's own limit on the declared size
+            raise MrzError(_MSG_MEMORY, "too_big") from exc
+        with im:
             w, h = im.size
-            if w * h > max_pixels:
+            extra = 0
+            if im.format == "JPEG":
+                # capped by the decoded (drafted) size below, plus a progressive frame's full-size
+                # coefficient buffer, counted from the frame header
+                with open(path, "rb") as f:
+                    f.read(2)
+                    frame = _jpeg_frame(f)
+                if frame:
+                    extra = _jpeg_coefficient_bytes(*frame)
+                if extra > max_decode_bytes:
+                    raise _too_big(w, h)
+            elif w * h > max_pixels:
                 raise _too_big(w, h)
             # JPEG decodes at 1/2..1/8 scale when that is enough. Ask for the box the picture fits with its
             # proportions kept (as thumbnail does): draft picks the scale from the side reduced least, so a
@@ -525,7 +569,7 @@ def _decode(path: Path, max_side: int, max_pixels: int, max_decode_bytes: int):
                 im.draft("RGB", (max(1, int(w / r)), max(1, int(h / r))))
             w, h = im.size
             smooth = _SMOOTH_MODE.get(im.mode)
-            if _decode_peak(w, h, im.mode, max_side, im.format) > max_decode_bytes:
+            if w * h > max_pixels or _decode_peak(w, h, im.mode, max_side, im.format) + extra > max_decode_bytes:
                 raise _too_big(w, h)
             # decode once and shrink in place (every format), so the RGB copy is working size
             if smooth:
