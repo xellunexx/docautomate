@@ -28,22 +28,23 @@
 <section class="card">
   <h2>{{ g.employer.name if g.employer else 'Без работодател' }}</h2>
   <table class="list"><thead><tr><th>Работник</th><th>Гражданство</th><th>Дата на раждане</th><th>Паспорт</th><th>Интервю</th><th>Начало</th><th>Край</th></tr></thead><tbody>
-  {% for r in g.rows %}<tr><td>{{ r.name_lat }}{% if r.gaps %} <span class="tag warn">липсва: {{ r.gaps|join(', ') }} – не може да се изпрати</span>{% endif %}</td><td>{{ r.citizenship }}</td><td>{{ fmt(r.birth_date) }}</td><td>{{ r.passport_no }}</td><td>{{ fmt(r.interview) }}</td><td>{{ fmt(r.start) }}</td><td>{{ fmt(r.end) }}</td></tr>{% endfor %}
+  {% for r in g.rows %}<tr><td>{{ r.name_lat }}</td><td>{{ r.citizenship }}</td><td>{{ fmt(r.birth_date) }}</td><td>{{ r.passport_no }}</td><td>{{ fmt(r.interview) }}</td><td>{{ fmt(r.start) }}</td><td>{{ fmt(r.end) }}</td></tr>{% endfor %}
+  {% for r in g.incomplete %}<tr><td>{{ r.name_lat or 'работник без име' }} <span class="tag warn">липсва: {{ r.gaps|join(', ') }} – не влиза във файла и писмото</span></td><td>{{ r.citizenship }}</td><td>{{ fmt(r.birth_date) }}</td><td>{{ r.passport_no }}</td><td>{{ fmt(r.interview) }}</td><td>{{ fmt(r.start) }}</td><td>{{ fmt(r.end) }}</td></tr>{% endfor %}
   {% for r in g.missing %}<tr><td>{{ r.name_lat }}</td><td>{{ r.citizenship }}</td><td>{{ fmt(r.birth_date) }}</td><td>{{ r.passport_no }}</td><td colspan="3"><span class="tag warn">няма дата на интервю – не влиза във файла и писмото</span></td></tr>{% endfor %}
   </tbody></table>
-  {% if g.employer and g.rows %}
-  <details>
+  {% if g.employer and (g.rows or g.incomplete) %}
+  {% if g.mail %}<details>
     <summary data-help="ins-preview" title="Показва темата и текста на писмото до застрахователя">Писмо до застрахователя</summary>
     <p><b>{{ g.mail[0] }}</b></p>
     <pre class="mail-preview">{{ g.mail[1] }}</pre>
-  </details>
+  </details>{% endif %}
   <div class="form-actions">
     <a class="btn" href="{{ url_for('insurance_xlsx', eid=g.employer.id) }}" data-help="ins-xlsx" title="Сваля Excel файла за застрахователя за този работодател">Свали Excel</a>
     <form method="post" action="{{ url_for('insurance_send', eid=g.employer.id) }}" style="display:inline" onsubmit="this.querySelector('button').disabled=true">
       <button class="btn primary" data-help="ins-send" title="{{ 'Не може да се изпрати: ' ~ g.blockers|join('; ') if g.blockers else 'Изпраща писмото с Excel файла до застрахователя' }}" {{ 'disabled' if g.blockers }}>Изпрати на застрахователя</button>
     </form>
     <form method="post" action="{{ url_for('insurance_mark', eid=g.employer.id) }}" style="display:inline" onsubmit="this.querySelector('button').disabled=true">
-      <button class="btn" data-help="ins-mark" title="Отбелязва работниците като заявени ръчно, без да праща писмо">Отбележи като изпратено</button>
+      <button class="btn" data-help="ins-mark" title="Отбелязва работниците с пълни данни като заявени ръчно, без да праща писмо">Отбележи като изпратено</button>
     </form>
   </div>
   {% if g.blockers %}<p class="muted small">Изпращането не е възможно: {{ g.blockers|join('; ') }}.</p>{% endif %}

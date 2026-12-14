@@ -32,7 +32,7 @@ def _no_env_mail(monkeypatch):
 
 
 # ------------------------------------------------------------------ D8-01 insurance: worker data is a blocker
-def test_d8_01_worker_without_passport_birth_date_name_or_citizenship_blocks_the_insurance_send(app, monkeypatch):
+def test_d8_01_worker_without_passport_birth_date_name_or_citizenship_is_left_out_of_the_send(app, monkeypatch):
     monkeypatch.setattr(ins, "_today", lambda: date(2026, 11, 1))
     c = _db(app)
     country = c.execute("INSERT INTO country (name) VALUES ('Тестова държава')").lastrowid
@@ -49,15 +49,16 @@ def test_d8_01_worker_without_passport_birth_date_name_or_citizenship_blocks_the
     c.commit()
     group = ins.group_for(c, emp)
     reasons = ins.blockers(ins.mail_settings(c), group)
-    gaps = {r["id"]: r["gaps"] for r in group["rows"]}
+    gaps = {r["id"]: r["gaps"] for r in group["rows"] + group["incomplete"]}
     assert gaps[full] == [] and set(gaps[blank]) == {"име на латиница", "дата на раждане", "номер на паспорт",
                                                        "гражданство"}
-    assert any("непълни данни" in x for x in reasons), reasons
-    # once the data is complete the send is allowed again
+    # REP-7 (operator decision): the gap is a warning, the worker is left out, the complete one can be sent
+    assert [r["id"] for r in group["rows"]] == [full] and reasons == []
+    # once the data is complete the worker is back in the file
     c.execute("UPDATE candidate SET name_lat='BAT TWO', birth_date='1991-02-03', passport_no='X0000002',"
               " citizenship_id=? WHERE id=?", (country, blank))
     c.commit()
-    assert ins.blockers(ins.mail_settings(c), ins.group_for(c, emp)) == []
+    assert sorted(r["id"] for r in ins.group_for(c, emp)["rows"]) == sorted([full, blank])
     c.close()
 
 

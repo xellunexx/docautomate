@@ -502,7 +502,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                                fields=forms.CANDIDATE, countries=_countries(), cases=cases,
                                ocr=mrz.ocr_available(), attach_groups=dbm.WORKER_ATTACHMENTS,
                                files=_attachments("worker", cid) if cid else {}, **_worker_choices(),
-                               info=sched.addition_info(row) if row else None,
+                               info=sched.addition_info(_info_row(cid)) if row else None,
                                statuses=sched.worker_statuses(), sched_text=sched.TEXT_FIELDS,
                                sched_dates=sched.DATE_FIELDS, sm_dates=dict(sched.date_fields()[len(sched.DATE_FIELDS):]),
                                history=d.execute("SELECT * FROM status_history WHERE candidate_id=?"
@@ -511,6 +511,11 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                                iplan=worker_doc_plan(cid, stage="interview") if row else None, users=auth.active_users([row["assigned_user_id"]] if row else []),
                                gens=_worker_generations(cid) if row else ([], {}), pdf=render.converter_name(),
                                step=worker_step(cid) if row else None, run=_pop_run(cid))
+
+    def _info_row(cid):
+        """The worker row with `status_entered_at`, for addition_info (REP-3: grid, profile and dashboard agree)."""
+        return get_db().execute("SELECT ca.*, " + sched.STATUS_ENTERED_SQL + " FROM candidate ca WHERE ca.id=?",
+                                (cid,)).fetchone()
 
     # ------------------------------------------------------------ Справки (График)
     sort_fields = {k for k, _ in sched.DATE_FIELDS + sched.SM_DATE_FIELDS} | {"created_at"}
@@ -526,7 +531,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         group = request.args.get("group", "status")
         sort = request.args.get("sort", "")
         desc = request.args.get("dir") == "desc"
-        sql = ("SELECT ca.*, co.name AS citizenship, e.name AS employer, p.title AS position,"
+        sql = ("SELECT ca.*, co.name AS citizenship, e.name AS employer, p.title AS position, "
+               + sched.STATUS_ENTERED_SQL + ","   # REP-3: a return to „Нов“ counts as on the dashboard
                " coalesce(nullif(u.full_name, ''), u.username, 'Без отговорник') AS assigned FROM candidate ca"
                " LEFT JOIN country co ON co.id=ca.citizenship_id LEFT JOIN employer e ON e.id=ca.employer_id"
                " LEFT JOIN position p ON p.id=ca.position_id"
@@ -873,7 +879,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             set_status(cid, new_status)
         if not errors:
             airtable_sync.enqueue(cid)
-        row = get_db().execute("SELECT * FROM candidate WHERE id=?", (cid,)).fetchone()
+        row = _info_row(cid)
         info = sched.addition_info(row)
         if request.is_json:
             reported = ((set(values) | (set(data) & (EDITABLE_TEXT | set(date_labels) | {"status", "visa_type"})))
@@ -1081,20 +1087,22 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
 
     def worker_step(cid):
         d = get_db()
-        w = _one("SELECT ca.*, co.iso3 FROM candidate ca LEFT JOIN country co ON co.id=ca.citizenship_id"
-                 " WHERE ca.id=?", cid)
+        w = _one("SELECT ca.*, co.iso3, " + sched.STATUS_ENTERED_SQL + " FROM candidate ca"
+                 " LEFT JOIN country co ON co.id=ca.citizenship_id WHERE ca.id=?", cid)
         pos = d.execute("SELECT * FROM position WHERE id=?", (w["position_id"],)).fetchone() if w["position_id"] else None
         cats = {r["category"] for r in d.execute("SELECT DISTINCT category FROM attachment WHERE owner_type='worker'"
                                                  " AND owner_id=?", (cid,))}
-        nxt = pipeline.next_status(w["status"], w["visa_type"])
+        # REP-1: the same per-worker path family as the dashboard's „Без движение“ list
+        family = pipeline.family_for(w["status"], w["visa_type"])
+        nxt = pipeline.next_status(w["status"], w["visa_type"], family)
         step = pipeline.plan_step(dict(w), attachments=cats, position=dict(pos) if pos else None,
                                   doc_plan=worker_doc_plan(cid) if nxt == "Готови документи" else None,
-                                  iso3=w["iso3"] or "")
+                                  iso3=w["iso3"] or "", family=family)
         pos_url = url_for("position", pid=w["position_id"]) + "#ai-panel" if w["position_id"] else "#cand-form"
         for c in step.checks:
             if c.link == "position-ai":
                 c.link = pos_url
-        return step, pipeline.deadlines(dict(w))
+        return step, pipeline.deadlines(dict(w), family=family)
 
     @app.post("/candidates/<int:cid>/next-step")
     def worker_next_step(cid):

@@ -153,7 +153,9 @@ def worker_gaps(row) -> list[str]:
 def pending(conn) -> list[dict]:
     """Workers to request insurance for, grouped by employer (by employer name). rows: an interview date today or
     later (start/end computed). missing: in „Интервю за виза“ with no interview date – shown with a warning, left
-    out of the file and the mail. Dates are parsed in Python, so any stored date format counts."""
+    out of the file and the mail. incomplete: an interview date, but a gap the insurer cannot insure (no Latin name,
+    birth date, passport or citizenship) – also a warning left out of the file and the mail, so one worker's gap does
+    not hold back the rest of the employer (REP-7). Dates are parsed in Python, so any stored date format counts."""
     today = _today()
     employers = {r["id"]: dict(r) for r in conn.execute("SELECT * FROM employer")}
     groups: dict = {}
@@ -165,11 +167,12 @@ def pending(conn) -> list[dict]:
         if interview is not None and interview < today:
             continue
         g = groups.setdefault(r["employer_id"] if r["employer_id"] in employers else None,
-                              {"employer": employers.get(r["employer_id"]), "rows": [], "missing": []})
+                              {"employer": employers.get(r["employer_id"]), "rows": [], "missing": [],
+                               "incomplete": []})
         if interview is not None:
             x["interview"], (x["start"], x["end"]) = interview, dates(interview)
             x["gaps"] = worker_gaps(x)
-            g["rows"].append(x)
+            g["incomplete" if x["gaps"] else "rows"].append(x)
         else:
             x["interview"] = x["start"] = x["end"] = None
             g["missing"].append(x)
@@ -221,13 +224,11 @@ def blockers(s: dict, group: dict) -> list[str]:
         miss = [label for key, label in EMPLOYER_NEEDS if not str(emp.get(key) or "").strip()]
         if miss:
             out.append("в картата на работодателя липсва: " + ", ".join(miss))
+    # D8-01 / REP-7: a worker the insurer cannot insure (a gap in the data) is in group["incomplete"], left out of
+    # the file and the mail; the send stops only when no worker with complete data remains
     if not group.get("rows"):
-        out.append("няма работници с дата на интервю")
-    # D8-01: the insurer cannot insure a blank person; the request waits until the worker's data is complete
-    gaps = [f"{r.get('name_lat') or 'работник без име'} (липсва: {', '.join(g)})"
-            for r in group.get("rows", []) if (g := worker_gaps(r))]
-    if gaps:
-        out.append("непълни данни за застрахователя: " + "; ".join(gaps))
+        out.append("няма работник с пълни данни за застрахователя (попълнете липсващото в профила)"
+                   if group.get("incomplete") else "няма работници с дата на интервю")
     return out
 
 

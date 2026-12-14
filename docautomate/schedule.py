@@ -160,11 +160,13 @@ STATUS_ENTERED_SQL = ("(SELECT max(h.changed_at) FROM status_history h WHERE h.c
 def status_start(status: str, status_changed_at, created_at, entered_at=None) -> date | None:
     """Day the status was set in the program: creation for „Нов“ (for workers from Airtable, their creation
     there), else the manual change. A worker moved BACK to „Нов“ (entered_at: the history row of that move)
-    counts from that move, not from creation."""
+    counts from that move, not from creation. A move dated before the record's own creation belongs to a deleted
+    worker whose id SQLite reused (status_history is kept on delete) and is ignored (REP-2)."""
     if status == "Нов":
-        if _day(entered_at):
-            return _day(entered_at)
-        return _day(created_at) or _day(status_changed_at)
+        entered, created = _day(entered_at), _day(created_at)
+        if entered and (created is None or entered >= created):
+            return entered
+        return created or _day(status_changed_at)
     return _day(status_changed_at) or _day(created_at)
 
 

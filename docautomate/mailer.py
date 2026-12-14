@@ -16,6 +16,7 @@ import threading
 import time
 from datetime import date, datetime
 from email.message import EmailMessage
+from email.utils import getaddresses
 
 from flask import render_template
 
@@ -83,18 +84,34 @@ def settings(conn) -> dict:
 SECURITY = ("ssl", "starttls")
 
 
+def _ascii_int(value: str) -> bool:
+    return value.isascii() and value.isdigit()
+
+
+def _one_sender(value: str) -> bool:
+    """Exactly one address with „@“ and no control character (a line break would add a header). A quoted display
+    name may hold a comma: „"Staff, Ltd" <office@…>“ is one sender (REP-6)."""
+    if re.search(r"[\x00-\x1f\x7f]", value):
+        return False
+    if re.search(r"[,;]", re.sub(r'"(?:[^"\\]|\\.)*"', "", value)):   # a separator outside a quoted name
+        return False
+    found = [a for _, a in getaddresses([value]) if a]
+    return len(found) == 1 and "@" in found[0]
+
+
 def _check(key: str, value: str) -> tuple[str, str]:
     """(value to store, why it is refused or ''). Empty is always allowed: it means „take .env or the default“."""
     if not value:
         return value, ""
+    # REP-5: str.isdigit() also accepts digits int() refuses (a superscript „²“); only ASCII digits count
     if key == "send_hour":
-        return value, "" if value.isdigit() and 0 <= int(value) <= 23 else "цяло число от 0 до 23"
+        return value, "" if _ascii_int(value) and 0 <= int(value) <= 23 else "цяло число от 0 до 23"
     if key == "smtp_port":
-        return value, "" if value.isdigit() and 0 < int(value) < 65536 else "цяло число (465 или 587)"
+        return value, "" if _ascii_int(value) and 0 < int(value) < 65536 else "цяло число (465 или 587)"
     if key == "smtp_security":
         value = value.lower()
         return value, "" if value in SECURITY else "ssl или starttls"
-    if key == "mail_from" and (re.search(r"[\x00-\x1f,;]", value) or "@" not in value):
+    if key == "mail_from" and not _one_sender(value):
         return value, "един имейл адрес, без нови редове"
     if key in ("mail_extra", "smtp_host", "smtp_user", "base_url") and re.search(r"[\r\n]", value):
         return value, "без нови редове"
