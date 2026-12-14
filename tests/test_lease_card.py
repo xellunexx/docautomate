@@ -5,8 +5,7 @@ first. The portal's security policy opens only for the one video server a card n
 import re
 from pathlib import Path
 
-from docautomate import lease_portal
-from test_lease_portal import SECRETS, db, lapp, portal, seed, staff  # noqa: F401  (fixtures)
+from test_lease_portal import PORTAL_CSP, SECRETS, csp_directives, db, lapp, portal, seed, staff  # noqa: F401  (fixtures)
 
 YT = "https://www.youtube-nocookie.com"
 
@@ -60,13 +59,14 @@ def test_a_video_file_link_plays_in_a_player_and_only_its_server_is_allowed(lapp
 def test_any_other_link_stays_a_button_and_the_policy_stays_closed(lapp, staff):
     ns = seed(lapp)
     r, html = card(lapp, ns)                                                    # no video at all
-    assert r.headers["Content-Security-Policy"] == lease_portal.CSP
+    assert r.headers["Content-Security-Policy"] == PORTAL_CSP
+    assert csp_directives(r.headers["Content-Security-Policy"])["script-src"] == ["'self'"]   # no unsafe-inline, eval or nonce
     for url in ("https://vimeo.com/123456", "https://youtu.be/short", "https://www.youtube.com/watch?v=bad id!!!x"):
         profile(lapp, ns.ramesh, video_url=url)
         r, html = card(lapp, ns)
         assert "<iframe" not in html.split("lp-cv")[0] and "<video" not in html, url
         assert re.search(r'<a class="btn small" href="' + re.escape(url.replace("&", "&amp;")) + '"', html), url
-        assert r.headers["Content-Security-Policy"] == lease_portal.CSP, url
+        assert r.headers["Content-Security-Policy"] == PORTAL_CSP, url
 
 
 def test_a_link_that_is_not_https_is_neither_played_nor_linked(lapp, staff):
@@ -78,7 +78,7 @@ def test_a_link_that_is_not_https_is_neither_played_nor_linked(lapp, staff):
         profile(lapp, ns.ramesh, video_url=url)
         r, html = card(lapp, ns)
         assert url not in html and "<video" not in html, url
-        assert r.headers["Content-Security-Policy"] == lease_portal.CSP, url
+        assert r.headers["Content-Security-Policy"] == PORTAL_CSP, url
 
 
 # ---------------------------------------------------------------------------------------- CV
@@ -98,7 +98,7 @@ def test_the_cv_opens_inside_the_card_and_still_downloads(lapp, staff):
     assert r.headers["X-Frame-Options"] == "SAMEORIGIN" and r.headers["Content-Security-Policy"] == "frame-ancestors 'self'"
     d = a.get(f"/naem/rabotnik/{ns.ramesh}/cv")                                 # the download is unchanged
     assert "attachment" in d.headers["Content-Disposition"] and d.headers["X-Frame-Options"] == "DENY"
-    assert d.headers["Content-Security-Policy"] == lease_portal.CSP
+    assert d.headers["Content-Security-Policy"] == PORTAL_CSP
     assert lapp.test_client().get(view).status_code == 403                     # no portal session
     profile(lapp, ns.ramesh, hidden=1)                                          # a hidden worker answers nobody
     assert a.get(view).status_code == 404

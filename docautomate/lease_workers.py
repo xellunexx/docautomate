@@ -16,7 +16,7 @@ PROFILE_DEFAULTS = {"profession": "", "experience": "", "languages": "", "video_
 PORTAL_FIELDS = ("id", "name", "initials", "born", "profession", "country", "status_key", "status_label",
                  "reservable", "preliminary", "free_from", "arrival", "docs_valid_to", "photo", "cv",
                  "experience", "languages", "video_url", "in_bg_since", "history", "rating", "rating_count",
-                 "employers_rated", "previous")
+                 "employers_rated", "previous", "first_in_bg")
 
 
 @dataclass
@@ -115,7 +115,8 @@ def previous(conn, ids, today: date, by_name: bool) -> dict[int, list[dict]]:
         return {}
     marks = ",".join("?" * len(ids))
     rows = conn.execute(
-        "SELECT a.id, a.candidate_id, a.start_date, a.end_date, a.position_title, t.terminated_on,"
+        "SELECT a.id, a.candidate_id, a.client_employer_id, a.start_date, a.end_date, a.position_title,"
+        " t.terminated_on,"
         " e.name AS client_name, coalesce(cl.public_label, '') AS public_label"
         " FROM a2_assignment a JOIN a3_assignment t ON t.assignment_id = a.id"
         " LEFT JOIN employer e ON e.id = a.client_employer_id"
@@ -136,7 +137,9 @@ def previous(conn, ids, today: date, by_name: bool) -> dict[int, list[dict]]:
             "assignment_id": r["id"], "who": who, "position": r["position_title"] or "",
             "period": _period(start, end, today), "start": start, "end": end,
             "stars": rt["stars"] if rt else None, "comment": rt["comment"] if rt and not rt["hidden"] else "",
-            "rater": (r["client_name"] if by_name else who) if rt else "",
+            # who rated, as an identity for counting raters (never shown): the firm, or this assignment alone
+            # when the firm is not recorded. Not the display label: firms that share a label are still two.
+            "rater": (r["client_employer_id"] if r["client_employer_id"] is not None else f"a{r['id']}") if rt else "",
             "hours": format(rt["hours"].normalize(), "f").replace(".", ",") if rt and rt["hours"] else None,
         })
     return out
@@ -195,7 +198,7 @@ def portal_cards(conn, sts: dict[int, WorkerState], today: date, with_cv: bool =
     by_name = s["previous_employer_display"] == "name"
     short = preview == "short"
     prev = previous(conn, list(sts), today, by_name and not preview)
-    counted = previous(conn, list(sts), today, True) if preview and by_name else prev   # the count a client sees
+    started = {cid for cid, spans in assignment_spans(conn, list(sts)).items() if any(s <= today for s, _e in spans)}
     cards = []
     for cid, st in sts.items():
         w, p, status = st.w, st.profile, st.status
@@ -224,8 +227,10 @@ def portal_cards(conn, sts: dict[int, WorkerState], today: date, with_cv: bool =
             "in_bg_since": arrival.strftime("%m.%Y") if arrival and arrival <= today and status.key != "preparing" else "",
             "history": lease_source.cv(conn, cid) if with_cv and not short else [],
             "rating": (sum(stars) / len(stars)) if stars else None, "rating_count": len(stars),
-            "employers_rated": len({h["rater"] for h in counted.get(cid, []) if h["stars"]}),
+            "employers_rated": len({h["rater"] for h in prev.get(cid, []) if h["stars"]}),
             "previous": hist,
+            # no assignment in Bulgaria has started, leasing or not: only then is „Първо назначение“ true (S6-02)
+            "first_in_bg": cid not in started,
         }
         assert set(card) == set(PORTAL_FIELDS)
         cards.append(card)

@@ -232,3 +232,65 @@ def test_dependent_lists_hold_only_what_applies(client, app, tmp_path):
     finally:
         for env in (*pages, "STATIC_DIR", "FILTER_IDS"):
             os.environ.pop(env, None)
+
+
+@needs_node
+def test_lease_runway_filters_like_the_server_and_keeps_the_team(tmp_path, monkeypatch):
+    """The employer portal's runway (lease-runway.js) filters without a reload: every stop and every filter must
+    show the cards and counts the server shows for the same query (lease_portal._matches, incl. the „can start“
+    rule), the view links keep the filters, and the team survives a refused reservation. Invented data."""
+    import json
+    import re
+    from datetime import date, timedelta
+    from urllib.parse import urlencode
+    from test_lease_portal import db, portal, seed
+    from docautomate.app import create_app
+    monkeypatch.setenv("DOCAUTOMATE_LEASING", "1")
+    app = create_app(data_dir=tmp_path / "data", testing=True)
+    ns = seed(app)
+    conn = db(app)
+    aid = conn.execute("INSERT INTO a2_assignment (candidate_id, employer_id, start_date, end_date) VALUES (?,?,?,?)",
+                       (ns.sunita, ns.eor, "2025-01-05", "2025-03-30")).lastrowid
+    conn.execute("INSERT INTO a3_assignment (assignment_id, contract_id) VALUES (?,?)", (aid, ns.ca))
+    conn.execute("INSERT INTO a3_rating (assignment_id, stars) VALUES (?, 5)", (aid,))
+    conn.execute("INSERT INTO a2_assignment (candidate_id, employer_id, start_date, end_date) VALUES (?,?,?,?)",
+                 (ns.anil, ns.eor, (date.today() - timedelta(days=5)).isoformat(),
+                  (date.today() + timedelta(days=12)).isoformat()))
+    conn.execute("INSERT INTO candidate (name_lat, name_cyr, gender, status) VALUES ('Kiran Thapa', 'Киран Тапа', 'M',"
+                 " 'Работещ')")
+    kiran = conn.execute("SELECT id FROM candidate WHERE name_lat='Kiran Thapa'").fetchone()[0]
+    conn.execute("INSERT INTO a3_worker (candidate_id, profession) VALUES (?, 'Готвач')", (kiran,))
+    conn.commit()
+    conn.close()
+    a = portal(app, ns.ta)
+    start = (date.today() + timedelta(days=7)).isoformat()
+    assert a.post("/naem/rezervacia", data={"csrf": a.csrf, "worker": str(kiran), "start": start,
+                                             "duration": "weeks:2"}).status_code == 302     # A now holds Kiran
+
+    def server(query):
+        html = a.get("/naem/" + ("?" + urlencode(query) if query else "")).get_data(as_text=True)
+        ids = sorted(int(x) for x in re.findall(r'data-rw-cell data-id="(\d+)"', html))
+        stops = {k: int(n) for k, n in re.findall(r'data-rw-stop="(\w+)".*?data-rw-stop-count>(\d+)<', html, re.S)}
+        return html, ids, stops
+
+    html, _ids, stops = server({})
+    stop_by = dict(re.findall(r'data-rw-stop="(\w+)" data-by="([\d-]*)"', html))
+    combos = []
+    for q in ({"q": "RAMESH"}, {"q": "готвач"}, {"q": " a "}, {"rated": "4"}, {"status": "soon"}, {"status": "free"},
+              {"status": "working"}, {"status": "preparing"}, {"status": "reserved"}, {"prof": "Готвач"},
+              {"by": stop_by["week"]}, {"by": stop_by["now"], "q": "i"}, {"by": stop_by["month"], "status": "soon"},
+              {"rated": "4", "q": "sun"}):
+        _h, ids, st = server(q)
+        combos.append({"query": q, "q": q.get("q", ""), "status": q.get("status", ""), "rated": q.get("rated") == "4",
+                       "prof": q.get("prof", ""), "by": q.get("by", ""), "ids": ids, "stops": st})
+    page = tmp_path / "runway.html"
+    page.write_text(html, encoding="utf-8")
+    expect = tmp_path / "runway.json"
+    expect.write_text(json.dumps({
+        "stops": stops, "stop_ids": {k: server({"by": b} if b else {})[1] for k, b in stop_by.items()},
+        "preparing": ns.mohammed, "combos": combos,
+        "team": [{"id": i, "name": "x", "initials": "X", "profession": ""} for i in (kiran, ns.ramesh, ns.sunita)],
+        "keep": [ns.ramesh, ns.sunita]}, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setenv("RUNWAY_HTML", str(page))
+    monkeypatch.setenv("RUNWAY_EXPECT", str(expect))
+    assert "all passed" in run_js("lease_runway.mjs")
