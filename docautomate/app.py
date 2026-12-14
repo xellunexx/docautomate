@@ -203,6 +203,34 @@ def _link_case_types(conn, template_id, item):
 
 # ---------------------------------------------------------------- helpers
 
+# the contract terms of a case that forms.check_case judges, and the placeholders that print them (the field
+# itself or a form of it: case.probation_months, case.probation_words_ru, case.contract_term, ...)
+CASE_TERM_FIELDS = ("contract_months", "probation_months", "notice_months", "leave_days", "extra_leave_days")
+_TERM_PLACEHOLDER = re.compile(r"case\.(%s)_(?:months|days|term|unit|words)" % "|".join(
+    re.escape(re.sub(r"_(?:months|days)$", "", f)) for f in CASE_TERM_FIELDS))
+
+
+def uses_contract_terms(placeholders) -> bool:
+    """A template set prints a contract term when any of its placeholders is one (REV-RECORDS-5a)."""
+    return any(_TERM_PLACEHOLDER.match(p or "") for p in placeholders)
+
+
+def same_person_passport(holder, citizenship_id) -> bool:
+    """A passport number is unique only within the country that issued it: the same number is surely the same
+    passport when the citizenship matches, or when one side has none to tell them apart (RECORDS-6)."""
+    return not holder["citizenship_id"] or not citizenship_id or holder["citizenship_id"] == citizenship_id
+
+
+def passport_clash(holders, citizenship_id):
+    """(kind, worker) for a passport number already held by `holders` (every other worker with it, oldest first):
+    ("same", the first holder that is the same passport) if any is; ("other", the first holder) when all are
+    another country's; (None, None) when nobody holds it (REV-RECORDS-6a)."""
+    same = next((h for h in holders if same_person_passport(h, citizenship_id)), None)
+    if same is not None:
+        return "same", same
+    return ("other", holders[0]) if holders else (None, None)
+
+
 def _one(sql, *args):
     row = get_db().execute(sql, args).fetchone()
     if row is None:
@@ -434,23 +462,41 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             countries=d.execute("SELECT DISTINCT co.id, co.name FROM candidate ca JOIN country co"
                                 " ON co.id=ca.citizenship_id ORDER BY co.name").fetchall())
 
-    def _same_passport(passport_no, cid=None):
-        """Another worker with the same passport number (lookalike Cyrillic/Latin letters and spaces ignored, the
-        same key sm_import matches on), or None."""
+    def _same_passports(passport_no, cid=None) -> list:
+        """Every other worker with the same passport number (lookalike Cyrillic/Latin letters and spaces ignored,
+        the same key sm_import matches on), oldest first."""
         from .sm_import import norm_passport
         key = norm_passport(passport_no)
         if not key:
-            return None
-        for r in get_db().execute("SELECT id, ref_no, name_cyr, name_lat, passport_no, citizenship_id FROM candidate"
-                                  " WHERE id<>? ORDER BY id", (cid or 0,)):
-            if norm_passport(r["passport_no"]) == key:
-                return r
-        return None
+            return []
+        return [r for r in get_db().execute("SELECT id, ref_no, name_cyr, name_lat, passport_no, citizenship_id"
+                                            " FROM candidate WHERE id<>? ORDER BY id", (cid or 0,))
+                if norm_passport(r["passport_no"]) == key]
 
-    def _same_person_passport(dup, citizenship_id) -> bool:
-        """A passport number is unique only within the country that issued it: the same number is surely the same
-        passport when the citizenship matches, or when one side has none to tell them apart (RECORDS-6)."""
-        return not dup["citizenship_id"] or not citizenship_id or dup["citizenship_id"] == citizenship_id
+    def _passport_verdict(kind, dup, kept, errs) -> tuple[bool, str | None]:
+        """What the worker form does with a passport_clash: (offer the „Друг човек“ box, warning to show after the
+        save). One rule for the first check and the re-check under the lock (RECORDS-6, RECORDS-8)."""
+        if dup is None:
+            return False, None
+        if kept:
+            # a record that already shares its unchanged number (an old duplicate) can still be edited; the page
+            # links the other record so a person can resolve it
+            return False, (f"Внимание: работник № {dup['ref_no'] or ''} има същия номер на паспорт – вероятно е "
+                           "същият човек, записан два пъти.")
+        if "passport_no" in errs:
+            return False, None
+        name = f"№ {dup['ref_no'] or ''} {dup['name_cyr'] or dup['name_lat'] or ''}".rstrip()
+        if kind == "same":
+            errs["passport_no"] = (f"Номер на паспорт: вече има работник с този паспорт – {name}. Отворете него, "
+                                   "вместо да създавате втори запис.")
+            return False, None
+        if request.form.get("passport_dup_ok"):
+            # only other countries hold the number, and the person confirmed another person: saved, flagged
+            return False, (f"Внимание: работник № {dup['ref_no'] or ''} от друга държава има същия номер на "
+                           "паспорт. Записано след потвърждение, че е друг човек.")
+        errs["passport_no"] = (f"Номер на паспорт: работник {name} от друга държава има същия номер. Ако е друг "
+                               "човек, отметнете „Друг човек със същия номер“ до бутона и запишете отново.")
+        return True, None
 
     @app.route("/candidates/new", methods=["GET", "POST"])
     @app.route("/candidates/<int:cid>", methods=["GET", "POST"])
@@ -477,41 +523,23 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                     errs.update(exc.errors)
                 # dates that cannot be true (born in the future, passport expiring before issue) stop the save
                 errs.update({k: v for k, v in forms.check_candidate(data).items() if k not in errs})
-                dup = _same_passport(data.get("passport_no"), cid)
-                # a new worker, or a passport number changed into one another worker has: refused. A record that
-                # already shares its unchanged number (an old duplicate) can still be edited; the page links the
-                # other record so a person can resolve it.
+                # a new worker, or a passport number changed into one another worker has, is checked against every
+                # holder of the number: refused if any is the same passport, the box offered if all are another
+                # country's (passport_clash)
                 from .sm_import import norm_passport
                 kept = row is not None and norm_passport(row["passport_no"]) == norm_passport(data.get("passport_no"))
-                other_country = dup is not None and not _same_person_passport(dup, data.get("citizenship_id"))
-                if dup and kept:
-                    flash(f"Внимание: работник № {dup['ref_no'] or ''} има същия номер на паспорт – вероятно е "
-                          "същият човек, записан два пъти.", "warn")
-                elif dup and other_country and request.form.get("passport_dup_ok"):
-                    # another country's passport with the same number, confirmed by the person: saved, flagged
-                    flash(f"Внимание: работник № {dup['ref_no'] or ''} от друга държава има същия номер на "
-                          "паспорт. Записано след потвърждение, че е друг човек.", "warn")
-                elif dup and other_country and "passport_no" not in errs:
-                    dup_confirm = True
-                    errs["passport_no"] = (f"Номер на паспорт: работник № {dup['ref_no'] or ''} "
-                                           f"{dup['name_cyr'] or dup['name_lat'] or ''}".rstrip()
-                                           + " от друга държава има същия номер. Ако е друг човек, отметнете "
-                                           "„Друг човек със същия номер“ до бутона и запишете отново.")
-                elif dup and "passport_no" not in errs:
-                    errs["passport_no"] = (f"Номер на паспорт: вече има работник с този паспорт – "
-                                           f"№ {dup['ref_no'] or ''} {dup['name_cyr'] or dup['name_lat'] or ''}".rstrip()
-                                           + ". Отворете него, вместо да създавате втори запис.")
+                kind, dup = passport_clash(_same_passports(data.get("passport_no"), cid), data.get("citizenship_id"))
+                dup_confirm, dup_warning = _passport_verdict(kind, dup, kept, errs)
                 data.update(_worker_links(request.form, errs, row))
                 if write_lock and not d.in_transaction and not errs:
                     # _worker_links saved a new position, and its commit ended the lock: take it again and look
-                    # once more – a worker with this passport saved meanwhile refuses this one
+                    # once more, with the same rule – a worker with this passport may have been saved meanwhile
                     d.execute("BEGIN IMMEDIATE")
-                    late = _same_passport(data.get("passport_no"), cid)
-                    if late and (dup is None or late["id"] != dup["id"]):
-                        errs["passport_no"] = (f"Номер на паспорт: вече има работник с този паспорт – "
-                                               f"№ {late['ref_no'] or ''} "
-                                               f"{late['name_cyr'] or late['name_lat'] or ''}".rstrip()
-                                               + ". Отворете него, вместо да създавате втори запис.")
+                    late_kind, late = passport_clash(_same_passports(data.get("passport_no"), cid),
+                                                     data.get("citizenship_id"))
+                    if late is not None and (dup is None or late["id"] != dup["id"] or late_kind != kind):
+                        dup = late
+                        dup_confirm, dup_warning = _passport_verdict(late_kind, late, kept, errs)
                 if errs:
                     raise forms.FormError(errs)
                 if row:
@@ -524,6 +552,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                     _save_uploads("worker", cid, "passport", passports)
                 airtable_sync.enqueue(cid)
                 flash("Работникът е записан.", "ok")
+                if dup_warning:
+                    flash(dup_warning, "warn")
                 for w in forms.candidate_warnings(data):
                     flash("Проверете: " + w, "warn")
                 return redirect(url_for("candidate", cid=cid))
@@ -1764,7 +1794,6 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
 
     CASE_LINKS = ("candidate_id", "employer_id", "position_id", "case_type_id")
     # the numeric contract terms check_case rules on (the salary is a text the person types, checked on the form)
-    CASE_TERM_FIELDS = ("contract_months", "probation_months", "notice_months", "leave_days", "extra_leave_days")
     # the terms a new case gets from its case type when the form still holds the generic ones (RECORDS-3)
     TYPE_TERM_FIELDS = ("contract_months", "probation_months", "notice_months")
 
@@ -2163,12 +2192,16 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         # the contract terms are checked again here, with the rules of the case form (forms.check_case): a case
         # saved before a rule existed (e.g. 6 months probation on a 3-month contract) must not print an unlawful
         # contract. Nothing is generated until the case is corrected.
-        term_errors = forms.check_case({k: c[k] for k in CASE_TERM_FIELDS})
+        tpls = _templates_for_case_type(c["case_type_id"], _case_iso3(case_id), stage=stage)
+        # The visa-interview set (declaration of housing, invitation letter, visa application) prints no contract
+        # term, so the terms hold back only a set that prints one; an interview template that does is checked too.
+        checks_terms = stage != "interview" or uses_contract_terms(
+            p for t in tpls for p in (t["placeholders"] or "").split(","))
+        term_errors = forms.check_case({k: c[k] for k in CASE_TERM_FIELDS}) if checks_terms else {}
         if term_errors:
             return None, [f"Случай № {case_id} ({c['name_cyr'] or ''}): документите не са генерирани – "
                           + "; ".join(term_errors.values()) + ". Поправете условията с „Редактирай случая“ "
                           "и генерирайте отново."], []
-        tpls = _templates_for_case_type(c["case_type_id"], _case_iso3(case_id), stage=stage)
         if not tpls:
             if stage == "interview":
                 return None, ["За този работник няма бланки за интервю за виза (меню Бланки, колона „За интервю“;"

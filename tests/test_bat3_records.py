@@ -307,7 +307,7 @@ def test_lnch_check_digit():
 
 def test_the_employer_form_accepts_a_foreign_managers_lnch_and_still_refuses_a_wrong_number():
     errors, warnings = forms.check_employer({"eik": "", "rep_egn": "1000000001", "rep_gender": "F"})
-    assert errors == {} and warnings == []    # an ЛНЧ codes no gender: nothing to compare
+    assert errors == {} and not any("Полът" in w for w in warnings)    # an ЛНЧ codes no gender
     errors, _ = forms.check_employer({"eik": "", "rep_egn": "7501010011"})
     assert "ЛНЧ" in errors["rep_egn"]
 
@@ -316,3 +316,149 @@ def test_sm_import_does_not_warn_about_a_valid_lnch():
     spec = sm_import.EmployerSpec(name="Т ЕООД", eik="", address="", rep_name="X", rep_egn="1000000001",
                                   rep_role="управител", rep_gender="M")
     assert not any("ЕГН" in w for w in spec.warnings())
+
+
+# ---------------------------------------------------------------- review of round 3 (REV-RECORDS-*)
+
+def test_a_worker_from_the_same_country_as_one_of_two_holders_of_a_number_is_refused(client, app):
+    """REV-RECORDS-6a: two workers already share a number (NPL, then IND after confirmation). A third from IND is
+    the same passport as the IND one: refused with the box ticked, no box offered, the IND worker named."""
+    eid = _eid(client)
+    assert _post_worker(client, app, eid, "Първи", "NPL", "Q1111111").status_code == 302
+    assert _post_worker(client, app, eid, "Втори", "IND", "Q1111111", passport_dup_ok="1").status_code == 302
+    r = _post_worker(client, app, eid, "Трети", "IND", "Q1111111", passport_dup_ok="1")
+    page = r.get_data(as_text=True)
+    assert r.status_code == 200 and "вече има работник с този паспорт" in page and "Втори" in page
+    assert 'name="passport_dup_ok"' not in page
+    assert _db(app).execute("SELECT count(*) FROM candidate WHERE passport_no='Q1111111'").fetchone()[0] == 2
+    # a third country is still only another person: the box is offered, and with it the worker is saved
+    r = _post_worker(client, app, eid, "Четвърти", "UZB", "Q1111111")
+    assert r.status_code == 200 and 'name="passport_dup_ok"' in r.get_data(as_text=True)
+    assert _post_worker(client, app, eid, "Четвърти", "UZB", "Q1111111", passport_dup_ok="1").status_code == 302
+
+
+def test_passport_clash_takes_every_holder_of_the_number():
+    from docautomate.app import passport_clash
+    npl, ind, none = ({"id": 1, "citizenship_id": 10}, {"id": 2, "citizenship_id": 20},
+                      {"id": 3, "citizenship_id": None})
+    assert passport_clash([], 20) == (None, None)
+    assert passport_clash([npl, ind], 20) == ("same", ind)
+    assert passport_clash([npl, ind], 30) == ("other", npl)
+    assert passport_clash([npl, none], 30) == ("same", none)    # no country to tell them apart
+    assert passport_clash([npl], None) == ("same", npl)
+
+
+def test_a_holder_from_another_country_saved_meanwhile_gets_the_same_confirmation(client, app, monkeypatch):
+    """REV-RECORDS-8a: the re-check after a new position was saved (lock taken again) applies the same rule as the
+    first check: another country's worker saved meanwhile offers the box instead of a hard refusal."""
+    import docautomate.app as app_mod
+    eid = _eid(client)
+    assert _post_worker(client, app, eid, "Първи", "NPL", "S2222222").status_code == 302
+    real = app_mod.passport_clash
+
+    def first_check_sees_nothing(rows, citizenship_id):
+        # the first call stands for the check that ran before the other worker was saved
+        calls.append(1)
+        return (None, None) if len(calls) == 1 else real(rows, citizenship_id)
+    monkeypatch.setattr(app_mod, "passport_clash", first_check_sees_nothing)
+    calls = []
+    r = _post_worker(client, app, eid, "Втори", "IND", "S2222222", position_new="Нова длъжност А")
+    page = r.get_data(as_text=True)
+    assert len(calls) == 2, "the late re-check did not run"
+    assert r.status_code == 200 and 'name="passport_dup_ok"' in page and "от друга държава" in page
+    calls = []
+    r = _post_worker(client, app, eid, "Втори", "IND", "S2222222", position_new="Нова длъжност Б",
+                     passport_dup_ok="1")
+    assert len(calls) == 2 and r.status_code == 302
+    calls = []
+    r = _post_worker(client, app, eid, "Трети", "NPL", "S2222222", position_new="Нова длъжност В",
+                     passport_dup_ok="1")
+    assert len(calls) == 2 and r.status_code == 200
+    assert "вече има работник с този паспорт" in r.get_data(as_text=True)
+    assert _db(app).execute("SELECT count(*) FROM candidate WHERE passport_no='S2222222'").fetchone()[0] == 2
+
+
+def test_the_probation_message_for_a_one_month_contract_says_месец():
+    """REV-RECORDS-2a: the unit follows the number (grammar.months_bg), as in the contract itself."""
+    msg = forms.check_case({"contract_months": 1, "probation_months": 2})["probation_months"]
+    assert "срок на договора 1 месец " in msg and "1 месеца" not in msg
+    msg = forms.check_case({"contract_months": 3, "probation_months": 2})["probation_months"]
+    assert "срок на договора 3 месеца " in msg
+
+
+def test_the_fix_probation_dry_run_opens_the_database_read_only(client, app, capsys):
+    """REV-RECORDS-5b: without --apply the file is not touched, not even to add the change-history table."""
+    import hashlib
+    case_id = _bad_case(client, app)
+    conn = _db(app)
+    conn.execute("DROP TABLE audit_log")
+    conn.commit()
+    conn.close()
+    db_file = Path(app.config["DATABASE"])
+    before = hashlib.sha256(db_file.read_bytes()).hexdigest()
+    assert _fix_tool().main(["--data-dir", str(db_file.parent)]) == 0
+    assert f"Случай № {case_id}" in capsys.readouterr().out
+    assert hashlib.sha256(db_file.read_bytes()).hexdigest() == before
+    conn = _db(app)
+    assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name='audit_log'").fetchone()
+
+
+def test_a_managers_number_accepted_only_as_an_lnch_is_flagged(client):
+    """REV-RECORDS-7a: a number that is no valid ЕГН but a valid ЛНЧ is saved with a warning that says so."""
+    errors, warnings = forms.check_employer({"eik": "", "rep_egn": "1000000001", "rep_gender": "F"})
+    assert errors == {} and any("прието като ЛНЧ" in w for w in warnings)
+    errors, warnings = forms.check_employer({"eik": "", "rep_egn": "7501010010", "rep_gender": "M"})
+    assert not any("ЛНЧ" in w for w in warnings)
+    r = client.post("/employers/new", data={**_employer("ЛНЧ ЕООД", eik="200000511"), "rep_egn": "1000000001"},
+                    follow_redirects=True)
+    assert "прието като ЛНЧ" in r.get_data(as_text=True)
+
+
+def _interview_worker(client, app):
+    from test_bat_lifecycle_generation import _new_worker
+    return _new_worker(client, app, iso3="UZB")
+
+
+def _generations(app):
+    return _db(app).execute("SELECT count(*) FROM generation").fetchone()[0]
+
+
+def test_the_interview_set_is_not_held_back_by_contract_terms_it_does_not_print(client, app, monkeypatch):
+    """REV-RECORDS-5a: the shipped interview masters print no contract term, so an unlawful probation stops the
+    contract set only. An interview template that does print a term is still checked."""
+    from docautomate import render
+    from test_documents import _fake_to_pdf
+    monkeypatch.setattr(render, "to_pdf", _fake_to_pdf([]))
+    cid = _interview_worker(client, app)
+    client.post(f"/candidates/{cid}/interview-docs")
+    assert _generations(app) == 1
+    conn = _db(app)
+    conn.execute('UPDATE "case" SET contract_months=3, probation_months=6 WHERE candidate_id=?', (cid,))
+    conn.commit()
+    client.post(f"/candidates/{cid}/interview-docs")
+    assert _generations(app) == 2
+    conn.execute("UPDATE doc_template SET placeholders=coalesce(placeholders,'') || ',case.probation_months'"
+                 " WHERE for_interview=1")
+    conn.commit()
+    r = client.post(f"/candidates/{cid}/interview-docs", follow_redirects=True)
+    assert "чл. 70" in r.get_data(as_text=True) and _generations(app) == 2
+
+
+def test_the_shipped_interview_masters_print_no_contract_term():
+    """The fact REV-RECORDS-5a rests on, measured on the masters themselves."""
+    import json
+    from docautomate import app as app_mod
+    items = json.loads((ROOT / "masters" / "manifest.json").read_text(encoding="utf-8"))
+    items = items if isinstance(items, list) else items.get("templates", items.get("items"))
+    interview = [i for i in items if i.get("for_interview")]
+    assert interview
+    for i in interview:
+        path = ROOT / "masters" / i["file"]
+        used = (app_mod.pdf_overlay.used_keys(app_mod.pdf_overlay.load_map(path)) if path.suffix == ".pdf"
+                else render_used(path))
+        assert not app_mod.uses_contract_terms(used), (i["file"], used)
+
+
+def render_used(path):
+    from docautomate import render
+    return render.check_template(path).used

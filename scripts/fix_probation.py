@@ -7,7 +7,8 @@
 less than one year (forms.max_probation). Cases made before that rule (e.g. a „3 месеца“ case with 6 months
 probation) are refused at generation until they are corrected; this tool corrects them all at once.
 --apply runs in one transaction: every corrected case gets one change-history row (audit_log, user
-„Система (поправка)“), or nothing is written. Nothing else is changed. Without --apply nothing is written.
+„Система (поправка)“), or nothing is written. Nothing else is changed. Without --apply the database is opened
+read-only and nothing is written (the change-history table is added, when missing, only by --apply).
 """
 from __future__ import annotations
 
@@ -68,15 +69,27 @@ def main(argv=None) -> int:
     if not db.exists():
         print(f"Няма база: {db}", file=sys.stderr)
         return 2
-    conn = sqlite3.connect(db)
-    conn.row_factory = sqlite3.Row
-    auth.init(conn)   # the change history table (a database made by an old version may not have it yet)
-    conn.commit()
+    if args.apply:
+        conn = sqlite3.connect(db)
+        conn.row_factory = sqlite3.Row
+        auth.init(conn)   # the change history table (a database made by an old version may not have it yet)
+        conn.commit()
+    else:
+        # the dry run opens the file read-only: it cannot write, not even the schema auth.init would add
+        conn = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)
+        conn.row_factory = sqlite3.Row
+    try:
+        return _run(conn, args.apply)
+    finally:
+        conn.close()
+
+
+def _run(conn: sqlite3.Connection, apply: bool) -> int:
     cases = over_limit(conn)
     for c in cases:
         print(f"Случай № {c['id']} ({c['worker']}): договор {c['contract_months']} мес., изпитателен срок "
               f"{c['probation_months']} мес. -> {c['limit']} мес.")
-    if not args.apply:
+    if not apply:
         print(f"Проба: за поправка {len(cases)} случая. Нищо не е записано (пуснете с --apply).")
         return 0
     n = apply_fix(conn, cases) if cases else 0

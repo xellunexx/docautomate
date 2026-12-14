@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 
 from .db import VISA_TYPES
-from .grammar import parse_date
+from .grammar import months_bg, parse_date
 
 
 @dataclass(frozen=True)
@@ -339,6 +339,11 @@ def check_employer(data: dict, stored=None) -> tuple[dict, list[str]]:
         elif not egn_valid(egn) and not lnch_valid(egn):
             # a foreign МОЛ has a ЛНЧ instead (other check digit, no birth date in it): either is accepted
             errors["rep_egn"] = "ЕГН на МОЛ: невалидно ЕГН или ЛНЧ (датата или контролната цифра не съвпада)"
+    if egn and "rep_egn" not in errors and not egn_valid(egn) and lnch_valid(egn):
+        # either check digit lets the number through: say which one did, so a mistyped ЕГН that happens to pass
+        # as an ЛНЧ is seen (and the gender, which only an ЕГН codes, is known to be unchecked)
+        warnings.append("ЕГН на МОЛ: номерът не е валидно ЕГН и е прието като ЛНЧ (личен номер на чужденец) – "
+                        "проверете го; полът не се проверява по ЛНЧ.")
     if egn and egn_valid(egn) and data.get("rep_gender") and egn_gender(egn) != data["rep_gender"]:
         warnings.append("Полът на МОЛ не съвпада с ЕГН – проверете пола (от него зависи „Долуподписаният/ата“).")
     return errors, warnings
@@ -367,10 +372,10 @@ def check_case(data: dict) -> dict:
     if pm is not None:
         limit = max_probation(cm if cm is not None and cm >= 1 else None)
         if pm < 0 or pm > limit:
-            errors["probation_months"] = (
-                f"Изпитателен срок: при срок на договора {cm} месеца (по-кратък от една година) е най-много "
-                f"{limit} месец (Кодекс на труда, чл. 70)" if limit < MAX_PROBATION_MONTHS else
-                f"Изпитателен срок: от 0 до {limit} месеца (Кодекс на труда, чл. 70)")
+            errors["probation_months"] = (   # the unit follows the number (grammar.months_bg), as in the contract
+                f"Изпитателен срок: при срок на договора {cm} {months_bg(cm)} (по-кратък от една година) е "
+                f"най-много {limit} {months_bg(limit)} (Кодекс на труда, чл. 70)" if limit < MAX_PROBATION_MONTHS
+                else f"Изпитателен срок: от 0 до {limit} {months_bg(limit)} (Кодекс на труда, чл. 70)")
     if nm is not None:
         if nm < 0 or nm > MAX_NOTICE_MONTHS:
             errors["notice_months"] = f"Предизвестие: от 0 до {MAX_NOTICE_MONTHS} месеца"
