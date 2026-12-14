@@ -214,6 +214,8 @@ def test_behind_the_local_web_server_the_browser_cannot_choose_its_address(app, 
 
 def test_the_cloudflare_tunnel_still_gives_the_visitor_address(app, monkeypatch):
     monkeypatch.delenv("PORTAL_HOSTS", raising=False)
+    monkeypatch.setenv("DOCAUTOMATE_TRUST_CF", "1")  # battery 3 AUTH-3: the tunnel in front is declared; a gateway
+    # believes the Cloudflare marks only then
     up = _Upstream()
     monkeypatch.setattr(portal, "_opener", up)
     c = app.test_client()

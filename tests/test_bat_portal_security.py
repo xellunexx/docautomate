@@ -177,6 +177,8 @@ def test_new_sessions_per_link_and_address_are_limited(lapp):
 
 def test_the_address_is_not_taken_from_a_header_the_visitor_sent(lapp, monkeypatch):
     ns = seed(lapp)
+    monkeypatch.setenv("DOCAUTOMATE_PORTAL_KEY", "stafconsult")  # battery 3 AUTH-3: behind the gateway, as on the server;
+    # only there a loopback Cf-Connecting-Ip is the gateway's own
     monkeypatch.setenv("PORTAL_HOSTS", "portal.example")
     spoof = {"Cf-Connecting-Ip": "198.51.100.9", "X-Forwarded-For": "198.51.100.9, 203.0.113.5"}
     lapp.test_client().get(f"/naem/l/{ns.ta}", headers={**spoof, "Host": "portal.example"})

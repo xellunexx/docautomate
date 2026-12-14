@@ -67,7 +67,9 @@ def synchro(monkeypatch):
     srv.shutdown()
 
 
-def test_internet_start_page_asks_where_to_go(app, synchro):
+def test_internet_start_page_asks_where_to_go(app, synchro, monkeypatch):
+    monkeypatch.setenv("DOCAUTOMATE_TRUST_CF", "1")  # battery 3 AUTH-3: the tunnel in front is declared; a gateway
+    # believes the Cloudflare marks only then
     c = app.test_client()
     r = c.get("/", headers=TUNNEL)
     assert r.status_code == 302 and r.headers["Location"].endswith("/portal")
@@ -81,7 +83,9 @@ def test_local_opening_goes_straight_to_docautomate(app, synchro):
     assert r.status_code == 302 and "/portal" not in r.headers["Location"]
 
 
-def test_choosing_synchro_passes_everything_on(app, synchro):
+def test_choosing_synchro_passes_everything_on(app, synchro, monkeypatch):
+    monkeypatch.setenv("DOCAUTOMATE_TRUST_CF", "1")  # battery 3 AUTH-3: the tunnel in front is declared; a gateway
+    # believes the Cloudflare marks only then
     c = app.test_client()
     r = c.post("/portal/go/synchro", headers=TUNNEL)
     assert r.status_code == 302 and "portal=synchro" in r.headers["Set-Cookie"]
@@ -132,7 +136,9 @@ def test_proxy_keeps_the_address_and_follows_http_rules(app, synchro):
     assert r.status_code == 503 and "/portal/go/docautomate" in r.get_data(as_text=True)
 
 
-def test_each_program_keeps_its_own_cookies_and_trusted_headers(app, synchro):
+def test_each_program_keeps_its_own_cookies_and_trusted_headers(app, synchro, monkeypatch):
+    monkeypatch.setenv("DOCAUTOMATE_TRUST_CF", "1")  # battery 3 AUTH-3: the tunnel in front is declared; a gateway
+    # believes the Cloudflare marks only then
     c = app.test_client()
     c.post("/portal/go/synchro")
     c.set_cookie("session", "docautomate-login")
@@ -347,6 +353,8 @@ class FakeLeasePortal(BaseHTTPRequestHandler):
 def test_employer_portal_prefix_crosses_to_staff_management_with_only_its_cookie(app, monkeypatch):
     """a3: an employer's link (/naem/...) reaches the Staff Management instance whatever the chooser cookie says,
     without a staff login; only the portal cookie goes there and only it comes back; nothing else crosses."""
+    monkeypatch.setenv("DOCAUTOMATE_TRUST_CF", "1")  # battery 3 AUTH-3: the tunnel in front is declared; a gateway
+    # believes the Cloudflare marks only then
     srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeLeasePortal)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:

@@ -21,7 +21,8 @@ if os.environ.get("DOCAUTOMATE_TEST_ALLOW_COM") != "1":
 # process once here (so session fixtures such as the seeded data_dir are built clean too) and again before every
 # test (so a value one test leaked into os.environ is gone for the next).
 _INHERITED_ENV = ("DOCAUTOMATE_NO_AIRTABLE", "AIRTABLE_TOKEN", "ANTHROPIC_API_KEY",
-                  "DOCAUTOMATE_PORTAL_KEY", "DOCAUTOMATE_LEASING", "STAFCONSULT_URL", "PORTAL_HOSTS", "SYNCHRO_URL")
+                  "DOCAUTOMATE_PORTAL_KEY", "DOCAUTOMATE_LEASING", "STAFCONSULT_URL", "PORTAL_HOSTS", "SYNCHRO_URL",
+                  "DOCAUTOMATE_TRUST_CF")
 for _name in _INHERITED_ENV:
     os.environ.pop(_name, None)
 

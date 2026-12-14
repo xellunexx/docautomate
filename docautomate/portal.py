@@ -70,36 +70,72 @@ def instance_key() -> str:
     return os.environ.get("DOCAUTOMATE_PORTAL_KEY", "docautomate").strip() or "docautomate"
 
 
+LOOPBACK = ("127.", "::1", "::ffff:127.")
+# a3: the "this browser signed in here before" cookie (auth._known_browser) is named after the session cookie
+KNOWN_SUFFIX = "_known"
+
+
+def host_name(value: str | None) -> str:
+    """A Host value reduced to the bare name it addresses: lowercase, no port, no trailing dot ("A.example.:443" and
+    "a.example" are one address). The one rule for every Host comparison here."""
+    h = (value or "").strip().lower()
+    if h.startswith("["):  # IPv6 literal: [::1]:5000
+        h = h[1:].split("]", 1)[0]
+    else:
+        h = h.split(":", 1)[0]
+    return h.rstrip(".")
+
+
 def portal_hosts() -> set[str]:
     """Public addresses served by a web server on this machine (e.g. Caddy): PORTAL_HOSTS=a.example,b.example"""
-    return {h.strip().lower() for h in os.environ.get("PORTAL_HOSTS", "").split(",") if h.strip()}
+    return {host_name(h) for h in os.environ.get("PORTAL_HOSTS", "").split(",") if host_name(h)}
+
+
+def _from_this_machine() -> bool:
+    return (request.remote_addr or "").startswith(LOOPBACK)
+
+
+def _on_portal_host() -> bool:
+    return host_name(request.host) in portal_hosts()
+
+
+def _cloudflare_marks_trusted() -> bool:
+    """Cf-Connecting-Ip / Cf-Ray are believed only from a peer on this machine that sets them itself and drops a
+    browser's copy: the gateway of the Docautomate instance in front (proxy() below; this instance is then not the
+    gateway), or a Cloudflare tunnel the operator declares with DOCAUTOMATE_TRUST_CF=1. Never just because the peer
+    is on this machine: a web server there (Caddy) passes a browser's headers on unchanged."""
+    if not _from_this_machine():
+        return False
+    return instance_key() != "docautomate" or os.environ.get("DOCAUTOMATE_TRUST_CF", "").strip() == "1"
 
 
 def via_tunnel() -> bool:
-    """Opened from the internet: through the Cloudflare tunnel (Cloudflare marks every request), or through a
-    web server on this machine for one of the public addresses in PORTAL_HOSTS. Both connect from this machine,
-    so a browser on the network cannot fake it."""
-    if not (request.remote_addr or "").startswith(("127.", "::1", "::ffff:127.")):
+    """Opened from the internet: through a web server on this machine for one of the public addresses in
+    PORTAL_HOSTS, or with the Cloudflare marks where they are trusted (_cloudflare_marks_trusted: the gateway in
+    front, or a declared Cloudflare tunnel). A browser on the network cannot fake either."""
+    if not _from_this_machine():
         return False
-    if request.headers.get("Cf-Connecting-Ip") or request.headers.get("Cf-Ray"):
+    if _on_portal_host():
         return True
-    return (request.host or "").split(":")[0].lower() in portal_hosts()
+    return _cloudflare_marks_trusted() and bool(request.headers.get("Cf-Connecting-Ip") or request.headers.get("Cf-Ray"))
 
 
 def visitor_ip() -> str:
     """The visitor's address, as far as it can be trusted.
     - Through the web server on this machine (a PORTAL_HOSTS address, e.g. Caddy): the right-most X-Forwarded-For
       entry, the one that server adds itself. A Cf-Connecting-Ip there came from the browser and is ignored.
-    - Through the Cloudflare tunnel, or from the gateway of the Docautomate instance in front (proxy() below):
-      Cf-Connecting-Ip, which they set and a browser cannot (proxy() drops the browser's copy).
+    - From the gateway of the Docautomate instance in front (proxy() below), or through a declared Cloudflare tunnel
+      (DOCAUTOMATE_TRUST_CF=1): Cf-Connecting-Ip, which they set and a browser cannot (proxy() drops its copy).
     - Anything else: the address of the connection itself."""
     remote = request.remote_addr or ""
-    if not remote.startswith(("127.", "::1", "::ffff:127.")):
+    if not _from_this_machine():
         return remote
-    if (request.host or "").split(":")[0].lower() in portal_hosts():
+    if _on_portal_host():
         hops = [h.strip() for v in request.headers.getlist("X-Forwarded-For") for h in v.split(",") if h.strip()]
         return hops[-1] if hops else remote
-    return (request.headers.get("Cf-Connecting-Ip") or "").strip() or remote
+    if _cloudflare_marks_trusted():
+        return (request.headers.get("Cf-Connecting-Ip") or "").strip() or remote
+    return remote
 
 
 def synchro_alive(timeout: float = 0.8) -> bool:
@@ -156,7 +192,7 @@ def proxy(
     browser_host = (request.headers.get("Host") or "").strip()
     if browser_host:
         headers["X-Docautomate-Host"] = browser_host
-    local = (request.remote_addr or "").startswith(("127.", "::1", "::ffff:127."))
+    local = _from_this_machine()
     if via_tunnel():  # upstream needs the visitor's address (login limits) and that it is public (no first setup)
         headers["Cf-Connecting-Ip"] = visitor_ip()
         headers["Cf-Ray"] = request.headers.get("Cf-Ray") or "docautomate"
@@ -245,10 +281,11 @@ def register(app) -> None:
             return proxy()
         if mode == "stafconsult" and sc_url and not path.startswith("/static/"):
             sc_cookie = stafconsult_cookie()
+            sc_known = sc_cookie + KNOWN_SUFFIX  # its "signed in here before" mark (auth._known_browser)
             return proxy(
                 sc_url,
-                req_cookies={sc_cookie, COOKIE},
-                set_cookies={sc_cookie},
+                req_cookies={sc_cookie, sc_known, COOKIE},
+                set_cookies={sc_cookie, sc_known},
                 app_label="Docautomate – Стаф Мениджмънт",
                 safe_api_attachments=False,
             )

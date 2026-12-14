@@ -16,6 +16,7 @@ from functools import wraps
 from urllib.parse import urlsplit
 
 from flask import abort, current_app, flash, g, redirect, render_template, request, session, url_for
+from itsdangerous import BadData, URLSafeTimedSerializer
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from . import lease_db, portal
@@ -59,8 +60,10 @@ CREATE TABLE IF NOT EXISTS app_session (
 );
 CREATE INDEX IF NOT EXISTS ix_app_session_user ON app_session(user_id);
 
--- Sign-in attempts, per user name at one visitor address (kind 'user', key 'name|address') and per visitor address
--- (kind 'ip'): after too many, a wait. Attempts are counted before the password check; a good sign-in removes both.
+-- Sign-in attempts, per user name at one visitor address (kind 'user', key 'name|address'), per visitor address
+-- (kind 'ip') and per user name from anywhere (kind 'acct', never a lock: a slow path for unknown browsers).
+-- Attempts are counted before the password check; a good sign-in removes its name|address row and takes back its
+-- own count from the other two.
 CREATE TABLE IF NOT EXISTS login_throttle (
     kind TEXT NOT NULL,
     key TEXT NOT NULL,
@@ -75,9 +78,14 @@ CREATE TABLE IF NOT EXISTS login_throttle (
 # names, against spraying), each further attempt makes the wait longer: LOCK_BASE seconds, doubled per attempt, at
 # most LOCK_MAX. The name lock is per address, so a stranger guessing a name locks only their own address, never the
 # owner signing in elsewhere. Attempts are forgotten after FORGET_AFTER seconds without a new one. A good sign-in
-# clears both counters it touched, so colleagues' typos behind one office address do not add up to a lock-out.
+# clears its name|address counter and takes back only its own attempt from the address counter, so one known account
+# cannot reset the count for guessing the others.
+# Guessing one name from many addresses: past ACCT_FAILS attempts at that name (from anywhere, within FORGET_AFTER), a
+# browser that has not signed in to that user before waits ACCT_DELAY seconds after the last attempt at the name. It
+# is never a lock: a browser a good sign-in marked (KNOWN_DAYS, signed cookie) goes straight on.
 USER_FAILS, IP_FAILS = 5, 20
 LOCK_BASE, LOCK_MAX, FORGET_AFTER = 30, 15 * 60, 60 * 60
+ACCT_FAILS, ACCT_DELAY, KNOWN_DAYS = 30, 30, 180
 SESSION_MAX_DAYS = 30  # a sign-in older than this ends even if the browser kept using it (checked in _load_user)
 
 ENTITY_LABELS = {"candidate": "Работник", "employer": "Работодател", "position": "Длъжност", "case": "Случай",
@@ -157,16 +165,49 @@ def _end_other_sessions(d, uid: int) -> None:
 
 
 def _throttle_keys(name: str) -> list[tuple[str, str]]:
+    """The counters one password check at `name` touches: name at this address, this address, the name anywhere."""
     ip = portal.visitor_ip()[:64]
-    return [("user", f"{name.lower()[:128]}|{ip}"), ("ip", ip)]
+    acct = name.lower()[:128]
+    return [("user", f"{acct}|{ip}"), ("ip", ip), ("acct", acct)]
 
 
-def _wait_seconds(d, keys, now: float) -> int:
+def _known_name() -> str:
+    return current_app.config["SESSION_COOKIE_NAME"] + portal.KNOWN_SUFFIX
+
+
+def _known_signer():
+    return URLSafeTimedSerializer(current_app.secret_key, salt="docautomate-known-browser")
+
+
+def _known_browser(u) -> bool:
+    """This browser signed in as `u` before (the signed cookie a good sign-in leaves, at most KNOWN_DAYS old)."""
+    raw = request.cookies.get(_known_name())
+    if not u or not raw:
+        return False
+    try:
+        return _known_signer().loads(raw, max_age=KNOWN_DAYS * 86400) == u["id"]
+    except BadData:
+        return False
+
+
+def _mark_known(resp, uid: int):
+    resp.set_cookie(_known_name(), _known_signer().dumps(uid), max_age=KNOWN_DAYS * 86400, httponly=True,
+                    samesite="Lax", secure=request.is_secure or portal.via_tunnel())
+    return resp
+
+
+def _wait_seconds(d, keys, now: float, known: bool = False) -> int:
     wait = 0.0
     for kind, key in keys:
-        row = d.execute("SELECT locked_until FROM login_throttle WHERE kind=? AND key=?", (kind, key)).fetchone()
-        if row:
-            wait = max(wait, row[0] - now)
+        row = d.execute("SELECT failures, last_at, locked_until FROM login_throttle WHERE kind=? AND key=?",
+                        (kind, key)).fetchone()
+        if not row:
+            continue
+        if kind == "acct":  # never a lock: only unknown browsers, only past the ceiling, a fixed wait
+            if not known and row[0] >= ACCT_FAILS and now - row[1] <= FORGET_AFTER:
+                wait = max(wait, row[1] + ACCT_DELAY - now)
+        else:
+            wait = max(wait, row[2] - now)
     return math.ceil(wait) if wait > 0 else 0
 
 
@@ -177,30 +218,86 @@ def _begin_write(d) -> None:
     d.execute("BEGIN IMMEDIATE")
 
 
-def _reserve_attempt(d, keys) -> int:
+def _lock_for(kind: str, n: int, at: float) -> float:
+    if kind == "acct":
+        return 0
+    limit = USER_FAILS if kind == "user" else IP_FAILS
+    return at + min(LOCK_MAX, LOCK_BASE * 2 ** (n - limit)) if n >= limit else 0
+
+
+def _reserve_attempt(d, keys, known: bool = False) -> int:
     """Before the password check: the seconds still to wait, or 0 after counting this attempt as a failure.
-    Check and count happen in one write transaction, so requests arriving together cannot all pass the check before
-    any of them is counted. A good sign-in removes the counts afterwards (login())."""
+    A refused attempt only reads (no write lock: a flood of refused attempts does not hold up the staff's saves).
+    Otherwise check and count happen in one write transaction, so requests arriving together cannot all pass the
+    check before any of them is counted. A good sign-in takes its count back afterwards (_forgive)."""
     now = _now()
+    wait = _wait_seconds(d, keys, now, known)
+    if wait:
+        if d.in_transaction:
+            d.commit()
+        return wait
     _begin_write(d)
     try:
-        wait = _wait_seconds(d, keys, now)
+        wait = _wait_seconds(d, keys, now, known)
         if wait:
             d.commit()
             return wait
         for kind, key in keys:
-            limit = USER_FAILS if kind == "user" else IP_FAILS
             row = d.execute("SELECT failures, last_at FROM login_throttle WHERE kind=? AND key=?", (kind, key)).fetchone()
             n = 1 if row is None or now - row[1] > FORGET_AFTER else row[0] + 1
-            locked = now + min(LOCK_MAX, LOCK_BASE * 2 ** (n - limit)) if n >= limit else 0
             d.execute("INSERT INTO login_throttle (kind, key, failures, last_at, locked_until) VALUES (?,?,?,?,?)"
                       " ON CONFLICT(kind, key) DO UPDATE SET failures=excluded.failures, last_at=excluded.last_at,"
-                      " locked_until=excluded.locked_until", (kind, key, n, now, locked))
+                      " locked_until=excluded.locked_until", (kind, key, n, now, _lock_for(kind, n, now)))
+            if kind == "acct" and n == ACCT_FAILS:
+                current_app.logger.warning("login: %s attempts at user=%r within %ss, unknown browsers now wait %ss"
+                                           " per attempt", n, key, FORGET_AFTER, ACCT_DELAY)
         d.commit()
         return 0
     except BaseException:
         d.rollback()
         raise
+
+
+def _forgive(d, keys) -> None:
+    """After a good password: the name|address counter goes; the address and the name-anywhere counters lose only
+    this attempt's own count, so a good sign-in never wipes what others' guessing added there."""
+    _begin_write(d)
+    try:
+        for kind, key in keys:
+            if kind == "user":
+                d.execute("DELETE FROM login_throttle WHERE kind=? AND key=?", (kind, key))
+                continue
+            row = d.execute("SELECT failures, last_at FROM login_throttle WHERE kind=? AND key=?", (kind, key)).fetchone()
+            if row:
+                n = max(0, row[0] - 1)
+                d.execute("UPDATE login_throttle SET failures=?, locked_until=? WHERE kind=? AND key=?",
+                          (n, _lock_for(kind, n, row[1]), kind, key))
+        d.commit()
+    except BaseException:
+        d.rollback()
+        raise
+
+
+def _password_attempt(d, name: str, u, password: str) -> tuple[int, bool, list]:
+    """Every password check (sign-in, the current password on /account) goes through here: counted in advance and
+    refused while a wait is on. Returns (seconds to wait, good, the counters). Good only for an active user with the
+    right password; then this attempt's count is taken back."""
+    keys = _throttle_keys(name)
+    wait = _reserve_attempt(d, keys, known=_known_browser(u))
+    if wait:
+        return wait, False, keys
+    # always one password check, also for an unknown or stopped name: the answer time tells nothing
+    ok = check_password_hash(u["password_hash"] if u else _dummy_hash(), password)
+    good = bool(u and u["is_active"] and ok)
+    if good:
+        _forgive(d, keys)
+    return 0, good, keys
+
+
+def _wait_text(wait: int) -> str:
+    if wait < 60:
+        return f"Твърде много неуспешни опити. Опитайте отново след {wait} сек."
+    return f"Твърде много неуспешни опити. Опитайте отново след {math.ceil(wait / 60)} мин."
 
 
 def username() -> str:
@@ -358,21 +455,14 @@ def register(app):
         error = ""
         if request.method == "POST":
             name = request.form.get("username", "").strip()
-            keys = _throttle_keys(name)
-            wait = _reserve_attempt(d, keys)
+            u = d.execute("SELECT * FROM app_user WHERE username=?", (name,)).fetchone()
+            wait, good, keys = _password_attempt(d, name, u, request.form.get("password", ""))
             if wait:
                 current_app.logger.warning("login refused (throttled %ss) user=%r ip=%s", wait, name, keys[1][1])
-                return render_template("login.html", error=(
-                    "Твърде много неуспешни опити. Опитайте отново след "
-                    f"{math.ceil(wait / 60)} мин.")), 429
-            u = d.execute("SELECT * FROM app_user WHERE username=?", (name,)).fetchone()
-            # always one password check, also for an unknown or stopped name: the answer time tells nothing
-            ok = check_password_hash(u["password_hash"] if u else _dummy_hash(), request.form.get("password", ""))
-            if u and u["is_active"] and ok:
-                for kind, key in keys:  # this attempt was counted in advance; a good sign-in clears both counters
-                    d.execute("DELETE FROM login_throttle WHERE kind=? AND key=?", (kind, key))
+                return render_template("login.html", error=_wait_text(wait)), 429
+            if good:
                 _start_session(d, u["id"])
-                return redirect(safe_next(request.args.get("next")) or url_for("home"))
+                return _mark_known(redirect(safe_next(request.args.get("next")) or url_for("home")), u["id"])
             current_app.logger.warning("login failed user=%r ip=%s", name, keys[1][1])
             error = "Грешно име или парола, или потребителят е спрян."
         return render_template("login.html", error=error)
@@ -436,7 +526,15 @@ def register(app):
         """Any user changes their own password."""
         u = current_user()
         if request.method == "POST":
-            if not check_password_hash(u["password_hash"], request.form.get("old_password", "")):
+            # the same counted check as the sign-in: a borrowed session is not a free way to guess the password
+            wait, good, keys = _password_attempt(get_db(), u["username"], u, request.form.get("old_password", ""))
+            if wait:
+                current_app.logger.warning("account: password check refused (throttled %ss) user=%r ip=%s", wait,
+                                           u["username"], keys[1][1])
+                flash(_wait_text(wait), "error")
+                return render_template("account.html"), 429
+            if not good:
+                current_app.logger.warning("account: wrong current password user=%r ip=%s", u["username"], keys[1][1])
                 flash("Сегашната парола не е вярна.", "error")
             elif len(request.form.get("password", "")) < 8:
                 flash("Новата парола трябва да е поне 8 знака.", "error")
