@@ -58,6 +58,9 @@ def test_unconfigured_portal_brand_is_staff_management(lapp):
     # Brand 2026: the header shows the Staff Management logo (an image named after the brand), not the old SM mark
     logo = re.search(r'<span class="lp-brand[^"]*">\s*<img src="([^"]+)" alt="([^"]*)"', page)
     assert logo, page[:2000]
+    # the logo file is the same for every portal (lease_portal_base.html names it outright), so the src check only
+    # proves the image is there; which brand the portal shows is read from alt (the_brand) and from the page holding
+    # no "docautomate" anywhere
     assert logo.group(1).split("?")[0].endswith("brand/staff-management-light.svg")
     assert "staff management" in logo.group(2).lower()
     assert "docautomate" not in page.lower()

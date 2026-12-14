@@ -19,7 +19,9 @@ if os.environ.get("DOCAUTOMATE_TEST_ALLOW_COM") != "1":
 # login (DOCAUTOMATE_SMTP_*, _MAIL_*), STAFCONSULT_*, PORTAL_HOSTS and SYNCHRO_URL; an operator may have exported a
 # real AIRTABLE_* token or ANTHROPIC_* key. The scrub is a rule, not a list of names: every DOCAUTOMATE_* variable
 # goes except the test-kit switches in _KEPT_ENV, and so does every variable of the families in _SCRUBBED_PREFIXES
-# and _SCRUBBED_NAMES. A switch added to the program later is covered without touching this file. Every test starts
+# and _SCRUBBED_NAMES. A switch added later inside these families (a new DOCAUTOMATE_* say) is covered without touching
+# this file; one outside them (a bare SMTP_PASSWORD, a GMAIL_*) is not, and tests/test_bat3_kit.py
+# (test_every_env_variable_the_program_reads_is_scrubbed) fails until a family here covers it. Every test starts
 # from the main instance with no token, no key and no mailbox; a test that needs one sets its own with monkeypatch.
 # The scrub runs once here (so session fixtures such as the seeded data_dir are built clean too) and again before
 # every test (so a value one test leaked into os.environ is gone for the next).
