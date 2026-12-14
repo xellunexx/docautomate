@@ -67,7 +67,7 @@ nextFetch = async () => ({
   status: 200,
   json: async () => ({
     ok: true, errors: {}, status: 'Готови документи', delay: '',
-    days_in_status: 0, residence_days: null, residence_band: 'none',
+    days_in_status: 0, days_word: 'дни', residence_days: null, residence_band: 'none',
     values: { status: 'Готови документи' }
   })
 });
@@ -102,7 +102,7 @@ nextFetch = async () => ({
   status: 200,
   json: async () => ({
     ok: true, errors: {}, status: 'Подаден Миграция', delay: 'orange',
-    days_in_status: 45, residence_days: null, residence_band: 'none',
+    days_in_status: 45, days_word: 'дни', residence_days: null, residence_band: 'none',
     values: { status: 'Подаден Миграция' }
   })
 });
@@ -125,7 +125,7 @@ nextFetch = async () => ({
   json: async () => ({
     ok: false, errors: { status: 'Статус: невалиден статус' },
     status: 'Готови документи', delay: '',
-    days_in_status: 0, residence_days: null, residence_band: 'none',
+    days_in_status: 0, days_word: 'дни', residence_days: null, residence_band: 'none',
     values: { status: 'Готови документи' }
   })
 });
@@ -169,7 +169,7 @@ nextFetch = async (_url, opts) => {
     ok: true, status: 200,
     json: async () => ({
       ok: true, errors: {}, status: payload.status, delay: '',
-      days_in_status: 0, residence_days: null, residence_band: 'none',
+      days_in_status: 0, days_word: 'дни', residence_days: null, residence_band: 'none',
       values: { status: payload.status }
     })
   };
@@ -203,7 +203,7 @@ nextFetch = async () => ({
   ok: true, status: 200,
   json: async () => ({
     ok: true, errors: {}, status: 'Нов', delay: '',
-    days_in_status: 0, residence_days: null, residence_band: 'none',
+    days_in_status: 0, days_word: 'дни', residence_days: null, residence_band: 'none',
     values: { status: 'Нов' }
   })
 });
@@ -225,7 +225,7 @@ if (process.env.GRID_FILTERED_HTML) {
     ok: true, status: 200,
     json: async () => ({
       ok: true, errors: {}, status: 'Готови документи', delay: '',
-      days_in_status: 0, residence_days: null, residence_band: 'none',
+      days_in_status: 0, days_word: 'дни', residence_days: null, residence_band: 'none',
       values: { status: 'Готови документи' }
     })
   });

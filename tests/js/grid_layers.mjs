@@ -32,7 +32,7 @@ try {
       const body = JSON.parse(req.postData() || '{}');
       posts.push(body);
       return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, errors: {}, status: body.status,
-        delay: '', days_in_status: 1, residence_days: null, residence_band: 'none', values: body }) });
+        delay: '', days_in_status: 1, days_word: 'ден', residence_days: null, residence_band: 'none', values: body }) });
     }
     if (u.pathname === '/schedule') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: html });
     return route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<p>друга страница</p>' });

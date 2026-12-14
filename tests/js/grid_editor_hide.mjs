@@ -27,7 +27,7 @@ w.fetch = async (url, opts) => {
   calls.push({ url: String(url), body });
   await tick(40);
   return { ok: true, status: 200, json: async () => ({ ok: true, errors: {}, status: body.status || 'Подаден Миграция', delay: '',
-    days_in_status: 0, residence_days: null, residence_band: 'none', values: body }) };
+    days_in_status: 0, days_word: 'дни', residence_days: null, residence_band: 'none', values: body }) };
 };
 w.eval(readFileSync(new URL('../../docautomate/static/agrid.js', import.meta.url), 'utf8'));
 w.eval(gridScript);

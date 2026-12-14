@@ -26,7 +26,7 @@ function okAnswer(body, extra) {
   return {
     ok: true, status: 200,
     json: async () => Object.assign({
-      ok: true, errors: {}, status: body.status, delay: '', days_in_status: 3, residence_days: null,
+      ok: true, errors: {}, status: body.status, delay: '', days_in_status: 3, days_word: 'дни', residence_days: null,
       residence_band: 'none',
       assigned_user_id: 'assigned_user_id' in body ? (body.assigned_user_id ? Number(body.assigned_user_id) : null) : undefined,
       values: Object.fromEntries(Object.entries(body).filter(([k]) => k !== 'assigned_user_id'))
@@ -217,7 +217,7 @@ key(ed, 'Escape');
 
 // ---------------------------------------------------------------- 7. server error: red mark + revert
 answer = async () => ({ ok: false, status: 422, json: async () => ({ ok: false, errors: { filed_date: 'Дата на входиране: невалидна дата' },
-  status: 'Подаден Миграция', delay: '', days_in_status: 3, residence_days: null, residence_band: 'none',
+  status: 'Подаден Миграция', delay: '', days_in_status: 3, days_word: 'дни', residence_days: null, residence_band: 'none',
   values: { filed_date: '05.11.2026' } }) });
 click(dateA);
 ed.value = '32.13.2026';
