@@ -204,9 +204,9 @@ def test_dependent_lists_hold_only_what_applies(client, app, tmp_path):
         **_employer(name, eik=eik), "addresses": addrs}))
     new_pos = lambda eid, title, nkpd="": _id_from(client.post(  # noqa: E731
         f"/employers/{eid}/positions/new", data={"title": title, "nkpd": nkpd}))
-    a = new_emp("АПОЛО ТЕСТ ЕООД", "200000601", ["Обект А1", "Обект А2"])
-    b = new_emp("БЕТА ТЕСТ ЕООД", "200000602", ["Обект Б1"])
-    cc = new_emp("ГАМА ТЕСТ ЕООД", "200000603", [])
+    a = new_emp("АПОЛО ТЕСТ ЕООД", "200000600", ["Обект А1", "Обект А2"])
+    b = new_emp("БЕТА ТЕСТ ЕООД", "200000618", ["Обект Б1"])
+    cc = new_emp("ГАМА ТЕСТ ЕООД", "200000625", [])
     a_general, a_moto = new_pos(a, "Общ работник", "96220001"), new_pos(a, "Мотокарист")
     b_pos = [new_pos(b, "Общ работник", "96220002"), new_pos(b, "Готвач")]
     c_pos = new_pos(cc, "Общ работник")

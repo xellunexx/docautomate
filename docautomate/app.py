@@ -1238,10 +1238,21 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         new_nkpd = re.sub(r"\s+", "", form.get("position_new_nkpd", "")) or pos_nkpd
         new_salary = form.get("position_new_salary", "").strip()
         praw = form.get("position_id", "").strip()
+
+        def nkpd_ok(key, value, stored=None):
+            # battery D6-09: an НКПД code typed here is written into the position, so it is the 8 digits the
+            # position form requires; a value already stored (shown again unchanged) never blocks the worker
+            if value and value != (stored or "").strip():
+                bad = forms.check_position({"nkpd": value})
+                if bad:
+                    errs[key] = bad["nkpd"]
+
         if new_title:
             # SQLite lower() knows only Latin letters, so compare in Python (Готвач = готвач)
             p = next((r for r in d.execute("SELECT id, title, nkpd, occupation_class, salary FROM position WHERE employer_id=?", (eid,))
                       if r["title"].casefold() == new_title.casefold()), None)
+            if not p or not (p["nkpd"] or "").strip():
+                nkpd_ok("position_new_nkpd", new_nkpd)
             if p:
                 out["position_id"] = p["id"]
                 if not errs:
@@ -1266,6 +1277,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 errs["position_id"] = "Длъжност: не е на избрания работодател"
             else:
                 out["position_id"] = p["id"]
+                nkpd_ok("position_nkpd", pos_nkpd, p["nkpd"])
                 if not errs:
                     fill = {}
                     if pos_nkpd and pos_nkpd != (p["nkpd"] or "").strip():
@@ -1280,6 +1292,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             if len(only) == 1:
                 p = only[0]
                 out["position_id"] = p["id"]
+                nkpd_ok("position_nkpd", pos_nkpd, p["nkpd"])
                 if not errs:
                     fill = {}
                     if pos_nkpd and pos_nkpd != (p["nkpd"] or "").strip():
@@ -1375,7 +1388,9 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                     new_addresses.append(a)
             try:
                 data = forms.parse_form(forms.EMPLOYER, request.form)
-                data["eik"] = re.sub(r"\s+", "", data["eik"])
+                bad, warnings = forms.check_employer(data, row)   # ЕИК / ЕГН check digits; spaces taken out
+                if bad:
+                    raise forms.FormError(bad)
                 if row:
                     _update("employer", eid, data)
                 else:
@@ -1388,6 +1403,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 flash("Работодателят е записан." + (f" Поправеният адрес е сменен и при {moved} "
                                                     f"{'работник' if moved == 1 else 'работници'}." if moved else ""),
                       "ok")
+                for w in warnings:
+                    flash(w, "warn")
                 return redirect(url_for("employer", eid=eid))
             except forms.FormError as exc:
                 errors, values = exc.errors, {**values, **request.form.to_dict()}
@@ -1651,6 +1668,9 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         if request.method == "POST":
             try:
                 data = forms.parse_form(forms.POSITION, request.form)
+                bad = forms.check_position(data, row)   # НКПД: 8 digits
+                if bad:
+                    raise forms.FormError(bad)
                 if row:
                     _update("position", pid, data)
                 else:

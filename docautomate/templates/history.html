@@ -21,7 +21,7 @@
     <td class="nowrap">{{ r.at[:16] }}</td><td>{{ r.username or '—' }}</td>
     <td>{{ {'create': 'добавяне', 'update': 'промяна', 'delete': 'изтриване'}.get(r.action, r.action) }}</td>
     <td>{{ entities.get(r.entity, r.entity) }}: {% if r.entity == 'candidate' and r.action != 'delete' %}<a href="{{ url_for('candidate', cid=r.entity_id) }}" data-help="record" title="Отваря работника">{{ r.label }}</a>{% elif r.entity == 'employer' and r.action != 'delete' %}<a href="{{ url_for('employer', eid=r.entity_id) }}" data-help="record" title="Отваря работодателя">{{ r.label }}</a>{% else %}{{ r.label }}{% endif %}</td>
-    <td>{{ labels.get(r.field, r.field) }}</td><td class="hist-val">{{ r.old_value|truncate(160) }}</td><td class="hist-val">{{ r.new_value|truncate(160) }}</td>
+    <td>{{ labels.get(r.entity ~ '.' ~ r.field) or labels.get(r.field, r.field) }}</td><td class="hist-val">{{ r.old_value|truncate(160) }}</td><td class="hist-val">{{ r.new_value|truncate(160) }}</td>
   </tr>
   {% endfor %}
   </tbody>

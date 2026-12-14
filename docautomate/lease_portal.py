@@ -299,18 +299,12 @@ def enter(token):
 
 
 def _ip() -> str:
-    """The visitor's address, for the journal and the per-address limits. A client's own Cf-Connecting-Ip is never
-    believed: behind the web server for a PORTAL_HOSTS address the right-most X-Forwarded-For (the one that server
-    appended) counts; Cf-Connecting-Ip only when the request came through the Cloudflare tunnel (Cf-Ray set)."""
+    """The visitor's address, for the journal and the per-address limits: portal.visitor_ip(), the one rule the
+    staff login limits use too (battery S1-05). Behind the web server for a PORTAL_HOSTS address only the
+    right-most X-Forwarded-For counts and a Cf-Connecting-Ip the browser sent is ignored; a Cf-Connecting-Ip is
+    taken only on a loopback connection from the tunnel or the gateway in front (proxy() drops the browser's copy)."""
     from . import portal
-    if portal.via_tunnel():
-        if (request.host or "").split(":")[0].lower() in portal.portal_hosts():
-            forwarded = [p.strip() for p in request.headers.get("X-Forwarded-For", "").split(",") if p.strip()]
-            if forwarded:
-                return forwarded[-1][:64]
-        elif request.headers.get("Cf-Ray") and request.headers.get("Cf-Connecting-Ip"):
-            return request.headers["Cf-Connecting-Ip"][:64]
-    return (request.remote_addr or "")[:64]
+    return portal.visitor_ip()[:64]
 
 
 def _mask(email: str) -> str:

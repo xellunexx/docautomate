@@ -98,9 +98,12 @@ def test_mail_schedule_and_send(client, app, monkeypatch):
     client.post("/settings/mail", data={"smtp_password": "", "smtp_host": "smtp.example.com"})
     assert mailer.settings(c)["smtp_password"] == "secret"  # empty keeps the stored password
     assert mailer.configured(c)
-    # Monday 30.11.2026 at 08:00 → daily + weekly; 1 December → daily + monthly
+    # Monday 30.11.2026 at 08:00 → daily + weekly (November's monthly report went out on the 1st);
+    # 1 December → daily + monthly, and the weekly one of 30.11 too while it is not sent (catch-up, battery D8-02)
+    c.execute("INSERT INTO mail_log (kind, period, recipients, ok, error) VALUES ('residence','2026-11','x',1,'')")
+    c.commit()
     assert [k for k, _ in mailer.due(c, datetime(2026, 11, 30, 8, 0))] == ["delays", "movement"]
-    assert [k for k, _ in mailer.due(c, datetime(2026, 12, 1, 9, 0))] == ["delays", "residence"]
+    assert [k for k, _ in mailer.due(c, datetime(2026, 12, 1, 9, 0))] == ["delays", "movement", "residence"]
 
     sent = []
 

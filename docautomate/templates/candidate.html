@@ -59,14 +59,15 @@
       <input id="f-position_new" name="position_new" value="{{ values.get('position_new') or '' }}" placeholder="име на новата длъжност" aria-label="Нова длъжност" data-help="position-new" title="Наименование на новата длъжност" {{ '' if values.get('position_new') else 'hidden' }}>
       <input id="f-position_new_nkpd" name="position_new_nkpd" value="{{ values.get('position_new_nkpd') or '' }}" placeholder="код по НКПД (8 цифри)" aria-label="Код по НКПД на новата длъжност" data-help="position-new-nkpd" title="Код по НКПД на новата длъжност (8 цифри). Влиза в Заявление и трудов договор" {{ '' if values.get('position_new') else 'hidden' }}>
       <input id="f-position_new_salary" name="position_new_salary" value="{{ values.get('position_new_salary') or '' }}" placeholder="заплата (по избор, напр. 700)" aria-label="Заплата на новата длъжност" data-help="position-new-salary" title="Основна месечна заплата за новата длъжност (по избор). Празно = минималната работна заплата" {{ '' if values.get('position_new') else 'hidden' }}>
+      {% if errors.get('position_new_nkpd') %}<p class="err">{{ errors.position_new_nkpd }}</p>{% endif %}
     </div>
     {% if errors.get('position_id') %}<p class="err">{{ errors.position_id }}</p>{% else %}<p class="help">Длъжностите на работодателя. Ако е само една, избира се сама.</p>{% endif %}
   </div>
   {% set sel_pos = positions|selectattr('id', 'equalto', values.get('position_id')|int)|first if values.get('position_id') else none %}
-  <div class="field">
+  <div class="field {{ 'has-error' if errors.get('position_nkpd') }}">
     <label for="f-position_nkpd">Код по НКПД</label>
     <input id="f-position_nkpd" name="position_nkpd" value="{{ values.get('position_nkpd') if values.get('position_nkpd') is not none else (sel_pos.nkpd if sel_pos else '') }}" placeholder="напр. 96220001" data-help="position-nkpd" title="Код по НКПД за избраната длъжност (8 цифри). Записва се в длъжността и се попълва автоматично за следващите работници">
-    <p class="help">Записва се веднъж за длъжността и излиза автоматично.</p>
+    {% if errors.get('position_nkpd') %}<p class="err">{{ errors.position_nkpd }}</p>{% else %}<p class="help">Записва се веднъж за длъжността и излиза автоматично.</p>{% endif %}
   </div>
   <div class="field">
     <label for="f-position_class">Клас професии</label>

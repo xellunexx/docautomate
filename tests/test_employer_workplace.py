@@ -124,7 +124,7 @@ def test_an_edited_employer_address_follows_into_the_workers_who_had_it(client, 
     from test_app import _employer, _id_from
     old, new = "гр. София, Обект А", "гр. София, Обект А, корпус „D“"
     eid = _id_from(client.post("/employers/new", data={**_employer("ОБЕКТИ ЕООД"), "addresses": [old, "Обект Б"]}))
-    other = _id_from(client.post("/employers/new", data={**_employer("ДРУГО ЕООД", eik="200000777"),
+    other = _id_from(client.post("/employers/new", data={**_employer("ДРУГО ЕООД", eik="200000778"),
                                                           "addresses": [old]}))
     uzb = _uzb_id(app)
 
@@ -186,9 +186,9 @@ def test_the_set_workplace_tool_gives_every_worker_of_one_employer_one_address(c
     from test_app import _employer, _id_from
     from docautomate import set_workplace
     target = 'гр. София (1113), р-н Изгрев, "Драган Цанков", 36'
-    eid = _id_from(client.post("/employers/new", data={**_employer("УРАН ЕООД", eik="208000001"),
+    eid = _id_from(client.post("/employers/new", data={**_employer("УРАН ЕООД", eik="208000004"),
                                                         "addresses": ["Склад, корпус „D“"]}))
-    other = _id_from(client.post("/employers/new", data={**_employer("ДРУГО ЕООД", eik="208000002"),
+    other = _id_from(client.post("/employers/new", data={**_employer("ДРУГО ЕООД", eik="208000011"),
                                                           "addresses": ["Склад"]}))
     uzb = _uzb_id(app)
     ids = []
@@ -200,7 +200,7 @@ def test_the_set_workplace_tool_gives_every_worker_of_one_employer_one_address(c
     conn.execute("UPDATE candidate SET workplace_address='Склад' WHERE id=?", (ids[1],))   # a stale copy
     conn.commit()
     db = app.config["DATABASE"]
-    args = ["--database", str(db), "--eik", "208000001", "--address", target]
+    args = ["--database", str(db), "--eik", "208000004", "--address", target]
 
     assert set_workplace.main([*args, "--dry-run"]) == 0
     assert [_addr(app, i) for i in ids] == ["Склад, корпус „D“", "Склад", "Склад"], "dry run writes nothing"

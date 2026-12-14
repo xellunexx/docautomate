@@ -1,8 +1,9 @@
 """E-mail reports to the super users (задание 07, 09): daily delays, Monday movement, residence on the 1st.
 
 Nothing is sent until a mailbox is set in Настройки → Имейл рапорти. The send time is local time of this
-computer (the office PC runs on Bulgarian time). Each report is sent once per day/week/month; the log
-keeps what was sent and any error.
+computer (the office PC runs on Bulgarian time). Each report is sent once per day/week/month; a weekly or
+monthly one missed on its day goes out at the next run in its week/month. The log keeps what was sent and any
+error.
 """
 from __future__ import annotations
 
@@ -203,7 +204,10 @@ def deliver(conn, to: list[str], subject: str, html: str, kind: str, period: str
 
 
 def due(conn, now: datetime) -> list[tuple[str, str]]:
-    """Reports whose time has come and that were not sent successfully for their period yet."""
+    """Reports whose time has come and that were not sent successfully for their period yet. Nothing goes out
+    before the send hour of the day. The weekly report is due from Monday's send hour to the end of its week, the
+    monthly one from the 1st's send hour to the end of its month: one missed on its day (program not running, mail
+    server down all day) goes out at the next run in its period, once (battery D8-02)."""
     try:
         hour = int(settings(conn).get("send_hour") or 8)
     except ValueError:
@@ -212,11 +216,9 @@ def due(conn, now: datetime) -> list[tuple[str, str]]:
         hour = 8   # an impossible hour would mean „never“
     if now.hour < hour:
         return []
-    todo = [("delays", now.strftime("%Y-%m-%d"))]
-    if now.weekday() == 0:
-        todo.append(("movement", now.strftime("%G-W%V")))
-    if now.day == 1:
-        todo.append(("residence", now.strftime("%Y-%m")))
+    # past the send hour, so the week's Monday and the month's 1st (at that hour) have come: each is due until sent
+    todo = [("delays", now.strftime("%Y-%m-%d")), ("movement", now.strftime("%G-W%V")),
+            ("residence", now.strftime("%Y-%m"))]
     return [(k, p) for k, p in todo
             if not conn.execute("SELECT 1 FROM mail_log WHERE kind=? AND period=? AND ok=1", (k, p)).fetchone()]
 

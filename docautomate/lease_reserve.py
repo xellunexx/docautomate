@@ -75,7 +75,8 @@ def check_period(st: lease_workers.WorkerState, start: date, end: date) -> str:
     """Why this worker cannot be reserved for [start, end], or ''."""
     status = st.status
     if not status.reservable:
-        if status.key == "reserved":
+        # the reason comes from the state, not from the label: a working worker may be held as well (S6-07)
+        if status.held:
             return "вече е резервиран от друг работодател"
         if status.key == "working":
             return "е на работа без крайна дата"

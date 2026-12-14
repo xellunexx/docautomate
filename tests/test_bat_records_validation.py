@@ -38,7 +38,7 @@ def _any_employer(client, app):
     c.close()
     if row:
         return str(row[0])
-    return str(_id_from(client.post("/employers/new", data=_employer("ПЪРВИ ЕООД", eik="200000500"))))
+    return str(_id_from(client.post("/employers/new", data=_employer("ПЪРВИ ЕООД", eik="200000504"))))
 
 
 def _worker(client, app, follow_redirects=False, **extra):
@@ -122,7 +122,7 @@ def test_name_script_and_gender_problems_are_shown_after_saving(client, app):
 
 
 def _case_setup(client, app):
-    eid = _id_from(client.post("/employers/new", data=_employer("ВИКТОРИ ЕООД", eik="200000501")))
+    eid = _id_from(client.post("/employers/new", data=_employer("ВИКТОРИ ЕООД", eik="200000511")))
     pid = _id_from(client.post(f"/employers/{eid}/positions/new", data={"title": "Работник кухня", "nkpd": "94120001"}))
     cid = _id_from(_worker(client, app, employer_id=str(eid), position_id=str(pid)))
     c = _db(app)
@@ -225,7 +225,7 @@ def test_sm_stage_is_checked_on_type_change_and_set_status_and_every_change_is_a
 
 def test_saving_a_case_warns_when_the_profile_says_another_employer_or_visa_or_term(client, app):
     eid, pid, cid, ct = _case_setup(client, app)
-    other = _id_from(client.post("/employers/new", data=_employer("ДРУГ ЕООД", eik="200000502")))
+    other = _id_from(client.post("/employers/new", data=_employer("ДРУГ ЕООД", eik="200000529")))
     c = _db(app)
     c.execute("UPDATE candidate SET visa_type='3 месеца' WHERE id=?", (cid,))
     c.commit()
