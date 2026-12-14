@@ -51,8 +51,16 @@ def _opt(value, name):
 
 
 def round_money(value: Decimal, step: Decimal = CENT) -> Decimal:
-    """Half up to the step (0.01 by default): 2.345 -> 2.35, -2.345 -> -2.35."""
-    return (value / step).quantize(Decimal("1"), rounding=ROUND_HALF_UP) * step
+    """Half up to the step (0.01 by default): 2.345 -> 2.35, -2.345 -> -2.35.
+
+    An amount too large to hold in cents (Decimal's 28 digits) or a step of 0 is a CalcError, the same refusal as
+    every other wrong input, so a page shows it instead of failing (battery S3-03)."""
+    if not step or step <= 0:
+        raise CalcError("Закръгляне: стъпката трябва да е над 0")
+    try:
+        return (value / step).quantize(Decimal("1"), rounding=ROUND_HALF_UP) * step
+    except InvalidOperation as exc:
+        raise CalcError(f"Сумата {value} е твърде голяма за изчисление – проверете ставките и сумите") from exc
 
 
 # ---------------------------------------------------------------- settings
@@ -263,6 +271,9 @@ class Invoice:
 def invoice(lines: Iterable[InvoiceLineIn], vat_rate, rounding: Decimal = CENT) -> Invoice:
     """Each line = round(hours × rate); net = sum of lines; VAT = round(net × VAT rate); gross = net + VAT."""
     vat_rate = dec(vat_rate, "ДДС")
+    rounding = dec(rounding, "закръгляне")
+    if rounding <= 0:
+        raise CalcError("Закръгляне: стъпката трябва да е над 0")
     if not (ZERO <= vat_rate < 1):
         raise CalcError(f"ДДС: ставката е дроб от 0 до 1 (напр. 0,20), а е {vat_rate}")
     out, fallbacks = [], []

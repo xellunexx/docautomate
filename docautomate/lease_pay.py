@@ -8,7 +8,6 @@ month (`lease_ops.month_accepted`) and the hours have not changed since the pro 
 from __future__ import annotations
 
 import csv
-import functools
 import io
 from datetime import date, timedelta
 from decimal import Decimal
@@ -149,19 +148,30 @@ def _export_rows(conn, pr: dict):
     return out
 
 
+FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+
+
+def text_cell(v):
+    """A text cell as text, never as a formula (battery S3-04, D2-05): a worker's name such as '=HYPERLINK(...)'
+    would otherwise run in the accountant's spreadsheet. A leading apostrophe makes Excel show it as typed."""
+    if isinstance(v, str) and v.startswith(FORMULA_START):
+        return "'" + v
+    return v
+
+
 def payroll_csv(conn, pr: dict) -> bytes:
     """Semicolon-separated, decimal comma, UTF-8 with BOM (opens in Bulgarian Excel as columns)."""
     buf = io.StringIO()
     w = csv.writer(buf, delimiter=";", lineterminator="\r\n")
     for row in _export_rows(conn, pr):
-        w.writerow([str(v).replace(".", ",") if isinstance(v, Decimal) else v for v in row])
+        w.writerow([str(v).replace(".", ",") if isinstance(v, Decimal) else text_cell(v) for v in row])
     return ("\ufeff" + buf.getvalue()).encode("utf-8")
 
 
 def payroll_xlsx(conn, pr: dict) -> bytes:
     import xlsxwriter
     buf = io.BytesIO()
-    wb = xlsxwriter.Workbook(buf, {"in_memory": True})
+    wb = xlsxwriter.Workbook(buf, {"in_memory": True, "strings_to_formulas": False})   # text stays text (D2-05)
     ws = wb.add_worksheet("Ведомост")
     bold = wb.add_format({"bold": True, "bg_color": "#EEEEEE", "border": 1})
     num = wb.add_format({"num_format": "#,##0.00"})
@@ -171,6 +181,8 @@ def payroll_xlsx(conn, pr: dict) -> bytes:
                 ws.write(r, c, v, bold)
             elif isinstance(v, Decimal):
                 ws.write_number(r, c, float(v), num)   # display copy for the accountant; the program keeps Decimal
+            elif isinstance(v, str):
+                ws.write_string(r, c, v)
             else:
                 ws.write(r, c, v)
     ws.set_column(0, 0, 8)
@@ -237,22 +249,7 @@ def _store_invoice(conn, iid: int, inv, aids, types=None) -> bool:
     return True
 
 
-def _one_writer(step):
-    """Review #5: the step reads, checks and writes as one writer (BEGIN IMMEDIATE, lease_reserve.begin). Refused
-    (an error text) or failed: its transaction is rolled back here, so nothing half-done stays and the database is
-    never left locked. Done: the caller commits."""
-    @functools.wraps(step)
-    def run(conn, *args, **kwargs):
-        lease_reserve.begin(conn)
-        try:
-            out = step(conn, *args, **kwargs)
-        except Exception:
-            conn.rollback()
-            raise
-        if (out[1] if isinstance(out, tuple) else out):
-            conn.rollback()
-        return out
-    return run
+_one_writer = lease_reserve.one_writer   # review #5: read, check and write as one writer (BEGIN IMMEDIATE)
 
 
 @_one_writer
@@ -355,10 +352,14 @@ def approve(conn, iid: int, today: date) -> str:
     if not lease_ops.month_accepted(conn, row["employer_id"], row["period"], today):
         return "Работодателят още не е потвърдил часовете за месеца"
     lines, aids, problems = invoice_input(conn, row["employer_id"], row["period"], today)
-    stored = [(r["worker"], r["hour_type"], Decimal(r["hours"]), Decimal(r["rate"])) for r in conn.execute(
-        "SELECT * FROM a3_invoice_line WHERE invoice_id=? ORDER BY id", (iid,))]
-    now = lease_calc.invoice(lines, Decimal(row["vat_rate"])) if lines and not problems else None
-    fresh = [(ln.worker, ln.hour_type, ln.hours, ln.rate) for ln in now.lines] if now else []
+    # battery S3-08: the assignment is part of the fingerprint (two workers may share a display name)
+    stored = [(r["assignment_id"], r["worker"], r["hour_type"], Decimal(r["hours"]), Decimal(r["rate"]))
+              for r in conn.execute("SELECT * FROM a3_invoice_line WHERE invoice_id=? ORDER BY id", (iid,))]
+    try:
+        now = lease_calc.invoice(lines, Decimal(row["vat_rate"])) if lines and not problems else None
+    except lease_calc.CalcError as exc:
+        return str(exc)
+    fresh = [(aid, ln.worker, ln.hour_type, ln.hours, ln.rate) for ln, aid in zip(now.lines, aids)] if now else []
     if fresh != stored:
         return "Часовете или ставките са сменени след проформата – направете проформата отново"
     if conn.execute("UPDATE a3_invoice SET status='approved', approved_at=datetime('now','localtime'), approved_by=?"
@@ -388,8 +389,9 @@ def _freeze_hours(conn, iid: int, ym: str, aids: list, today: date) -> None:
 def due_default(conn, row, issue: date) -> date | None:
     r = conn.execute("SELECT c.payment_term_days FROM a3_contract c WHERE c.employer_id=? AND c.status='signed'"
                      " ORDER BY c.id DESC", (row["employer_id"],)).fetchone()
-    if r and str(r[0] or "").isdigit():
-        return issue + timedelta(days=int(r[0]))
+    days = lease_db.parse_int(r[0] if r else None, 4)
+    if days is not None:
+        return issue + timedelta(days=days)
     return None
 
 
@@ -413,6 +415,8 @@ def record_tax_invoice(conn, iid: int, number: str, issue: date | None, due: dat
     due = due or due_default(conn, row, issue)
     if due is None:
         return "Падеж: дд.мм.гггг (в договора няма срок на плащане)"
+    if due < issue:
+        return f"Падежът ({lease_status.bg(due)}) е преди датата на издаване ({lease_status.bg(issue)})"
     if conn.execute("SELECT 1 FROM a3_invoice WHERE number=? AND id<>?", (number, iid)).fetchone():
         return f"Фактура № {number} вече е записана"
     if conn.execute("UPDATE a3_invoice SET status='issued', number=?, issue_date=?, due_date=?,"
@@ -424,9 +428,11 @@ def record_tax_invoice(conn, iid: int, number: str, issue: date | None, due: dat
     return ""
 
 
+@_one_writer
 def add_payment(conn, iid: int, paid_on: date | None, amount_text: str, note: str) -> str:
     """A payment on an issued invoice, or (2026-12-05) on an approved pro forma paid before the invoice is issued; the
-    payments stay with the row when the invoice is issued."""
+    payments stay with the row when the invoice is issued. One writer (battery S3-01): the sum paid so far is read
+    under the write lock, so two payments at the same moment cannot both pass the „not over what is left“ check."""
     from . import auth
     row = invoice_row(conn, iid)
     if row is None or row["status"] not in ("approved", "issued"):
@@ -434,11 +440,11 @@ def add_payment(conn, iid: int, paid_on: date | None, amount_text: str, note: st
     if paid_on is None:
         return "Дата на плащане: дд.мм.гггг"
     try:
-        amount = lease_db.money(amount_text)
+        amount = lease_db.parse_money(amount_text, places=2)   # cents at most, no '1E+1' (battery S3-06)
     except ValueError:
         amount = None
     if amount is None or amount <= 0:
-        return "Сума: положително число, напр. 7038,00"
+        return "Сума: положително число с най-много 2 знака след запетаята, напр. 7038,00"
     paid = sum((lease_db.money(x[0]) or 0 for x in conn.execute(
         "SELECT amount FROM a3_payment WHERE invoice_id=?", (iid,)).fetchall()), lease_db.money("0"))
     remaining = lease_db.money(row["gross"]) - paid

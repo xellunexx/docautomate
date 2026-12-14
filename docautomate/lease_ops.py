@@ -152,7 +152,7 @@ def update_terms(conn, aid: int, values: dict, today: date) -> str:
         return "няма такова назначение"
     for k in ("pay_rate", "bill_rate"):
         try:
-            v = lease_db.money(values.get(k))
+            v = lease_db.parse_money(values.get(k))      # plain, bounded (battery S3-03)
         except ValueError:
             return "Ставка: очаква се число, напр. 10,50"
         if v is not None and v <= 0:
@@ -178,8 +178,16 @@ def update_terms(conn, aid: int, values: dict, today: date) -> str:
     return ""
 
 
+@lease_reserve.one_writer
 def extend(conn, aid: int, new_end: date, today: date, note: str = "", who=None) -> str:
-    """New end date, no re-entry (spec 5.1). Refused when it would overlap another assignment of the worker."""
+    """New end date, no re-entry (spec 5.1). Refused when it would overlap another assignment of the worker or a
+    reservation still waiting for confirmation. One writer (battery S4-01): the overlap is read under the write lock,
+    as a reservation's confirmation does, so the two cannot both pass at the same moment. The caller commits."""
+    return _extend(conn, aid, new_end, today, note, who)
+
+
+def _extend(conn, aid: int, new_end: date, today: date, note: str = "", who=None) -> str:
+    """extend's check and write; the caller holds the write lock."""
     a = assignment(conn, aid, today)
     if a is None:
         return "няма такова назначение"
@@ -192,6 +200,9 @@ def extend(conn, aid: int, new_end: date, today: date, note: str = "", who=None)
     clash = lease_reserve.overlapping(conn, a["candidate_id"], a["start"], new_end, exclude_id=aid)
     if clash:
         return lease_reserve.overlap_text(clash)
+    held = lease_reserve.pending_reservation(conn, a["candidate_id"], a["start"] or today, new_end, today)
+    if held is not None:                       # battery S4-06: never take a worker an employer is still holding
+        return lease_reserve.reservation_text(held)
     conn.execute("UPDATE a2_assignment SET end_date=?, updated_at=datetime('now','localtime') WHERE id=?",
                  (new_end.isoformat(), aid))
     lease_db.journal(conn, "update", "a2_assignment", aid, label(a), "крайна дата (удължаване)",
@@ -219,7 +230,10 @@ def terminate(conn, aid: int, on: date, reason: str, today: date) -> str:
 
 # ---------------------------------------------------------------- extension requests (portal „Удължи“)
 
+@lease_reserve.one_writer
 def request_extension(conn, aid: int, client_id: int, new_end: date, note: str, today: date, who: str) -> str:
+    """The employer's „Удължи“. One writer (battery S1-03, S4-03, S10-08): the „one pending request per assignment“
+    check and the insert run under the write lock, so a double submit leaves one request. The caller commits."""
     a = assignment(conn, aid, today, client_id=client_id)
     if a is None or not a["leasing"]:
         return "няма такова назначение"
@@ -236,7 +250,11 @@ def request_extension(conn, aid: int, client_id: int, new_end: date, note: str, 
     return ""
 
 
+@lease_reserve.one_writer
 def decide_extension(conn, xid: int, approve: bool, note: str, today: date) -> str:
+    """Staff approve (the end date moves) or refuse a request. One writer (battery S4-02): the request is read under
+    the write lock and decided only while still pending, so an approval and a refusal at the same moment cannot both
+    be recorded. The caller commits."""
     from . import auth
     x = conn.execute("SELECT * FROM a3_extension WHERE id=?", (xid,)).fetchone()
     if x is None:
@@ -244,13 +262,15 @@ def decide_extension(conn, xid: int, approve: bool, note: str, today: date) -> s
     if x["status"] != "pending":
         return "заявката вече е решена"
     if approve:
-        err = extend(conn, x["assignment_id"], lease_status.d(x["new_end"]), today, note or "заявка от работодателя")
+        err = _extend(conn, x["assignment_id"], lease_status.d(x["new_end"]), today, note or "заявка от работодателя")
         if err:
             return err
     elif not note.strip():
         return "Причина за отказа: задължително"
-    conn.execute("UPDATE a3_extension SET status=?, decided_at=datetime('now','localtime'), decided_by=?,"
-                 " decision_note=? WHERE id=?", ("approved" if approve else "refused", auth.username(), note.strip(), xid))
+    if conn.execute("UPDATE a3_extension SET status=?, decided_at=datetime('now','localtime'), decided_by=?,"
+                    " decision_note=? WHERE id=? AND status='pending'",
+                    ("approved" if approve else "refused", auth.username(), note.strip(), xid)).rowcount != 1:
+        return "заявката вече е решена"
     lease_db.journal(conn, "update", "a3_extension", xid, f"заявка за удължаване {xid}", "status", "Чака решение",
                      ("Одобрено" if approve else "Отказано") + (f": {note.strip()}" if note.strip() else ""))
     return ""
@@ -337,8 +357,10 @@ def invoiced_month(conn, client_id: int, day: date) -> bool:
                         (client_id, day.strftime("%Y-%m"))).fetchone() is not None
 
 
-def check_hours(conn, a: dict, cells: dict, *, staff: bool, reason: str, admin: bool = False) -> list[str]:
+def check_hours(conn, a: dict, cells: dict, *, staff: bool, reason: str, admin: bool = False,
+                today: date | None = None) -> list[str]:
     """Why these cells {(day, type): Decimal|None} cannot be written to assignment a, or []."""
+    today = today or date.today()
     types = {t["key"] for t in lease_db.hour_types(conn)}
     errors, per_day = [], {}
     current = hours_of(conn, [a["id"]], min(d for d, _ in cells), max(d for d, _ in cells)) if cells else {}
@@ -350,6 +372,10 @@ def check_hours(conn, a: dict, cells: dict, *, staff: bool, reason: str, admin: 
         changed = (old or Decimal(0)) != (h or Decimal(0))
         if h and ((a["start"] and day < a["start"]) or (a["eff_end"] and day > a["eff_end"])):
             errors.append(f"{lease_status.bg(day)} е извън назначението")
+            continue
+        if h and changed and not staff and day > today:
+            # battery S1-04: the employer records work done, never days that have not come yet
+            errors.append(f"{lease_status.bg(day)}: денят още не е дошъл – часове се въвеждат за отработени дни")
             continue
         per_day[day] = per_day.get(day, Decimal(0)) + (h or Decimal(0))
         if changed and a["client_employer_id"] and invoiced_month(conn, a["client_employer_id"], day):
@@ -555,6 +581,9 @@ def dispute_period(conn, client_id: int, kind: str, start: date, note: str, who:
     r = _period_row(conn, client_id, kind, s)
     if r["status"] == "confirmed":
         return "часовете вече са потвърдени – обадете ни се"
+    if r["status"] == "disputed" and (r["dispute_note"] or "") == note.strip()[:2000]:
+        # battery S10-07: a repeated submit of the same dispute changes nothing and sends no second mail
+        return "това несъответствие вече е изпратено – ще се свържем с вас"
     conn.execute("UPDATE a3_hours_period SET status='disputed', dispute_note=?, disputed_at=datetime('now','localtime')"
                  " WHERE id=?", (note.strip()[:2000], r["id"]))
     lease_db.journal(conn, "update", "a3_hours_period", r["id"], _period_label(kind, s, e), "status",
@@ -604,8 +633,8 @@ def excel_template(conn, client_id: int, ym: str, today: date) -> bytes:
     for a in rows_a:
         for day in days(max(first, a["start"]), min(last, a["eff_end"] or last)):
             ws.write_number(r, 0, a["id"])
-            ws.write(r, 1, a["name"])
-            ws.write(r, 2, a["position_title"] or "")
+            ws.write_string(r, 1, a["name"] or "")                # text, never a formula (battery D2-05)
+            ws.write_string(r, 2, a["position_title"] or "")
             ws.write_datetime(r, 3, datetime(day.year, day.month, day.day), datef)
             for c, t in enumerate(types, start=4):
                 h = have.get((a["id"], day.isoformat(), t["key"]))

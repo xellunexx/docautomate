@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
@@ -97,7 +98,8 @@ CREATE TABLE IF NOT EXISTS a3_link_worker (
 -- draft and up to its end date, shows only the worker cards and cannot reserve. A link without a row is a full link.
 CREATE TABLE IF NOT EXISTS a3_link_preview (
     link_id INTEGER PRIMARY KEY REFERENCES a3_link(id) ON DELETE CASCADE,
-    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    closed_at TEXT                              -- stopped because its contract left the draft: never resumed
 );
 
 -- a3: a browser that opened a link. Only the SHA-256 of the cookie value is kept.
@@ -459,6 +461,9 @@ def enabled() -> bool:
 
 def init(conn) -> None:
     conn.executescript(SCHEMA)
+    # columns added after the table first shipped (CREATE TABLE IF NOT EXISTS leaves an existing table as it was)
+    if "closed_at" not in {r[1] for r in conn.execute("PRAGMA table_info(a3_link_preview)")}:
+        conn.execute("ALTER TABLE a3_link_preview ADD COLUMN closed_at TEXT")
 
 
 # ---------------------------------------------------------------- settings
@@ -493,7 +498,16 @@ def contract_rates(conn, contract_id) -> dict:
 # review #9: the portal's security settings stay inside these (lowest, highest): 0 attempts would lock every
 # employer out, 1000 would remove the guess limit
 SETTING_BOUNDS = {"code_minutes": (5, 60), "code_attempts": (3, 10), "codes_per_hour": (1, 20), "device_days": (1, 180),
-                  "preview_days": (1, 90), "preview_max_days": (1, 90)}
+                  "preview_days": (1, 90), "preview_max_days": (1, 90),
+                  # battery S4-04: a hold of 10^8 working days overflowed the date (HTTP 500 on every reservation)
+                  "hold_working_days": (0, 30), "notice_days": (0, 365)}
+
+
+def parse_int(raw, digits: int = 9) -> int | None:
+    """A whole number typed in a form: ASCII digits only, at most `digits` of them; anything else None.
+    (str.isdigit() also accepts '²' or Arabic-Indic digits, which int() then refuses or SQLite cannot hold.)"""
+    s = str(raw if raw is not None else "").strip()
+    return int(s) if re.fullmatch(r"[0-9]{1,%d}" % digits, s) else None
 
 
 def int_setting(conn, key: str) -> int:
@@ -573,6 +587,31 @@ def money(value) -> Decimal | None:
     return d
 
 
+MONEY_MAX = Decimal("1000000")                 # one amount or rate typed in a form; far above any real one
+_PLAIN_NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)")
+
+
+def parse_money(value, *, places: int | None = None, maximum: Decimal = MONEY_MAX) -> Decimal | None:
+    """An amount or rate typed in a form (battery S3-03, S3-06): plain decimal only (comma or point, ASCII digits,
+    no exponent such as '1E+1'), at most `maximum` in size and, when `places` is given, at most that many decimals.
+    None when empty; ValueError with the reason otherwise. `money` stays the reader of stored values."""
+    if value is None:
+        return None
+    if isinstance(value, float):
+        raise TypeError("money: float is not allowed")
+    s = str(value).strip().replace(" ", "").replace(",", ".")
+    if not s:
+        return None
+    if not _PLAIN_NUMBER.fullmatch(s):
+        raise ValueError(f"невалидна сума: {value!r}")
+    d = Decimal(s)
+    if abs(d) > maximum:
+        raise ValueError(f"сумата е над {fmt_eur(maximum)}")
+    if places is not None and d != d.quantize(Decimal(1).scaleb(-places)):
+        raise ValueError(f"най-много {places} знака след десетичната запетая")
+    return d
+
+
 def fmt_eur(value) -> str:
     """Decimal -> „1 234,50“ (Bulgarian grouping and decimal comma)."""
     if value in (None, ""):
@@ -580,7 +619,10 @@ def fmt_eur(value) -> str:
     d = value if isinstance(value, Decimal) else money(value)
     if d is None:
         return ""
-    q = d.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)   # review #8: as every stored amount is rounded
+    try:
+        q = d.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)   # review #8: as every stored amount is rounded
+    except InvalidOperation:                   # battery S3-03: too many digits to show in cents – shown as stored
+        return str(d)
     sign = "-" if q < 0 else ""
     whole, frac = f"{abs(q):.2f}".split(".")
     groups = []
