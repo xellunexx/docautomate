@@ -1,5 +1,5 @@
 """Docautomate: fills Word templates with candidate/employer data and produces PDFs."""
-import os as _os
+import os
 import time as _time
 
 __version__ = "0.1.0"
@@ -11,7 +11,7 @@ __version__ = "0.1.0"
 BG_TZ = "Europe/Sofia"
 
 
-def use_bulgarian_time(environ=_os.environ, tzset=getattr(_time, "tzset", None)) -> bool:
+def use_bulgarian_time(environ=os.environ, tzset=getattr(_time, "tzset", None)) -> bool:
     """Set TZ to Bulgarian time when it is unset and the platform can apply it at once (Windows has no tzset and
     keeps its own clock settings). Returns True when it set the zone."""
     if environ.get("TZ") or tzset is None:

@@ -14,22 +14,72 @@ os.environ.setdefault("DOCAUTOMATE_FAST_DB", "1")
 if os.environ.get("DOCAUTOMATE_TEST_ALLOW_COM") != "1":
     os.environ["DOCAUTOMATE_NO_PDF_COM"] = "1"
 
-# What the shell may carry never reaches a test (battery KIT-R1, X4): the server units set DOCAUTOMATE_NO_AIRTABLE=1
-# and the instance switches (DOCAUTOMATE_PORTAL_KEY, DOCAUTOMATE_LEASING, STAFCONSULT_URL, PORTAL_HOSTS, SYNCHRO_URL);
-# an operator may have exported a real AIRTABLE_TOKEN or ANTHROPIC_API_KEY. Every test starts from the main instance
-# with no token and no key; a test that needs one of them sets its own with monkeypatch. They are taken out of the
-# process once here (so session fixtures such as the seeded data_dir are built clean too) and again before every
-# test (so a value one test leaked into os.environ is gone for the next).
-_INHERITED_ENV = ("DOCAUTOMATE_NO_AIRTABLE", "AIRTABLE_TOKEN", "ANTHROPIC_API_KEY",
-                  "DOCAUTOMATE_PORTAL_KEY", "DOCAUTOMATE_LEASING", "STAFCONSULT_URL", "PORTAL_HOSTS", "SYNCHRO_URL")
-for _name in _INHERITED_ENV:
-    os.environ.pop(_name, None)
+# What the shell may carry never reaches a test (battery KIT-R1, X4; battery 3 KIT-PDF-1/2): the server units set
+# instance switches (DOCAUTOMATE_PORTAL_KEY, _LEASING, _SESSION_COOKIE, _APP_NAME, _NO_AIRTABLE, ...), the mailbox
+# login (DOCAUTOMATE_SMTP_*, _MAIL_*), STAFCONSULT_*, PORTAL_HOSTS and SYNCHRO_URL; an operator may have exported a
+# real AIRTABLE_* token or ANTHROPIC_* key. The scrub is a rule, not a list of names: every DOCAUTOMATE_* variable
+# goes except the test-kit switches in _KEPT_ENV, and so does every variable of the families in _SCRUBBED_PREFIXES
+# and _SCRUBBED_NAMES. A switch added later inside these families (a new DOCAUTOMATE_* say) is covered without touching
+# this file; one outside them (a bare SMTP_PASSWORD, a GMAIL_*) is not, and tests/test_bat3_kit.py
+# (test_every_env_variable_the_program_reads_is_scrubbed) fails until a family here covers it: it parses
+# docautomate/ and checks every name read through os.environ or os.getenv (an alias, an in-test, a split line
+# included) against _scrubbed below, apart from the OS variables it lists by name (OS_NAMES). Every test starts
+# from the main instance with no token, no key and no mailbox; a test that needs one sets its own with monkeypatch.
+# The scrub runs once here (so session fixtures such as the seeded data_dir are built clean too) and again before
+# every test (so a value one test leaked into os.environ is gone for the next).
+_KEPT_ENV = frozenset({
+    "DOCAUTOMATE_FAST_DB", "DOCAUTOMATE_NO_PDF_COM", "DOCAUTOMATE_TEST_ALLOW_COM", "DOCAUTOMATE_SOFFICE",
+    # inputs of the release check in tests/test_templates.py (README): they change what the suite checks, never how
+    # the program behaves
+    "DOCAUTOMATE_PII_FILE", "DOCAUTOMATE_RELEASE",
+})
+_SCRUBBED_PREFIXES = ("DOCAUTOMATE_", "AIRTABLE_", "ANTHROPIC_", "STAFCONSULT_")
+_SCRUBBED_NAMES = frozenset({"PORTAL_HOSTS", "SYNCHRO_URL"})
+
+
+def _scrubbed(name: str) -> bool:
+    name = name.upper()
+    if name in _KEPT_ENV:
+        return False
+    return name in _SCRUBBED_NAMES or name.startswith(_SCRUBBED_PREFIXES)
+
+
+def _scrub_env() -> None:
+    for name in [k for k in os.environ if _scrubbed(k)]:
+        os.environ.pop(name, None)
+
+
+_scrub_env()
 
 
 @pytest.fixture(autouse=True)
-def _no_inherited_env(monkeypatch):
-    for name in _INHERITED_ENV:
-        monkeypatch.delenv(name, raising=False)
+def _no_inherited_env():
+    _scrub_env()
+
+
+@pytest.fixture(autouse=True)
+def _no_real_smtp(request, monkeypatch):
+    """No test opens a mail connection (with a mailbox login from the shell it would send real mail): smtplib.SMTP
+    and SMTP_SSL refuse, and a test that tried one fails even when the program swallowed the refusal. A test that
+    checks sending installs its own fake (monkeypatch.setattr(mailer.smtplib, "SMTP_SSL", Fake)); one that needs
+    the real classes opts in with @pytest.mark.allow_smtp. The fixture's value is the list of refused attempts (a
+    test of the guard itself empties it after checking)."""
+    if request.node.get_closest_marker("allow_smtp"):
+        yield []
+        return
+    import smtplib
+    tried = []
+
+    def _refuse(*a, **kw):
+        tried.append(a[:2])
+        raise RuntimeError("tests never open a real SMTP connection; install a fake smtplib.SMTP/SMTP_SSL or "
+                           "mark the test allow_smtp")
+
+    monkeypatch.setattr(smtplib, "SMTP", _refuse)
+    monkeypatch.setattr(smtplib, "SMTP_SSL", _refuse)
+    yield tried
+    if tried:
+        pytest.fail(f"the test tried to open a real SMTP connection: {tried}", pytrace=False)
 
 
 @pytest.fixture(autouse=True)
@@ -56,6 +106,8 @@ def pytest_configure(config):
                                        "production SQLite journal (no Test Turbo shortcuts)")
     config.addinivalue_line("markers", "allow_anthropic_client: the test may build a real anthropic.Anthropic "
                                        "client (all others get one that raises)")
+    config.addinivalue_line("markers", "allow_smtp: the test may use the real smtplib.SMTP / SMTP_SSL classes "
+                                       "(all others get ones that refuse)")
 
 
 @pytest.fixture(autouse=True)
