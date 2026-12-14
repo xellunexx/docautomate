@@ -31,7 +31,7 @@ def test_only_lease_source_reads_the_worker_tables_and_no_leasing_module_writes_
 def test_a_new_worker_in_the_base_appears_in_leasing_at_once(lapp, staff):  # noqa: F811
     seed(lapp)
     conn = db(lapp)
-    cid = conn.execute("INSERT INTO candidate (name_lat, name_cyr, status) VALUES ('Dipak Gurung', 'Дипак Гурунг', 'Нов')").lastrowid
+    cid = conn.execute("INSERT INTO candidate (name_lat, name_cyr, status) VALUES ('Dipak Gurung', 'Дипак Гурунг', 'Изпратен легализация')").lastrowid
     conn.commit()
     conn.close()
     page = staff.get("/leasing/workers").get_data(as_text=True)

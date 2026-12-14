@@ -16,8 +16,8 @@ from urllib.parse import quote
 from flask import (Blueprint, abort, current_app, flash, g, redirect, render_template, request, send_from_directory,
                    url_for)
 
-from . import (auth, lease_calc, lease_db, lease_notify, lease_ops, lease_pay, lease_portal, lease_reserve,
-               lease_source, lease_status, lease_workers)
+from . import (auth, lease_calc, lease_db, lease_intake, lease_notify, lease_ops, lease_pay, lease_portal,
+               lease_reserve, lease_source, lease_status, lease_video, lease_workers)
 from .db import get_db
 from .grammar import parse_date
 
@@ -618,9 +618,11 @@ def worker(cid):
         new["hidden"] = 1 if f.get("hidden") else 0
         new["inactive"] = 1 if f.get("inactive") else 0
         new["inactive_reason"] = f.get("inactive_reason", "").strip()
+        new["video_url"] = f.get("video_url", "").strip()
         if new["video_url"] and not new["video_url"].startswith("https://"):
             errors.append("Видео представяне: адресът трябва да започва с https://")
         photo, cv = request.files.get("photo"), request.files.get("cv")
+        video_up, inv_up = request.files.get("video_file"), request.files.get("invitation_file")
         stored = {}
         if photo and photo.filename:
             try:
@@ -632,10 +634,30 @@ def worker(cid):
                 stored["cv_file"] = _store_pdf(cid, cv)
             except ValueError as exc:
                 errors.append(str(exc))
+        if video_up and video_up.filename:
+            try:
+                stored["video_file"] = lease_video.store_video(files_dir(), cid, video_up.read(), video_up.filename)
+                stored["media_consent_at"] = p.get("media_consent_at") or date.today().isoformat()
+            except ValueError as exc:
+                errors.append(str(exc))
+        if inv_up and inv_up.filename:
+            try:
+                stored["invitation_file"] = lease_video.store_invitation(files_dir(), cid, inv_up.read())
+            except ValueError as exc:
+                errors.append(str(exc))
         if f.get("drop_photo"):
             stored["photo_file"] = ""
         if f.get("drop_cv"):
             stored["cv_file"] = ""
+        if f.get("drop_video"):
+            stored["video_file"] = ""
+        if f.get("drop_invitation"):
+            stored["invitation_file"] = ""
+        revoke_chk = bool(f.get("revoke_media_consent"))
+        if revoke_chk and not (p.get("media_consent_revoked_at") or "").strip():
+            stored["media_consent_revoked_at"] = date.today().isoformat()
+        elif not revoke_chk and (p.get("media_consent_revoked_at") or "").strip():
+            stored["media_consent_revoked_at"] = ""
         if not errors:
             new.update(stored)
             if not db.execute("SELECT 1 FROM a3_worker WHERE candidate_id=?", (cid,)).fetchone():
@@ -644,9 +666,9 @@ def worker(cid):
                        " WHERE candidate_id=?", [*new.values(), cid])
             label = f"№ {st.w.ref_no or cid} {st.w.name_lat or st.w.name_cyr}"
             _changes(db, "a3_worker", cid, label, p, new)
-            for key in ("photo_file", "cv_file"):
+            for key in ("photo_file", "cv_file", "video_file", "invitation_file"):
                 if key in stored and p.get(key) and p.get(key) != stored[key]:
-                    (files_dir() / p[key]).unlink(missing_ok=True)
+                    lease_video.delete_stored(files_dir(), p[key])
             db.commit()
             flash("Профилът в портала е записан.", "ok")
             return redirect(url_for(".worker", cid=cid))
@@ -690,13 +712,21 @@ def _store_pdf(cid: int, upload) -> str:
 
 @bp.get("/workers/<int:cid>/<kind>")
 def worker_file(cid, kind):
-    column = {"photo": "photo_file", "cv": "cv_file"}.get(kind)
+    column = {"photo": "photo_file", "cv": "cv_file", "video": "video_file", "invitation": "invitation_file"}.get(kind)
     if column is None:
         abort(404)
     row = get_db().execute(f"SELECT {column} FROM a3_worker WHERE candidate_id=?", (cid,)).fetchone()
     if not row or not row[0]:
         abort(404)
-    return send_from_directory(files_dir(), row[0], as_attachment=(kind == "cv"), max_age=0)
+    rel = row[0]
+    root = files_dir()
+    resolved = lease_video.clean_rel_path(root, rel)
+    if resolved is None:
+        abort(404)
+    rel_posix = resolved.relative_to(root.resolve()).as_posix()
+    resp = send_from_directory(root, rel_posix, as_attachment=(kind == "cv"), conditional=(kind == "video"), max_age=0)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
 
 
 # ---------------------------------------------------------------- reservations
@@ -1520,3 +1550,105 @@ def reports():
     return render_template("lease_reports.html", rep=lease_pay.margin_report(db, months, today), m_from=m_from,
                            m_to=m_to, freeing=[(n, lease_pay.freeing(db, today, n)) for n in (30, 60)],
                            unpaid=lease_pay.unpaid(db, today), fmt=_fmt)
+
+
+# ---------------------------------------------------------------- candidate self-intake questionnaires
+
+@bp.get("/intake")
+def intake_list():
+    db = get_db()
+    rows_raw = db.execute("SELECT * FROM a3_worker_intake ORDER BY id DESC").fetchall()
+    rows = []
+    for r in rows_raw:
+        ans = json.loads(r["answers_json"] or "{}")
+        p2 = ans.get("personal") or {}
+        fn = " ".join(x for x in ((p2.get("first_name") or "").strip(), (p2.get("surname") or "").strip()) if x)
+        fc = db.execute("SELECT count(*) FROM a3_worker_intake_file WHERE intake_id=?", (r["id"],)).fetchone()[0]
+        rows.append({**dict(r), "full_name": fn, "file_count": fc})
+    created_url = ""
+    if request.args.get("tok"):
+        base = lease_notify.base_url(db) or request.host_url.rstrip("/")
+        created_url = f"{base}/intake/{request.args['tok']}"
+    cands = lease_source.all_candidates_for_matching(db)
+    return render_template(
+        "lease_admin_intake.html",
+        rows=rows,
+        candidates=cands,
+        created_url=created_url,
+        notify_email=lease_intake.notify_email_address(db),
+    )
+
+
+@bp.post("/intake")
+def intake_create():
+    db = get_db()
+    cid = request.form.get("candidate_id", type=int) or None
+    email = (request.form.get("invite_email") or "").strip()
+    days = request.form.get("valid_days", type=int) or 14
+    user = auth.current_user()
+    who = user["full_name"] if user else ""
+    _iid, tok = lease_intake.create_invite(db, candidate_id=cid, email=email, valid_days=days, created_by=who)
+    db.commit()
+    flash("Линкът за анкетата е готов.", "ok")
+    return redirect(url_for(".intake_list", tok=tok))
+
+
+@bp.get("/intake/<int:iid>")
+def intake_detail(iid):
+    db = get_db()
+    row = _one("SELECT * FROM a3_worker_intake WHERE id=?", iid)
+    answers = json.loads(row["answers_json"] or "{}")
+    files = db.execute("SELECT * FROM a3_worker_intake_file WHERE intake_id=? ORDER BY id", (iid,)).fetchall()
+    return render_template(
+        "lease_admin_intake_detail.html",
+        row=row,
+        answers=answers,
+        files=files,
+        notify_email=lease_intake.notify_email_address(db),
+    )
+
+
+@bp.post("/intake/<int:iid>/regen-cv")
+def intake_regen_cv(iid):
+    db = get_db()
+    row = _one("SELECT * FROM a3_worker_intake WHERE id=?", iid)
+    answers = json.loads(row["answers_json"] or "{}")
+    lease_intake.generate_cv_for_intake(db, iid, answers, files_dir())
+    db.commit()
+    flash("Автобиографията (PDF) е генерирана наново.", "ok")
+    return redirect(url_for(".intake_detail", iid=iid))
+
+
+@bp.post("/intake/<int:iid>/approve")
+def intake_approve(iid):
+    db = get_db()
+    user = auth.current_user()
+    who = user["full_name"] if user else ""
+    cid = lease_intake.approve_intake(db, iid, files_dir(), who=who)
+    db.commit()
+    flash("Анкетата е одобрена и прехвърлена в профила на работника.", "ok")
+    return redirect(url_for(".worker", cid=cid))
+
+
+@bp.get("/intake/<int:iid>/file/<kind>")
+def intake_file(iid, kind):
+    db = get_db()
+    row = _one("SELECT * FROM a3_worker_intake WHERE id=?", iid)
+    root = files_dir()
+    rel = ""
+    as_att = False
+    if kind == "cv":
+        rel = row["generated_cv_file"]
+        as_att = False
+    elif kind == "att":
+        fid = request.args.get("fid", type=int) or 0
+        f = _one("SELECT stored_name FROM a3_worker_intake_file WHERE id=? AND intake_id=?", fid, iid)
+        rel = f["stored_name"]
+    else:
+        abort(404)
+    resolved = lease_video.clean_rel_path(root, rel)
+    if resolved is None:
+        abort(404)
+    resp = send_from_directory(root, resolved.relative_to(root.resolve()).as_posix(), as_attachment=as_att, max_age=0)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp

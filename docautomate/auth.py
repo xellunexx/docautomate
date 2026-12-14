@@ -90,7 +90,7 @@ SKIP_FIELDS = {"updated_at", "created_at", "status_changed_at", "ref_no", "airta
 
 PUBLIC_ENDPOINTS = {"login", "setup", "static", "logout"}
 # a3: the employer portal has its own link + e-mail code + cookie (lease_portal.py); never a staff login
-PUBLIC_PREFIXES = ("lease_portal.",)
+PUBLIC_PREFIXES = ("lease_portal.", "lease_intake.")
 
 
 def init(conn) -> None:

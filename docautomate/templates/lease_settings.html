@@ -134,6 +134,10 @@
     <input id="s-portal_contact" name="portal_contact" value="{{ s['portal_contact'] }}" data-help="set:portal_contact">
     <p class="help">{{ meta['portal_contact'][1] }}</p>
   </div>
+  <div class="field"><label for="s-intake_notify_email">{{ meta['intake_notify_email'][0] }}</label>
+    <input id="s-intake_notify_email" name="intake_notify_email" value="{{ s['intake_notify_email'] }}" data-help="set:intake_notify_email">
+    <p class="help">{{ meta['intake_notify_email'][1] }}</p>
+  </div>
   <div class="form-actions"><button class="btn primary" data-help="save-settings" title="Записва настройките; важат веднага">Запиши настройките</button></div>
 </form>
 {% endblock %}

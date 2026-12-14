@@ -20,7 +20,7 @@ from werkzeug.utils import secure_filename
 
 from . import db as dbm
 from . import ai_text, airtable_files, airtable_sync, auth, case_pipeline, crossorigin, dashboard, forms, mailer, mrz, pipeline, portal, profiles, render
-from . import lease_admin, lease_db, lease_portal  # a3: leasing (Staff Management instance only)
+from . import lease_admin, lease_db, lease_intake, lease_portal  # a3: leasing (Staff Management instance only)
 from . import schedule as sched
 from . import help as help_
 from . import insurance
@@ -77,6 +77,7 @@ def create_app(data_dir: Path | None = None, testing: bool = False) -> Flask:
     if app.config["LEASING"]:
         lease_portal.register(app)  # a3: employer portal /naem (own cookie, no staff login)
         lease_admin.register(app)   # a3: leasing for staff /leasing
+        lease_intake.register(app)  # a3: candidate self-intake questionnaire /intake/<token>
     insurance.register(app)  # Застраховки (Стаф Консултинг only; the operator presses „Изпрати“)
     _register(app)
     if not testing and not os.environ.get("DOCAUTOMATE_NO_MAILER"):

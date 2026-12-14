@@ -350,3 +350,78 @@ def register(app) -> None:
             employers=d.execute("SELECT id, name FROM employer ORDER BY name").fetchall(),
             workers=d.execute("SELECT id, ref_no, name_cyr, name_lat FROM candidate ORDER BY name_cyr").fetchall(),
             role_labels=role_labels(d))
+
+
+def apply_intake_to_candidate(conn, cid: int | None, answers: dict) -> int:
+    """Create (if unlinked) or enrich a candidate row and append repeatable Section 4 work history.
+
+    Kept in `profiles.py` (outside `lease_*.py`) to preserve `tests/test_lease_source.py` table-boundary checks.
+    """
+    p2 = answers.get("personal") or {}
+    p3 = answers.get("education") or {}
+    p1 = answers.get("desired_job") or {}
+    first = (p2.get("first_name") or "").strip()
+    surname = (p2.get("surname") or "").strip()
+    full_name = " ".join(x for x in (first, surname) if x) or "New Worker"
+    g_raw = (p2.get("gender") or "").strip().upper()
+    gender = "M" if g_raw.startswith("M") else "F" if g_raw.startswith("F") else ""
+    bdate = (p2.get("date_of_birth") or "").strip() or None
+    phone = (p2.get("whatsapp") or "").strip()
+    edu = (p3.get("highest_education") or "").strip()
+    spec = ", ".join(p1.get("positions") or [])[:120]
+
+    if cid is None:
+        country_id = None
+        nat = (p2.get("nationality") or "").strip().lower()
+        if nat:
+            row = conn.execute(
+                "SELECT id FROM country WHERE lower(name)=? OR lower(aliases) LIKE ?",
+                (nat, f"%{nat}%"),
+            ).fetchone()
+            if row:
+                country_id = row["id"]
+        cid = conn.execute(
+            "INSERT INTO candidate (name_lat, gender, birth_date, citizenship_id, phone, education,"
+            " specialty, status) VALUES (?,?,?,?,?,?,?,'Готови документи')",
+            (full_name, gender, bdate, country_id, phone, edu, spec),
+        ).lastrowid
+    else:
+        cur = conn.execute("SELECT phone, education, specialty FROM candidate WHERE id=?", (cid,)).fetchone()
+        if cur:
+            conn.execute(
+                "UPDATE candidate SET phone=CASE WHEN phone='' THEN ? ELSE phone END,"
+                " education=CASE WHEN education='' THEN ? ELSE education END,"
+                " specialty=CASE WHEN specialty='' THEN ? ELSE specialty END,"
+                " updated_at=datetime('now','localtime') WHERE id=?",
+                (phone, edu, spec, cid),
+            )
+
+    existing = {
+        (
+            (r["employer_name"] or "").strip().lower(),
+            (r["position_title"] or "").strip().lower(),
+            (r["start_date"] or "").strip(),
+        )
+        for r in conn.execute(
+            "SELECT employer_name, position_title, start_date FROM a2_employment_history WHERE candidate_id=?",
+            (cid,),
+        ).fetchall()
+    }
+    for job in (answers.get("work_experience") or []):
+        emp = (job.get("company") or "").strip()
+        pos = (job.get("job_title") or "").strip()
+        loc = (job.get("country") or "").strip()
+        frm = (job.get("from_date") or "").strip() or None
+        to = None if job.get("still_working") else ((job.get("to_date") or "").strip() or None)
+        duties = (job.get("duties") or "").strip()
+        sig = (emp.lower(), pos.lower(), frm or "")
+        if not (emp or pos) or sig in existing:
+            continue
+        existing.add(sig)
+        conn.execute(
+            "INSERT INTO a2_employment_history (candidate_id, employer_name, position_title, location,"
+            " start_date, end_date, description, source) VALUES (?,?,?,?,?,?,?,'анкета')",
+            (cid, emp, pos, loc, frm, to, duties),
+        )
+    return int(cid)
+

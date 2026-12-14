@@ -47,6 +47,13 @@ LEFT JOIN (
 """
 
 
+EXCLUDED_STAGES = frozenset({"нов", "отказ"})
+
+
+def is_excluded_stage(stage: str | None) -> bool:
+    return (stage or "").strip().casefold() in EXCLUDED_STAGES
+
+
 def _worker(r) -> Worker:
     return Worker(
         id=r["id"], ref_no=r["ref_no"], name_lat=r["name_lat"] or "", name_cyr=r["name_cyr"] or "",
@@ -57,7 +64,7 @@ def _worker(r) -> Worker:
         residence_until=r["sm_residence"] or r["residence_until"])
 
 
-def workers(conn, ids=None) -> list[Worker]:
+def workers(conn, ids=None, *, include_excluded: bool = False) -> list[Worker]:
     sql, args = _WORKERS, []
     if ids is not None:
         ids = [int(i) for i in ids]
@@ -65,12 +72,21 @@ def workers(conn, ids=None) -> list[Worker]:
             return []
         sql += f" WHERE c.id IN ({','.join('?' * len(ids))})"
         args = ids
-    return [_worker(r) for r in conn.execute(sql + " ORDER BY c.name_lat, c.id", args)]
+    rows = [_worker(r) for r in conn.execute(sql + " ORDER BY c.name_lat, c.id", args)]
+    if include_excluded:
+        return rows
+    return [w for w in rows if not is_excluded_stage(w.stage)]
 
 
-def worker(conn, cid: int) -> Worker | None:
-    found = workers(conn, [cid])
+def worker(conn, cid: int, *, include_excluded: bool = False) -> Worker | None:
+    found = workers(conn, [cid], include_excluded=include_excluded)
     return found[0] if found else None
+
+
+def all_candidates_for_matching(conn) -> list[dict]:
+    """Read-only lookup of all candidates (including excluded stages) for video/invitation ingest matching."""
+    return [dict(r) for r in conn.execute(
+        "SELECT id, ref_no, name_lat, name_cyr, status FROM candidate ORDER BY id")]
 
 
 def cv(conn, cid: int) -> list[dict]:

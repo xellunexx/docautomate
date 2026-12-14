@@ -70,7 +70,7 @@ def seed(app) -> NS:
     ns["ramesh"] = conn.execute(w, ("Ramesh Kumar", SECRETS["cyr"], "M", "1994-03-12", SECRETS["passport"], SECRETS["phone"],
                                     SECRETS["address"], SECRETS["lnch"], "Пристигане България", "2026-01-10", ns.eor)).lastrowid
     ns["sunita"] = conn.execute(w, ("Sunita Rai", "Сунита Рай", "F", "1992-05-19", "PX1111111", "", "", "", "Работещ", None, ns.eor)).lastrowid
-    ns["mohammed"] = conn.execute(w, ("Mohammed Islam", "Мохамед Ислам", "M", "2000-01-07", "PX2222222", "", "", "", "Нов",
+    ns["mohammed"] = conn.execute(w, ("Mohammed Islam", "Мохамед Ислам", "M", "2000-01-07", "PX2222222", "", "", "", "Изпратен легализация",
                                       (date.today() + timedelta(days=40)).isoformat(), ns.eor)).lastrowid
     ns["gone"] = conn.execute(w, ("Gone Worker", "Напуснал Работник", "M", "1990-01-01", "PX3333333", "", "", "", "Отказ", None, ns.eor)).lastrowid
     ns["anil"] = conn.execute(w, ("Anil Sharma", "Анил Шарма", "M", "1996-11-03", "PX4444444", "", "", "", "Работещ", None, ns.eor)).lastrowid
@@ -541,13 +541,13 @@ def settings_form(**over):
     form = {"hold_working_days": "5", "holidays": "", "soon_days": "30", "notice_days": "30",
             "hours_confirm_days": "5", "unconfirmed_hours_accepted": "off",
             "previous_employer_display": "generalised", "birth_display": "age",
-            "docs_ready_stages": ["Пристигане България", "Работещ"], "inactive_stages": ["Отказ", "Уволнен", "Избягал"],
+            "docs_ready_stages": ["Пристигане България", "Работещ"], "inactive_stages": ["Нов", "Отказ"],
             "employer_of_record_id": "", "default_pay_rate": "", "employee_contribution_pct": "",
             "employer_contribution_pct": "", "income_tax_pct": "", "min_insurable_income": "",
             "max_insurable_income": "", "vat_pct": "", "own_invoice_numbering": "off", "invoice_next_number": "1",
             "code_minutes": "10", "code_attempts": "5", "codes_per_hour": "5", "device_days": "30",
             "portal_name": "Тест Наем", "preview_days": "14", "preview_max_days": "30", "preview_card": "short",
-            "portal_contact": ""}
+            "portal_contact": "", "intake_notify_email": "office@staffconsulting-bg.com"}
     return {**form, **over}
 
 

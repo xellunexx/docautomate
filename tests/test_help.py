@@ -19,7 +19,7 @@ TPL = ROOT / "docautomate" / "templates"
 # templates that are not pages of their own: layout pieces, e-mail bodies, error and chooser pages
 NOT_PAGES = {"base.html", "_macros.html", "_rowlink.html", "_dash_filters.html", "mail_delays.html",
              "mail_movement.html", "mail_residence.html", "error.html", "forbidden.html", "portal.html",
-             "portal_down.html", "refused.html"}
+             "portal_down.html", "refused.html", "lease_intake.html", "lease_mail_intake.html"}
 LAYOUT_KEYS = {c["key"] for c in H.LAYOUT}
 NEEDS_TITLE = {"button", "select", "summary"}
 
@@ -178,7 +178,7 @@ ALLOWED_LATIN |= {"candidates", "grid", "view", "download", "ii", "iii", "iv", "
                   "country", "kitchen", "worker", "manager", "ood", "gr", "sofia", "tashkent", "region", "treyd",
                   "zhelyazkov"}
 # keys as printed on the keyboard (the grid's shared editor: Enter, Tab, Shift+Tab, Esc)
-ALLOWED_LATIN |= {"enter", "tab", "shift", "esc"}
+ALLOWED_LATIN |= {"enter", "tab", "shift", "esc", "staff", "management", "consulting", "mp", "webm"}
 
 
 def _latin_words(text):
@@ -191,6 +191,8 @@ def test_the_interface_speaks_bulgarian():
     client's own words Assigned and Addition info appear only in brackets after the Bulgarian word."""
     problems = []
     for f in TPL.glob("*.html"):
+        if f.name in {"lease_intake.html", "lease_mail_intake.html"}:
+            continue  # Candidate questionnaire & its e-mail are intentionally in English for foreign workers
         src = f.read_text(encoding="utf-8")
         src = re.sub(r"<script.*?</script>", " ", src, flags=re.S)     # code, not text (JS messages: below)
         src = re.sub(r"<style.*?</style>", " ", src, flags=re.S)
@@ -215,6 +217,8 @@ def test_the_interface_speaks_bulgarian():
         problems.append(f"help.py / forms.py: {sorted(bad)}")
     for word in ("Assigned", "Addition info"):
         for f in TPL.glob("*.html"):
+            if f.name in {"lease_intake.html", "lease_mail_intake.html"}:
+                continue  # Candidate questionnaire & its e-mail are intentionally in English for foreign workers
             for line in f.read_text(encoding="utf-8").splitlines():
                 if word in line and f"({word})" not in line and "{#" not in line and "//" not in line \
                         and "data-" not in line.split(word)[0][-12:]:

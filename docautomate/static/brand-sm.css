@@ -1,0 +1,166 @@
+/* Staff Management 2026 Brand Guidelines tokens (Grow Easy, 2026) — CSP font-src 'self' compliant */
+:root {
+  --sm-red: #C8102E;
+  --sm-graphite: #27282A;
+  --sm-gray: #6B6F78;
+  --sm-cream: #FEF1E4;
+  --sm-bg: #FBFBFA;
+  --sm-border: #E5E7EB;
+  --sm-head-font: "Piazzolla", Georgia, "Times New Roman", serif;
+  --sm-body-font: "Open Sans", "Golos Text", system-ui, -apple-system, sans-serif;
+}
+
+body.lease-portal {
+  background: var(--sm-bg);
+  color: var(--sm-graphite);
+  font-family: var(--sm-body-font);
+}
+
+body.lease-portal h1,
+body.lease-portal h2,
+body.lease-portal h3,
+.sm-heading {
+  font-family: var(--sm-head-font);
+  color: var(--sm-graphite);
+  letter-spacing: -0.01em;
+}
+
+.lp-top {
+  background: #ffffff;
+  border-bottom: 2px solid var(--sm-red);
+}
+
+.lp-brand-logo {
+  display: inline-flex;
+  align-items: center;
+  min-width: 120px;
+}
+
+.lp-brand-logo img {
+  height: 36px;
+  width: auto;
+  min-width: 120px;
+  display: block;
+}
+
+.lp-nav a.on {
+  color: var(--sm-red);
+  border-bottom: 2px solid var(--sm-red);
+}
+
+/* Primary pill button = single red accent CTA per screen (Brand Page 7) */
+body.lease-portal .btn.primary {
+  background: var(--sm-red);
+  border-color: var(--sm-red);
+  color: #ffffff;
+  border-radius: 999px;
+}
+
+body.lease-portal .btn.primary:hover {
+  background: #a50d25;
+  border-color: #a50d25;
+}
+
+body.lease-portal .btn.secondary {
+  background: var(--sm-graphite);
+  border-color: var(--sm-graphite);
+  color: #ffffff;
+  border-radius: 999px;
+}
+
+body.lease-portal .btn {
+  border-radius: 999px;
+}
+
+.lp-counter strong,
+.lp-p-score strong {
+  color: var(--sm-red);
+}
+
+.lp-rw-eye,
+.lp-facts .lp-card strong {
+  color: var(--sm-graphite);
+}
+
+.lp-preview,
+.sm-cream-card {
+  background: var(--sm-cream);
+  border-left: 3px solid var(--sm-red);
+  color: var(--sm-graphite);
+}
+
+.lp-rw-video-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--sm-cream);
+  border: 1px solid var(--sm-red);
+  color: var(--sm-graphite);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lp-rw-video-badge::before {
+  content: "";
+  display: inline-block;
+  width: 0;
+  height: 0;
+  border-left: 6px solid var(--sm-red);
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+}
+
+.lp-vmodal {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(39, 40, 42, 0.84);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.lp-vmodal[hidden] {
+  display: none;
+}
+
+.lp-vmodal-box {
+  background: var(--sm-bg);
+  border-radius: 12px;
+  border-top: 3px solid var(--sm-red);
+  max-width: 720px;
+  width: 100%;
+  padding: 16px;
+}
+
+.lp-vmodal-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.lp-vmodal-player {
+  width: 100%;
+  max-height: 70vh;
+  border-radius: 8px;
+  background: #111;
+}
+
+.lp-footer {
+  max-width: 1120px;
+  margin: 28px auto 20px;
+  padding: 14px 20px 0;
+  border-top: 1px solid var(--sm-border);
+  color: var(--sm-gray);
+  font-size: 13px;
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
