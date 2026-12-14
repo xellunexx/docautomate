@@ -432,3 +432,155 @@ def test_https_visitor_follows_the_relayed_scheme(app, monkeypatch):
         assert portal.https_visitor() is False
     with app.test_request_context("https://x.example/", environ_base={"REMOTE_ADDR": "192.168.1.5"}):
         assert portal.https_visitor() is True
+
+
+# ---------------------------------------------------------------- review round 4
+
+class _Upstream:
+    """Stands in for the Staff Management instance behind the gateway: records the headers it was sent."""
+
+    def __init__(self):
+        self.sent = {}
+
+    def open(self, req, timeout=None):
+        import http.client
+        import io
+        self.sent = {k.lower(): v for k, v in req.header_items()}
+        msg = http.client.HTTPMessage()
+        msg["Content-Type"] = "text/plain"
+        resp = io.BytesIO(b"ok")
+        resp.status, resp.headers = 200, msg
+        return resp
+
+
+@pytest.mark.parametrize("proto", ["http", "https"])
+def test_the_gateway_relays_the_scheme_it_worked_out(app, monkeypatch, proto):
+    """R3-AUTH-A: a tunnel visitor (the web server for a PORTAL_HOSTS address) on plain http reaches /naem through the
+    gateway; Staff Management must hear http, or its cookies are Secure and the browser drops them."""
+    up = _Upstream()
+    monkeypatch.setenv("PORTAL_HOSTS", "staffconsult.example")
+    monkeypatch.setenv("STAFCONSULT_URL", "http://127.0.0.1:5999")
+    monkeypatch.setattr(portal, "_opener", up)
+    r = app.test_client().get("/naem/link-x", headers={"Host": "staffconsult.example",
+                                                        "X-Forwarded-For": "203.0.113.70",
+                                                        "X-Forwarded-Proto": proto},
+                              environ_base={"REMOTE_ADDR": "127.0.0.1"})
+    assert r.status_code == 200
+    assert up.sent.get("x-forwarded-proto") == proto  # before the fix: always https behind the tunnel
+    assert up.sent.get("cf-connecting-ip") == "203.0.113.70"
+
+
+def _ip_row(app, ip):
+    conn = connect(Path(app.config["DATABASE"]))
+    try:
+        row = conn.execute("SELECT failures, last_at, locked_until FROM login_throttle WHERE kind='ip' AND key=?",
+                           (ip,)).fetchone()
+        return tuple(row) if row else None
+    finally:
+        conn.close()
+
+
+def _during_the_check_of(monkeypatch, password, colleague):
+    """While the password check of `password` runs, `colleague` signs in from another thread; the check returns only
+    once the colleague's request has reached its own password check or has been answered."""
+    import threading
+    real = auth.check_password_hash
+    out, started, answered = {}, threading.Event(), threading.Event()
+
+    def checking(h, pw):
+        if pw == password and "code" not in out and not started.is_set():
+            started.set()
+            t = threading.Thread(target=lambda: (out.update(code=colleague()), answered.set()))
+            t.start()
+            out["thread"] = t
+            answered.wait(0.5)  # the colleague is answered at once (before the fix: 429) or waits for this check
+        return real(h, pw)
+    monkeypatch.setattr(auth, "check_password_hash", checking)
+    return out
+
+
+def test_a_good_sign_in_in_flight_does_not_lock_out_a_colleague(app, monkeypatch, clock):
+    """R3-AUTH-C: the address counter is at IP_FAILS-1; while one colleague's good sign-in is being checked, another
+    colleague signs in with the right password from the same office. Before the fix the first reservation wrote the
+    lock and the second got 429."""
+    office = "198.51.100.40"
+    make_user(app, "boris")
+    make_user(app, "vesela")
+    for i in range(auth.IP_FAILS - 1):
+        _login(app.test_client(), f"typo{i}", "x", ip=office)
+    before = _ip_row(app, office)
+    out = _during_the_check_of(monkeypatch, "parola-123",
+                               lambda: _login(app.test_client(), "vesela", "parola-123", ip=office).status_code)
+    assert _login(app.test_client(), "boris", "parola-123", ip=office).status_code == 302
+    out["thread"].join(10)
+    assert out.get("code") == 302
+    assert _ip_row(app, office) == before  # both took back only their own count: no lock, last_at not moved
+
+
+def test_a_failure_in_flight_still_decides_for_the_attempt_behind_it(app, monkeypatch, clock):
+    """The check-then-count guarantee holds: at IP_FAILS-1, a wrong password in flight that ends in a failure locks
+    the address, and the attempt that came in during its check is refused, not checked."""
+    office = "198.51.100.41"
+    make_user(app, "vesela")
+    for i in range(auth.IP_FAILS - 1):
+        _login(app.test_client(), f"typo{i}", "x", ip=office)
+    out = _during_the_check_of(monkeypatch, "wrong-last",
+                               lambda: _login(app.test_client(), "vesela", "parola-123", ip=office).status_code)
+    assert _login(app.test_client(), "attacker", "wrong-last", ip=office).status_code == 200
+    out["thread"].join(10)
+    assert out.get("code") == 429
+    failures, _, locked = _ip_row(app, office)
+    assert failures == auth.IP_FAILS and locked > clock[0]
+
+
+def test_overlapping_good_sign_ins_leave_the_counter_as_they_found_it(app, monkeypatch, clock):
+    """R3-AUTH-B: two good sign-ins overlap and the first one counted is the first one taken back (the second is
+    counted during the first one's check and still checking when the first ends). Before: the reservation wrote
+    last_at, the first take-back found a row it had not written and kept that last_at, so overlapping good sign-ins
+    renewed the forget window (and, past the limit, could renew a lock)."""
+    import threading
+    office = "198.51.100.42"
+    make_user(app, "boris", password="parola-boris")
+    make_user(app, "vesela", password="parola-vesela")
+    for i in range(3):
+        _login(app.test_client(), f"typo{i}", "x", ip=office)
+    before = _ip_row(app, office)
+    clock[0] += 600
+    real = auth.check_password_hash
+    out, vesela_checking, boris_done = {}, threading.Event(), threading.Event()
+
+    def vesela():
+        out["code"] = _login(app.test_client(), "vesela", "parola-vesela", ip=office).status_code
+
+    def checking(h, pw):
+        if pw == "parola-boris" and "thread" not in out:
+            out["thread"] = threading.Thread(target=vesela)
+            out["thread"].start()
+            assert vesela_checking.wait(5)  # vesela is counted and in her own check
+        elif pw == "parola-vesela":
+            vesela_checking.set()
+            boris_done.wait(5)  # boris is taken back first
+        return real(h, pw)
+    monkeypatch.setattr(auth, "check_password_hash", checking)
+    assert _login(app.test_client(), "boris", "parola-boris", ip=office).status_code == 302
+    boris_done.set()
+    out["thread"].join(10)
+    assert out.get("code") == 302
+    assert _ip_row(app, office) == before  # before the fix: last_at moved to the sign-ins' time
+
+
+def test_an_old_throttle_table_gets_the_pending_columns(tmp_path):
+    """A database made before round 4 keeps its counters and gains the columns for the attempts in flight."""
+    import sqlite3
+    conn = sqlite3.connect(tmp_path / "old.db")
+    conn.execute("CREATE TABLE candidate (id INTEGER PRIMARY KEY)")
+    conn.execute("CREATE TABLE login_throttle (kind TEXT NOT NULL, key TEXT NOT NULL, failures INTEGER NOT NULL"
+                 " DEFAULT 0, last_at REAL NOT NULL DEFAULT 0, locked_until REAL NOT NULL DEFAULT 0,"
+                 " PRIMARY KEY (kind, key))")
+    conn.execute("INSERT INTO login_throttle VALUES ('ip', '198.51.100.50', 3, 100.0, 0)")
+    conn.commit()
+    auth.init(conn)
+    auth.init(conn)  # twice: nothing added the second time
+    row = conn.execute("SELECT failures, last_at, locked_until, pending, pending_at FROM login_throttle").fetchone()
+    conn.close()
+    assert row == (3, 100.0, 0, 0, 0)

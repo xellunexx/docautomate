@@ -52,7 +52,8 @@ def test_auth2_a_good_sign_in_takes_back_only_its_own_attempt(app, monkeypatch):
     for i in range(auth.IP_FAILS - 1):  # typos by many colleagues behind one office address
         _login(c, f"nobody{i}", "x", OFFICE)
     assert _login(c, "boss", "parola-123", OFFICE).status_code == 302
-    assert [tuple(r)[2:] for r in _rows(app, "SELECT * FROM login_throttle WHERE kind='ip' AND key=?", (OFFICE,))] \
+    assert [tuple(r) for r in _rows(app, "SELECT failures, last_at, locked_until FROM login_throttle"
+                                    " WHERE kind='ip' AND key=?", (OFFICE,))] \
         == [(auth.IP_FAILS - 1, 2_000_000.0, 0)]
     assert _login(app.test_client(), "boss", "parola-123", OFFICE).status_code == 302  # and again
 

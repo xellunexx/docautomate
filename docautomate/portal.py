@@ -231,11 +231,11 @@ def proxy(
     if via_tunnel():  # upstream needs the visitor's address (login limits) and that it is public (no first setup)
         headers["Cf-Connecting-Ip"] = visitor_ip()
         headers["Cf-Ray"] = request.headers.get("Cf-Ray") or "docautomate"
-        headers["X-Forwarded-Proto"] = "https"
-    else:
-        if not local:  # another computer on the network counts as public too
-            headers["Cf-Connecting-Ip"] = request.remote_addr or "unknown"
-        headers["X-Forwarded-Proto"] = request.scheme
+    elif not local:  # another computer on the network counts as public too
+        headers["Cf-Connecting-Ip"] = request.remote_addr or "unknown"
+    # the scheme the browser really used, as worked out here (https_visitor: a trusted relay's X-Forwarded-Proto,
+    # never a browser's); the instance behind sets Secure cookies by it, and a browser on http drops those
+    headers["X-Forwarded-Proto"] = "https" if https_visitor() else "http"
     body = request.get_data() if request.method not in ("GET", "HEAD") else None
     req = urllib.request.Request(base + target, data=body, headers=headers, method=request.method)
     upstream = None
