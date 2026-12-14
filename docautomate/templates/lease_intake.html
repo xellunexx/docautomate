@@ -13,7 +13,9 @@
   .in-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0; border-bottom: 2px solid #C8102E; margin-bottom: 20px; }
   .in-head img { height: 34px; width: auto; min-width: 120px; }
   .in-card { background: #ffffff; border: 1px solid #E5E7EB; border-radius: 12px; padding: 18px; margin-bottom: 16px; }
-  .in-card h2 { margin: 0 0 12px; font-size: 18px; color: #27282A; border-left: 3px solid #C8102E; padding-left: 10px; }
+  .in-title { margin: 0 0 6px; font-family: var(--sm-head-font); font-size: 28px; line-height: 1.2; color: #27282A; }
+  .in-lead { margin: 0 0 20px; font-size: 15px; color: #6B6F78; }
+  .in-card h2 { margin: 0 0 12px; font-family: var(--sm-head-font); font-size: 21px; line-height: 1.25; color: #27282A; }
   .in-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
   .in-field { margin-bottom: 12px; }
   .in-field label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; color: #27282A; }
@@ -28,7 +30,7 @@
   .in-btn.primary { background: #C8102E; border-color: #C8102E; color: #fff; }
   .in-btn.small { padding: 6px 12px; font-size: 12.5px; }
   .in-err { background: #FEE2E2; border: 1px solid #DC2626; color: #7F1D1D; padding: 12px 14px; border-radius: 10px; margin-bottom: 16px; }
-  .in-ok { background: #FEF1E4; border-left: 4px solid #C8102E; padding: 18px; border-radius: 10px; }
+  .in-ok { background: #FEF1E4; border: 1px solid #C8102E; padding: 18px; border-radius: 10px; }
   .in-skill-grp { border-top: 1px dashed #E5E7EB; padding-top: 10px; margin-top: 10px; }
   .in-skill-grp h3 { margin: 0 0 8px; font-size: 14px; color: #C8102E; }
   .in-foot { margin-top: 24px; padding-top: 12px; border-top: 1px solid #E5E7EB; font-size: 12.5px; color: #6B6F78; }
@@ -38,8 +40,9 @@
 <div class="in-wrap">
   <header class="in-head">
     <img src="{{ url_for('lease_intake.asset', name='brand/staff-management-light.svg') }}" alt="Staff Management">
-    <span style="font-size:12.5px;color:#6B6F78;">Worker Application &amp; CV Form</span>
   </header>
+  <h1 class="in-title">Worker Application &amp; CV Form</h1>
+  <p class="in-lead">Staff Management</p>
 
   {% if expired %}
   <div class="in-err">
