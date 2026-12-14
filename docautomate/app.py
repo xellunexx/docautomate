@@ -188,14 +188,20 @@ def install_masters(conn, templates_dir: Path) -> None:
 
 
 def _superseded_masters() -> dict[str, set[str]]:
-    """{manifest file name: SHA-256 of every earlier shipped version} from masters/superseded.json. A masters/sm/
-    version counts for the same file name (it is installed under that name on the Staff Management instance)."""
+    """{manifest file name: SHA-256 of every earlier shipped version}. masters/superseded.json lists every released
+    version of every master ("released", oldest first); the version that is the master file now is left out - so a
+    master changed without a new entry still replaces its last listed version. A masters/sm/ version counts for the
+    same file name (it is installed under that name on the Staff Management instance)."""
     p = MASTERS_DIR / "superseded.json"
     if not p.exists():
         return {}
     out: dict[str, set[str]] = {}
-    for rel, hashes in json.loads(p.read_text(encoding="utf-8")).get("masters", {}).items():
-        out.setdefault(Path(rel).name, set()).update(hashes)
+    for rel, hashes in json.loads(p.read_text(encoding="utf-8")).get("released", {}).items():
+        src = MASTERS_DIR / rel
+        now = hashlib.sha256(src.read_bytes()).hexdigest() if src.is_file() else None
+        older = set(hashes) - {now}
+        if older:
+            out.setdefault(Path(rel).name, set()).update(older)
     return out
 
 

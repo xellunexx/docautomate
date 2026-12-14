@@ -136,9 +136,9 @@ def _sha(p: Path) -> str:
 
 def test_superseded_list_names_real_masters_and_never_a_current_one():
     data = json.loads((MASTERS / "superseded.json").read_text(encoding="utf-8"))
-    for rel, hashes in data["masters"].items():
+    for rel, hashes in data["released"].items():     # R6: every released version, the current one last
         assert (MASTERS / rel).is_file(), rel
-        assert _sha(MASTERS / rel) not in hashes, rel
+        assert _sha(MASTERS / rel) not in hashes[:-1], rel
 
 
 def test_an_untouched_earlier_master_is_refreshed_and_a_staff_copy_is_kept(app, tmp_path, monkeypatch):

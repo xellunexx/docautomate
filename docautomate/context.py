@@ -207,6 +207,17 @@ BODY_FIELDS = {
 }
 
 
+# A count's unit word (месеца / дни / months / days, chosen by grammar from the number): a word of the sentence,
+# not data. The master generators print data in bold and these in the formatting of the text around them.
+PLAIN_FIELDS = frozenset(k for k in PLACEHOLDERS if re.fullmatch(r"case\.\w+_unit(_ru|_en)?", k))
+
+
+def is_plain_tag(tag: str) -> bool:
+    """True for a „{{ key }}“ whose key is in PLAIN_FIELDS (printed in the surrounding text's formatting)."""
+    m = re.fullmatch(r"\{\{\s*([\w.]+)\s*\}\}", tag.strip())
+    return bool(m) and m.group(1) in PLAIN_FIELDS
+
+
 def text_missing(used: set[str], missing) -> bool:
     """True when a template prints position free text and all of that text is empty."""
     body = set(used) & BODY_FIELDS

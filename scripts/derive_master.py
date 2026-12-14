@@ -25,6 +25,9 @@ from docx import Document
 from docx.oxml.ns import qn
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from docautomate.context import is_plain_tag  # noqa: E402
+
 MARKER_COLOURS = {"EE0000", "FF0000"}
 
 
@@ -263,7 +266,8 @@ def layout_signature(doc, left_only: bool = False) -> dict:
 
 def _segments_paragraph(src_p, text: str):
     """A new paragraph for the second-language column: the paragraph settings of `src_p` (her paragraph next to
-    it) and the run formatting of its first run; the data ({{ ... }}) bold, the clause text plain - her convention.
+    it) and the run formatting of its first run; the data ({{ ... }}) bold, the clause text and a count's unit word
+    (context.PLAIN_FIELDS) plain - her convention.
     A paragraph that is bold throughout in her file (a heading) stays bold throughout."""
     new_p = copy.deepcopy(src_p)
     for child in list(new_p):
@@ -287,7 +291,7 @@ def _segments_paragraph(src_p, text: str):
         rpr = copy.deepcopy(base_rpr) if base_rpr is not None else r.makeelement(qn("w:rPr"), {})
         for el in rpr.findall(qn("w:b")) + rpr.findall(qn("w:bCs")):
             rpr.remove(el)
-        if heading or marked or part.startswith("{{"):
+        if heading or marked or (part.startswith("{{") and not is_plain_tag(part)):
             rpr.insert(0, rpr.makeelement(qn("w:b"), {}))
         r.append(rpr)
         _set_run_text(r, part)

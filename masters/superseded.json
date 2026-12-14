@@ -1,17 +1,60 @@
 {
- "about": "SHA-256 of every earlier shipped version of a master (git history of masters/). On start, app.install_masters replaces an installed copy that is byte for byte one of these with the current master and re-reads its placeholders; a copy staff uploaded themselves never matches and is left alone. When a master .docx changes, add the hash of its previous version here (git show <commit>:masters/<file> | sha256sum).",
- "masters": {
+ "about": "Every released version of every master, oldest first; the last hash is the master file as it is now (tests/test_bat3_records_r6.py fails until it is). When a master changes, APPEND its new hash and keep the earlier ones: on start, app.install_masters replaces an installed copy that is byte for byte one of the earlier versions with the current master and re-reads its placeholders; a copy staff uploaded themselves never matches and is left alone. A hash is never removed (a git-backed test checks it).",
+ "released": {
+  "deklaracia-usloviya-na-trud.docx": [
+   "a240be79d57c96fe9daff64cdfdd310ef20440867efb1a27dbedd2fc223f9611"
+  ],
+  "deklaracia-zhilishte-chl28.docx": [
+   "de7c759dc5b136de141b94217d42cfa330bab12dbcbe13aa36457b1efaeff80b"
+  ],
+  "deklaracia-zhilishte.docx": [
+   "38f50bfd498ff18a8979669c65e7ce2823fa1e95a554e4ff75b3b6573e5ee591"
+  ],
+  "dlazhnostna-harakteristika.docx": [
+   "60cddc64a0318efc9127ecbfccc2d423b5c85cb88822011325da8e2946c54199"
+  ],
+  "invitation-letter.docx": [
+   "2b828420fa956ad68582e4faf1dea97625ba83f822305f7251deb18319357547"
+  ],
+  "kontrolen-list.docx": [
+   "f033cc57d903465f5127ffee664e8520780f3af287d97dbc60b4d81b2e812eda"
+  ],
+  "obosnovka.docx": [
+   "0fcf6bcf1f9fda3ca55e497bc9b067962744ba28fb9bb0d67ac3be6a73da5b44"
+  ],
+  "sm/dlazhnostna-harakteristika.docx": [
+   "ab6279f310ba1831e63b23ade5d783b2c6eae52d35a941ffb9db4df8d1b0ec30"
+  ],
+  "sm/obosnovka.docx": [
+   "6cbdc0bdd015a31e5307ddb605c188f6de2f0a78bc4cc037a3f66e7e87e8bf4c"
+  ],
+  "sm/trudov-dogovor-bg-en.docx": [
+   "02424977b6c5327d12748a0871dfa63bdb2cbdd0495ae0b6545cb0e407234420",
+   "5e4cf522012b01ff233e608ef3543b4a356ab2fcc774f401daa4aa537ee6e02f"
+  ],
+  "trudov-dogovor-90-bg-en.docx": [
+   "112eb17ad03839fd36379c5adfa4d88ed28e8a65fe81a50486a37a488e8049b4"
+  ],
+  "trudov-dogovor-90-bg-ru.docx": [
+   "c1a26b695a8426491f676980f19e03dfbb4212abec2eb84f89e8c12bcbdd4a84"
+  ],
   "trudov-dogovor-bg-en.docx": [
    "18bca241be6cf449362790d6ae7e41e162a982557ac4293715e24a871b68be51",
    "c4d2f5111b58860725386ba6b4be5284197731efc352c95c5adbbb0c6cf7e712",
-   "7345e9fa35eb79f4df4b63038d8333f72e83b5a973dfd8884a2b774788ac0490"
+   "7345e9fa35eb79f4df4b63038d8333f72e83b5a973dfd8884a2b774788ac0490",
+   "b166fe9666923d53ac41c40ba38bb76a074703ae352510c3f6618bf55b72097a",
+   "e4924627841fc0b1ab01ff02bddd1542e61a8677cbe49990f8b401a744846137"
   ],
   "trudov-dogovor-bg-ru.docx": [
    "1543484cc89d392c7a01d3776d743d30e2c9f00abd37ac83260a2ce9e401b342",
-   "caf2669f9c9471eb57da2bd2aa0c83f30433a9297a429c2120696b9a46145c05"
+   "caf2669f9c9471eb57da2bd2aa0c83f30433a9297a429c2120696b9a46145c05",
+   "3d7f71480386d1b69de95377e79d5ceda0977a1acc50c4fa54dea7297bb9bca2"
   ],
-  "sm/trudov-dogovor-bg-en.docx": [
-   "02424977b6c5327d12748a0871dfa63bdb2cbdd0495ae0b6545cb0e407234420"
+  "viza-d-zayavlenie-ru.pdf": [
+   "286af767679c6ed95297237d0ea678d56962c5670e786ab9a1f82960b2b64a3d"
+  ],
+  "zayavlenie-prilozhenie-3a.docx": [
+   "36babfa15007ab951a6fa178441e1474c446b8681443554a720c62c94343305f"
   ]
  }
 }
