@@ -1,6 +1,7 @@
 """Flask web app: candidates, employers, positions, cases, templates, PDF generation."""
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -182,7 +183,39 @@ def install_masters(conn, templates_dir: Path) -> None:
         for item in items:
             if item.get("for_interview"):
                 conn.execute("UPDATE doc_template SET for_interview=1 WHERE master_key=?", (item["file"],))
+    _refresh_untouched_masters(conn, templates_dir, sm_mode)
     conn.commit()
+
+
+def _superseded_masters() -> dict[str, set[str]]:
+    """{manifest file name: SHA-256 of every earlier shipped version} from masters/superseded.json. A masters/sm/
+    version counts for the same file name (it is installed under that name on the Staff Management instance)."""
+    p = MASTERS_DIR / "superseded.json"
+    if not p.exists():
+        return {}
+    out: dict[str, set[str]] = {}
+    for rel, hashes in json.loads(p.read_text(encoding="utf-8")).get("masters", {}).items():
+        out.setdefault(Path(rel).name, set()).update(hashes)
+    return out
+
+
+def _refresh_untouched_masters(conn, templates_dir: Path, sm_mode: bool) -> None:
+    """A corrected master reaches an installation that already has it (install_masters copies a master only
+    once): an installed copy that is byte for byte an earlier shipped version is replaced by the current master
+    (from masters/sm/ on the Staff Management instance, as at install) and its placeholder list is re-read. A copy
+    staff uploaded in Бланки matches no shipped version and is never touched."""
+    for fname, hashes in _superseded_masters().items():
+        sm_src = MASTERS_DIR / "sm" / fname
+        src = sm_src if (sm_mode and sm_src.exists()) else (MASTERS_DIR / fname)
+        if not src.exists():
+            continue
+        for t in conn.execute("SELECT id, filename FROM doc_template WHERE master_key=?", (fname,)).fetchall():
+            dst = templates_dir / t["filename"]
+            if not dst.is_file() or hashlib.sha256(dst.read_bytes()).hexdigest() not in hashes:
+                continue
+            shutil.copy2(src, dst)
+            conn.execute("UPDATE doc_template SET placeholders=? WHERE id=?",
+                         (",".join(sorted(render.check_template(dst).used)), t["id"]))
 
 
 def _link_sm_mirror(conn, template_id, sc_case_type_name):

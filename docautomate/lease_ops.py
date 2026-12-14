@@ -16,7 +16,7 @@ import io
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
-from . import lease_db, lease_reserve, lease_source, lease_status
+from . import grammar, lease_db, lease_reserve, lease_source, lease_status
 
 ASSIGNMENT_STATUSES = {"planned": "Планирано", "active": "Активно", "finished": "Приключило",
                        "terminated": "Прекратено"}
@@ -327,12 +327,9 @@ def parse_hours(value) -> Decimal | None:
 
 
 def count_word(n, one: str, many: str) -> str:
-    """Bulgarian count agreement: 1 ден / 2 дни; non-integral amounts use the counted plural form."""
-    try:
-        num = Decimal(str(n).replace(",", "."))
-    except InvalidOperation:
-        return many
-    return one if num == 1 else many
+    """Bulgarian count agreement: 1 ден / 2 дни; non-integral amounts use the counted plural form. The one rule of
+    grammar (months_bg / days_bg / years_bg use it too), as the Jinja filter count_word of the lease pages."""
+    return grammar._count_bg(n, one, many)
 
 
 def count_phrase(n, one: str, many: str) -> str:

@@ -103,7 +103,9 @@ class EmployerSpec:
         egn = re.sub(r"\s+", "", self.rep_egn.strip())
         if re.fullmatch(r"\d{10}", egn):
             if not egn_valid(egn):
-                if not lnch_valid(egn):   # a foreign manager's ЛНЧ is a valid number too (no date, no gender)
+                if accepted_as_lnch(egn):   # a foreign manager's ЛНЧ is a valid number too: say which check passed
+                    out.append("Работодател: ЕГН на управителя: " + LNCH_ACCEPTED)
+                else:
                     out.append("Работодател: ЕГН/ЛНЧ на управителя не е валидно (дата или контролна цифра)")
             elif self.rep_gender and egn_gender(egn) != self.rep_gender:
                 out.append("Работодател: полът на управителя не съвпада с ЕГН")
@@ -156,6 +158,17 @@ def egn_valid(egn: str) -> bool:
         return False
     r = sum(int(d) * w for d, w in zip(egn, (2, 4, 8, 5, 10, 9, 7, 3, 6))) % 11
     return (0 if r == 10 else r) == int(egn[9])
+
+
+# Said wherever a manager's number is taken in (the employer form, the Staff Management import): a mistyped ЕГН
+# that happens to pass the ЛНЧ check digit must be seen by a person once, whichever way it came in.
+LNCH_ACCEPTED = ("номерът не е валидно ЕГН и е прието като ЛНЧ (личен номер на чужденец) – проверете го; "
+                 "полът не се проверява по ЛНЧ.")
+
+
+def accepted_as_lnch(number: str) -> bool:
+    """A 10-digit number that fails as an ЕГН but passes as an ЛНЧ (either is accepted for a manager)."""
+    return bool(re.fullmatch(r"\d{10}", number or "")) and not egn_valid(number) and lnch_valid(number)
 
 
 def lnch_valid(lnch: str) -> bool:

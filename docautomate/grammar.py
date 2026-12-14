@@ -104,6 +104,10 @@ def months_en(n: int) -> str:
     return "month" if n == 1 else "months"
 
 
+def days_en(n: int) -> str:
+    return "day" if n == 1 else "days"
+
+
 def _count_bg(n, one: str, many: str) -> str:
     """Bulgarian count agreement: the singular only for exactly 1 („1 месец“, „21 месеца“, „1,5 месеца“). Takes an
     int, a numeric string or anything else (None, „—“ -> the plural, as „— дни“)."""

@@ -1,0 +1,17 @@
+{
+ "about": "SHA-256 of every earlier shipped version of a master (git history of masters/). On start, app.install_masters replaces an installed copy that is byte for byte one of these with the current master and re-reads its placeholders; a copy staff uploaded themselves never matches and is left alone. When a master .docx changes, add the hash of its previous version here (git show <commit>:masters/<file> | sha256sum).",
+ "masters": {
+  "trudov-dogovor-bg-en.docx": [
+   "18bca241be6cf449362790d6ae7e41e162a982557ac4293715e24a871b68be51",
+   "c4d2f5111b58860725386ba6b4be5284197731efc352c95c5adbbb0c6cf7e712",
+   "7345e9fa35eb79f4df4b63038d8333f72e83b5a973dfd8884a2b774788ac0490"
+  ],
+  "trudov-dogovor-bg-ru.docx": [
+   "1543484cc89d392c7a01d3776d743d30e2c9f00abd37ac83260a2ce9e401b342",
+   "caf2669f9c9471eb57da2bd2aa0c83f30433a9297a429c2120696b9a46145c05"
+  ],
+  "sm/trudov-dogovor-bg-en.docx": [
+   "02424977b6c5327d12748a0871dfa63bdb2cbdd0495ae0b6545cb0e407234420"
+  ]
+ }
+}

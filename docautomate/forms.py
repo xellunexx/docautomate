@@ -325,7 +325,7 @@ def check_employer(data: dict, stored=None) -> tuple[dict, list[str]]:
     (stored without them). Returns (errors, warnings); a warning (the МОЛ's gender against the ЕГН) does not stop
     the save. An empty ЕГН stays allowed. A number the record already holds (`stored`: an import reports a wrong
     check digit as a warning and keeps it) is not refused again; only a new or changed one is."""
-    from .sm_import import egn_gender, egn_valid, eik_valid, lnch_valid
+    from .sm_import import LNCH_ACCEPTED, accepted_as_lnch, egn_gender, egn_valid, eik_valid, lnch_valid
     errors, warnings = {}, []
     eik = data["eik"] = re.sub(r"\s+", "", data.get("eik") or "")
     if eik and not _same(eik, stored, "eik"):
@@ -340,13 +340,12 @@ def check_employer(data: dict, stored=None) -> tuple[dict, list[str]]:
         elif not egn_valid(egn) and not lnch_valid(egn):
             # a foreign МОЛ has a ЛНЧ instead (other check digit, no birth date in it): either is accepted
             errors["rep_egn"] = "ЕГН на МОЛ: невалидно ЕГН или ЛНЧ (датата или контролната цифра не съвпада)"
-    if (egn and not _same(egn, stored, "rep_egn") and "rep_egn" not in errors
-            and not egn_valid(egn) and lnch_valid(egn)):
+    if egn and not _same(egn, stored, "rep_egn") and "rep_egn" not in errors and accepted_as_lnch(egn):
         # either check digit lets the number through: say which one did, so a mistyped ЕГН that happens to pass
         # as an ЛНЧ is seen (and the gender, which only an ЕГН codes, is known to be unchecked). Only for a new or
-        # changed number, like the refusals above: a stored ЛНЧ was already confirmed (R4-RECORDS-N2)
-        warnings.append("ЕГН на МОЛ: номерът не е валидно ЕГН и е прието като ЛНЧ (личен номер на чужденец) – "
-                        "проверете го; полът не се проверява по ЛНЧ.")
+        # changed number, like the refusals above: a stored number was already shown with this notice, here or by
+        # the Staff Management import, which reports it with the same text (R4-RECORDS-N2, R4REC-B)
+        warnings.append("ЕГН на МОЛ: " + LNCH_ACCEPTED)
     if egn and egn_valid(egn) and data.get("rep_gender") and egn_gender(egn) != data["rep_gender"]:
         warnings.append("Полът на МОЛ не съвпада с ЕГН – проверете пола (от него зависи „Долуподписаният/ата“).")
     return errors, warnings

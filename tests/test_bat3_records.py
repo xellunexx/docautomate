@@ -312,10 +312,12 @@ def test_the_employer_form_accepts_a_foreign_managers_lnch_and_still_refuses_a_w
     assert "ЛНЧ" in errors["rep_egn"]
 
 
-def test_sm_import_does_not_warn_about_a_valid_lnch():
+def test_sm_import_does_not_call_a_valid_lnch_invalid():
+    """A valid ЛНЧ is not reported as invalid (nor its gender checked); since R4REC-B the import only says, like the
+    employer form, that the number was taken as an ЛНЧ, so a mistyped ЕГН that passes as one is seen."""
     spec = sm_import.EmployerSpec(name="Т ЕООД", eik="", address="", rep_name="X", rep_egn="1000000001",
                                   rep_role="управител", rep_gender="M")
-    assert not any("ЕГН" in w for w in spec.warnings())
+    assert [w for w in spec.warnings() if "ЕГН" in w] == ["Работодател: ЕГН на управителя: " + sm_import.LNCH_ACCEPTED]
 
 
 # ---------------------------------------------------------------- review of round 3 (REV-RECORDS-*)

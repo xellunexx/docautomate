@@ -60,9 +60,10 @@ EN_CONTRACT = [
     "adverse working conditions in accordance with the legislation of the Republic of Bulgaria",
     "Art. 2.4 The EMPLOYEE undertakes to start work after receiving the residence document from the Ministry of "
     "Interior",
-    "Art. 2.5 The basic (extended) paid annual leave is {{ case.leave_days }} days. The EMPLOYEE is entitled to use "
-    "paid leave after completing 4 /four/ months of total length of service in the Republic of Bulgaria. The "
-    "additional paid annual leave is {{ case.extra_leave_days }} /{{ case.extra_leave_words_en }}/ days",
+    "Art. 2.5 The basic (extended) paid annual leave is {{ case.leave_days }} {{ case.leave_unit_en }}. The EMPLOYEE "
+    "is entitled to use paid leave after completing 4 /four/ months of total length of service in the Republic of "
+    "Bulgaria. The additional paid annual leave is {{ case.extra_leave_days }} /{{ case.extra_leave_words_en }}/ "
+    "{{ case.extra_leave_unit_en }}",
     "3. Accommodation, medical insurance, transport",
     "Art. 3.1 The EMPLOYEE is provided with suitable accommodation meeting all health and safety requirements until "
     "the end of the contract. If the EMPLOYEE refuses it, accommodation is entirely at the EMPLOYEE’s expense",
