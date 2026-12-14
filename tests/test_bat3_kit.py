@@ -83,8 +83,10 @@ OS_NAMES = frozenset({"WINDIR", "PROGRAMFILES", "PROGRAMFILES(X86)", "TZ"})  # s
 # argument or key=), a subscript, an in / not in test, and parameter annotations. Alias tracking ignores statement
 # order, so it fails loudly where order could matter: an alias whose name is bound more than once in its scope, sits
 # in a class body or is declared global / nonlocal is reported, and so is the os module used as a value
-# (getattr(os, ...)). A use of environ it cannot name (iteration, .items(), passing it on) is reported too, so nothing
-# reads past the check. Quiet: handing a copy straight to a call (env=os.environ.copy()), which reads no name.
+# (getattr(os, ...)). The scan reads one file at a time, so an alias bound at module scope (another module can import
+# it) is reported too, except the plain `import os`. A use of environ it cannot name (iteration, .items(), passing it
+# on) is reported, so nothing reads past the check. Quiet: a copy handed as env= to a subprocess / asyncio process call
+# (subprocess.run([...], env=os.environ.copy())), which reads no name.
 _ENV_METHODS = frozenset({"get", "pop", "setdefault", "__getitem__", "__contains__"})
 _PASS_ON = frozenset({"copy"})  # makes a copy, followed as the environment itself
 _KINDS = {"environ": "environ", "environb": "environ", "getenv": "getenv", "getenvb": "getenv"}
@@ -127,7 +129,7 @@ class _Scope:
 
     def __init__(self, node, outer, parents):
         self.outer, self.parents, self.local, self.escaped = outer, parents, {}, set()
-        self.first, self.unresolved, done = {}, [], set()
+        self.first, self.unresolved, self.plain_os, done = {}, [], set(), set()
         args = getattr(node, "args", None)
         if args is not None:
             params = args.posonlyargs + args.args + args.kwonlyargs + [a for a in (args.vararg, args.kwarg) if a]
@@ -150,6 +152,8 @@ class _Scope:
                 self.unresolved.append((line, f"{name} (declared global or nonlocal)"))
             elif in_class:
                 self.unresolved.append((line, f"{name} (bound in a class body)"))
+            elif outer is None and name not in self.plain_os:
+                self.unresolved.append((line, f"{name} (bound at module scope; another module can import it)"))
 
     def _add(self, name, kind, line, in_class):
         self.local.setdefault(name, set()).add(kind)
@@ -157,7 +161,12 @@ class _Scope:
             self.first[name] = (line, in_class)
 
     def _in_class(self, stmt) -> bool:
-        return isinstance(self.parents.get(stmt), ast.ClassDef)
+        """stmt's nearest enclosing class, function or module is a class: an if / try / with / for block in a class
+        body is still the class body."""
+        up = self.parents.get(stmt)
+        while up is not None and not isinstance(up, (ast.ClassDef, ast.Module) + _FUNCS):
+            up = self.parents.get(up)
+        return isinstance(up, ast.ClassDef)
 
     def _bind(self, node, done):
         if isinstance(node, ast.Import):
@@ -167,6 +176,8 @@ class _Scope:
                 else:  # import os / import os.path both bind os
                     head = a.name.split(".")[0]
                     self._add(head, "os" if head == "os" else None, node.lineno, self._in_class(node))
+                    if head == "os":
+                        self.plain_os.add(head)
         elif isinstance(node, ast.ImportFrom):
             for a in node.names:
                 if a.name == "*":
@@ -323,15 +334,29 @@ def _scope_reads(scope_node, scope, parents):
                 yield "unnamed", ast.unparse(up), node.lineno
         elif isinstance(up, ast.Attribute) and up.attr in _PASS_ON and isinstance(call, ast.Call) and call.func is up:
             continue  # the copy is followed as its own node
-        elif isinstance(node, ast.Call) and _handed_on(node, up):
+        elif isinstance(node, ast.Call) and _handed_on(node, up, parents):
             continue
         elif not _binds_alias(node, up):
             yield "unnamed", ast.unparse(up if isinstance(up, ast.Attribute) else node), node.lineno
 
 
-def _handed_on(node, up) -> bool:
-    """node (a copy of environ) is passed straight to a call: f(os.environ.copy()) or f(env=os.environ.copy())."""
-    return (isinstance(up, ast.Call) and node in up.args) or (isinstance(up, ast.keyword) and up.arg is not None)
+_PROCESS_MODULES = frozenset({"subprocess", "asyncio"})
+_PROCESS_CALLS = frozenset({"run", "Popen", "call", "check_call", "check_output", "create_subprocess_exec",
+                            "create_subprocess_shell"})
+
+
+def _handed_on(node, up, parents) -> bool:
+    """node (a copy of environ) is the env= of a process call: subprocess.run / Popen / call / check_call /
+    check_output, asyncio.create_subprocess_exec / _shell, or a bare Popen / check_* / create_subprocess_* name.
+    The child process gets the whole copy and no name is read here. A copy handed to anything else (a helper,
+    dict(), a namespace, a positional argument) is not quiet: the reads happen out of view."""
+    call = parents.get(up)
+    if not (isinstance(up, ast.keyword) and up.arg == "env" and isinstance(call, ast.Call)):
+        return False
+    func = call.func
+    if isinstance(func, ast.Attribute):
+        return func.attr in _PROCESS_CALLS and isinstance(func.value, ast.Name) and func.value.id in _PROCESS_MODULES
+    return isinstance(func, ast.Name) and func.id in _PROCESS_CALLS - {"run", "call"}
 
 
 def _binds_alias(node, up) -> bool:
@@ -429,7 +454,10 @@ def test_the_env_detector_follows_membership_tests_and_aliases(request):
         "s = importlib.import_module('os').getenv('GMAIL_INLINE')",    # 34
     ])
     found = _uncovered(_env_reads(invented), rule._scrubbed, rule._KEPT_ENV)
-    assert found == [(4, "SMTP_HOST"), (5, "GMAIL_USER"), (7, "MAILBOX_PW"), (8, "SMTP_USER"), (9, "SMTP_PORT"),
+    mod = " (bound at module scope; another module can import it)>"  # R5-KIT-2: these aliases sit at module scope
+    assert found == [(2, "<alias not followed: _o" + mod), (3, "<alias not followed: E" + mod),
+                     (3, "<alias not followed: ge" + mod), (6, "<alias not followed: env" + mod),
+                     (4, "SMTP_HOST"), (5, "GMAIL_USER"), (7, "MAILBOX_PW"), (8, "SMTP_USER"), (9, "SMTP_PORT"),
                      (11, "GMAIL_TOKEN"), (16, "SMTP_SPLIT"), (17, "MAIL_*"),
                      (23, "<unnamed use of os.environ: os.environ.items>"), (26, "SMTP_DEFAULT"),
                      (27, "GMAIL_LAMBDA"), (30, "SMTP_ONCE"), (32, "SMTP_INLINE"), (34, "GMAIL_INLINE")]
@@ -455,19 +483,21 @@ def _found(request, lines):
 
 
 def test_a_copy_of_environ_is_followed(request):
-    """R4-KIT-1: os.environ.copy() is the environment again; only handing it straight to a call (env=) is quiet."""
+    """R4-KIT-1: os.environ.copy() is the environment again; only handing it as env= to a process call is quiet."""
     assert _found(request, [
         "import os, subprocess",                                      # 1
         "env = os.environ.copy()",                                    # 2 an alias of the copy
         'a = env.get("SMTP_PASSWORD")',                               # 3 read through the copy
         'b = os.environ.copy()["GMAIL_TOKEN"]',                       # 4 read straight off the copy
         'subprocess.run(["x"], env=os.environ.copy())',               # 5 handed on: quiet
-        'subprocess.run(["x"], None, os.environ.copy())',             # 6 handed on positionally: quiet
+        'subprocess.run(["x"], None, os.environ.copy())',             # 6 handed on positionally: reported (R5-KIT-4)
         "c = {**os.environ.copy()}",                                  # 7 spread: names nothing
         'd = env.copy().get("MAILBOX_COPY")',                         # 8 a copy of the copy
         "for k in env: pass",                                         # 9 iterating the copy
         'e = os.environb.get(b"SMTP_BYTES")',                         # 10 the bytes environment
-    ]) == [(3, "SMTP_PASSWORD"), (4, "GMAIL_TOKEN"), (7, "<unnamed use of os.environ: os.environ.copy()>"),
+    ]) == [(2, "<alias not followed: env (bound at module scope; another module can import it)>"),
+           (3, "SMTP_PASSWORD"), (4, "GMAIL_TOKEN"), (6, "<unnamed use of os.environ: os.environ.copy()>"),
+           (7, "<unnamed use of os.environ: os.environ.copy()>"),
            (8, "MAILBOX_COPY"), (9, "<unnamed use of os.environ: env>"), (10, "SMTP_BYTES")]
 
 
@@ -515,6 +545,8 @@ def test_an_alias_the_detector_cannot_follow_is_reported(request):
     ]) == [(3, "<alias not followed: env (bound more than once in its scope)>"),
            (7, "<alias not followed: cenv (bound in a class body)>"),
            (12, "<alias not followed: G (declared global or nonlocal)>"),
+           *[(14, f"<alias not followed: {n} (bound at module scope; another module can import it)>")
+             for n in ("environ", "environb", "getenv", "getenvb")],
            (15, "SMTP_STAR"), (16, "GMAIL_STAR"),
            (17, "<os module used whole: getattr(os, 'environ')>"),
            (18, "SMTP_SYSMOD"), (19, "SMTP_ANN"), (19, "SMTP_RET"),
@@ -558,6 +590,93 @@ def test_import_os_path_as_binds_the_path_module(request):
         "import os.path",                                             # 3
         'b = os.environ.get("SMTP_OSPATH")',                          # 4
     ]) == [(4, "SMTP_OSPATH")]
+
+
+# --- round 6 (R5-KIT-1, 2, 4) ------------------------------------------------------------------------------------
+def test_a_class_alias_inside_a_block_of_the_class_body_is_reported(request):
+    """R5-KIT-1: an alias is in a class body when its nearest enclosing class / function / module is a class, not
+    only when it is a direct child of the class (if / try / with / for blocks in the class body count)."""
+    assert _found(request, [
+        "import os, sys",                                             # 1
+        "class C:",                                                   # 2
+        "    try:",                                                   # 3
+        "        env = os.environ",                                   # 4 class attribute under try
+        "    except Exception:",                                      # 5
+        "        pass",                                               # 6
+        "    if sys.platform:",                                       # 7
+        "        ge = os.getenv",                                     # 8 class attribute under if
+        "    with open('x') as fh:",                                  # 9
+        "        from os import environ as E2",                       # 10 class attribute under with
+        "    for _ in ():",                                           # 11
+        "        import os as o2",                                    # 12 class attribute under for
+        "    def m(self):",                                           # 13
+        '        return self.env.get("SMTP_CLS_TRY")',                # 14
+        "def f():",                                                   # 15
+        "    if sys.platform:",                                       # 16
+        "        local = os.environ",                                 # 17 a function-local alias: followed, quiet
+        '    return local.get("SMTP_LOCAL")',                         # 18
+    ]) == [(4, "<alias not followed: env (bound in a class body)>"),
+           (8, "<alias not followed: ge (bound in a class body)>"),
+           (10, "<alias not followed: E2 (bound in a class body)>"),
+           (12, "<alias not followed: o2 (bound in a class body)>"),
+           (18, "SMTP_LOCAL")]
+
+
+def test_a_module_scope_alias_is_reported(request):
+    """R5-KIT-2: the scan reads one file at a time, so an alias bound at module scope can be imported by another
+    module and read there unseen; every tracked alias at module scope is reported, except the plain `import os`
+    (and `import os.path`), whose name the detector treats as the os module everywhere."""
+    assert _found(request, [
+        "import os",                                                  # 1 plain: quiet
+        "import os.path",                                             # 2 binds os: quiet
+        "import os as _os",                                           # 3
+        "from os import environ",                                     # 4
+        "from os import getenv as ge",                                # 5
+        "ENV = os.environ",                                           # 6
+        "COPY = os.environ.copy()",                                   # 7
+        "GET = os.getenv",                                            # 8
+        "if True:",                                                   # 9
+        "    NESTED = os.environ",                                    # 10 still module scope
+        "def f():",                                                   # 11
+        "    local = os.environ",                                     # 12 function scope: followed, quiet
+        '    return local.get("SMTP_FN")',                            # 13
+        "import json as _json",                                       # 14 not tracked: quiet
+    ]) == [(3, "<alias not followed: _os (bound at module scope; another module can import it)>"),
+           (4, "<alias not followed: environ (bound at module scope; another module can import it)>"),
+           (5, "<alias not followed: ge (bound at module scope; another module can import it)>"),
+           (6, "<alias not followed: ENV (bound at module scope; another module can import it)>"),
+           (7, "<alias not followed: COPY (bound at module scope; another module can import it)>"),
+           (8, "<alias not followed: GET (bound at module scope; another module can import it)>"),
+           (10, "<alias not followed: NESTED (bound at module scope; another module can import it)>"),
+           (13, "SMTP_FN")]
+
+
+def test_a_copy_is_quiet_only_as_the_env_of_a_process_call(request):
+    """R5-KIT-4: a copy of environ handed to a call reads no name only when it is the env= of a subprocess /
+    asyncio process call; handed to anything else (a helper, dict(), a namespace, positionally) it is reported like
+    os.environ itself, since the reads happen where the detector cannot see."""
+    assert _found(request, [
+        "import os, subprocess, asyncio",                            # 1
+        "from subprocess import Popen",                              # 2
+        'subprocess.run(["x"], env=os.environ.copy())',              # 3 quiet
+        'subprocess.Popen(["x"], env=os.environ.copy())',            # 4 quiet
+        'Popen(["x"], env=os.environ.copy())',                       # 5 quiet
+        'asyncio.create_subprocess_exec("x", env=os.environ.copy())',  # 6 quiet
+        'subprocess.run(["x"], None, os.environ.copy())',            # 7 positional
+        "def cfg(e=None, env=None): return (e or env)",              # 8
+        "a = cfg(os.environ.copy())",                                # 9 a helper, positional
+        "b = cfg(env=os.environ.copy())",                            # 10 a helper, env=
+        "c = dict(os.environ.copy())",                               # 11
+        "d = SimpleNamespace(e=os.environ.copy())",                  # 12
+        "globals().update(os.environ.copy())",                       # 13
+        'subprocess.run(["x"], extra=os.environ.copy())',            # 14 a process call, not env=
+    ]) == [(7, "<unnamed use of os.environ: os.environ.copy()>"),
+           (9, "<unnamed use of os.environ: os.environ.copy()>"),
+           (10, "<unnamed use of os.environ: os.environ.copy()>"),
+           (11, "<unnamed use of os.environ: os.environ.copy()>"),
+           (12, "<unnamed use of os.environ: os.environ.copy()>"),
+           (13, "<unnamed use of os.environ: os.environ.copy()>"),
+           (14, "<unnamed use of os.environ: os.environ.copy()>")]
 
 
 @pytest.mark.skipif(os.environ.get(PROBE) != "1", reason="runs only inside test_a_swallowed_smtp_attempt_fails")
