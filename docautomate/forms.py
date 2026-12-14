@@ -145,8 +145,8 @@ AGENCY = [
      "Раздел „връчване на съобщенията“ в Заявлението – ползва се, когато в случая не е въведена друга."),
     # the amount changes by law; it is typed here, never written into the program
     ("agency.min_wage", "Минимална работна заплата – сума",
-     "Основната месечна заплата в договорите, когато нито в случая, нито при работника не е въведена друга. "
-     "Напр. 620.20"),
+     "Основната месечна заплата в договорите, когато нито в случая, нито при работника, нито при длъжността "
+     "не е въведена друга (редът е: случай → работник → длъжност → минимална). Напр. 620.20"),
     ("agency.min_wage_currency", "Минимална работна заплата – валута", "Пише се след сумата, напр. евро."),
     ("agency.min_wage_from", "Минимална работна заплата – в сила от",
      "Само за справка: от коя дата е тази сума (напр. 01.01.2026). Не влиза в документите."),
@@ -254,6 +254,133 @@ def parse_form(fields: list[F], form) -> dict:
     return out
 
 
+# ---------------------------------------------------------------- meaning checks (after parse_form)
+# parse_form checks that a value has the right shape (a date, a whole number); these check that the values make
+# sense for a worker and an employment contract. They return {field: message}; the caller raises FormError, so
+# nothing is saved and the message shows under the field.
+
+ADULT_AGE = 18
+MAX_PROBATION_MONTHS = 6      # Кодекс на труда, чл. 70, ал. 1: изпитателният срок е до 6 месеца
+MIN_LEAVE_DAYS = 20           # Кодекс на труда, чл. 155, ал. 4: основният платен годишен отпуск е поне 20 дни
+MAX_NOTICE_MONTHS = 12
+
+
+def _iso(value):
+    import datetime as _dt
+    try:
+        return _dt.date.fromisoformat(value) if value else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _years_between(born, on) -> int:
+    return on.year - born.year - ((on.month, on.day) < (born.month, born.day))
+
+
+def check_candidate(data: dict, today=None) -> dict:
+    """Dates of a worker that cannot be true: born in the future or under 18, a passport issued in the future,
+    before the birth, or expiring before it was issued."""
+    import datetime as _dt
+    today = today or _dt.date.today()
+    errors = {}
+    born, issued, expiry = (_iso(data.get(k)) for k in ("birth_date", "passport_issue_date", "passport_expiry"))
+    if born:
+        if born > today:
+            errors["birth_date"] = "Дата на раждане: датата е в бъдещето. Проверете годината"
+        elif _years_between(born, today) < ADULT_AGE:
+            errors["birth_date"] = (f"Дата на раждане: работникът излиза на {_years_between(born, today)} години "
+                                    f"(под {ADULT_AGE}). Проверете годината")
+    if issued:
+        if issued > today:
+            errors["passport_issue_date"] = "Дата на издаване на паспорта: датата е в бъдещето"
+        elif born and issued < born:
+            errors["passport_issue_date"] = "Дата на издаване на паспорта: паспортът е издаден преди раждането"
+    if issued and expiry and expiry <= issued:
+        errors["passport_expiry"] = "Валидност на паспорта: трябва да е след датата на издаване"
+    return errors
+
+
+_MONEY = re.compile(r"\d+(?:[.,]\d{1,2})?")
+
+
+def check_case(data: dict) -> dict:
+    """Contract terms that cannot go into an employment contract. Mutates data only to drop the spaces of an
+    amount typed as „1 077“ (stored as „1077“)."""
+    errors = {}
+    cm, pm, nm = data.get("contract_months"), data.get("probation_months"), data.get("notice_months")
+    if cm is not None and cm < 1:
+        errors["contract_months"] = "Срок на договора: трябва да е поне 1 месец"
+    if pm is not None:
+        if pm < 0 or pm > MAX_PROBATION_MONTHS:
+            errors["probation_months"] = (f"Изпитателен срок: от 0 до {MAX_PROBATION_MONTHS} месеца "
+                                          "(Кодекс на труда, чл. 70)")
+        elif cm is not None and cm >= 1 and pm > cm:
+            errors["probation_months"] = "Изпитателен срок: не може да е по-дълъг от срока на договора"
+    if nm is not None:
+        if nm < 0 or nm > MAX_NOTICE_MONTHS:
+            errors["notice_months"] = f"Предизвестие: от 0 до {MAX_NOTICE_MONTHS} месеца"
+        elif cm is not None and cm >= 1 and nm > cm:
+            errors["notice_months"] = "Предизвестие: не може да е по-дълго от срока на договора"
+    if data.get("leave_days") is not None and data["leave_days"] < MIN_LEAVE_DAYS:
+        errors["leave_days"] = (f"Платен годишен отпуск: поне {MIN_LEAVE_DAYS} дни (Кодекс на труда, чл. 155)")
+    if data.get("extra_leave_days") is not None and data["extra_leave_days"] < 0:
+        errors["extra_leave_days"] = "Допълнителен платен отпуск: не може да е отрицателен"
+    salary = data.get("salary")
+    if salary:
+        compact = re.sub(r"[\s ]+", "", salary)
+        if not _MONEY.fullmatch(compact) or float(compact.replace(",", ".")) <= 0:
+            errors["salary"] = "Основно месечно възнаграждение: само сума по-голяма от 0, напр. 1077 или 620.20"
+        else:
+            data["salary"] = compact
+    pay_day = data.get("pay_day")
+    if pay_day and not (pay_day.isdigit() and 1 <= int(pay_day) <= 31):
+        errors["pay_day"] = "Заплатата се изплаща до: число от 1 до 31"
+    counts = {}
+    for key, label in (("staff_count", "Брой наети служители"), ("foreign_staff_count", "От тях чужденци")):
+        raw = data.get(key)
+        if raw:
+            if not raw.isdigit():
+                errors[key] = f"{label}: само цяло число, 0 или повече"
+            else:
+                counts[key] = int(raw)
+    if len(counts) == 2 and counts["foreign_staff_count"] > counts["staff_count"]:
+        errors["foreign_staff_count"] = "От тях чужденци: не може да са повече от всички наети служители"
+    signed, start = _iso(data.get("contract_date")), _iso(data.get("start_date"))
+    if signed and start and start < signed:
+        errors["start_date"] = "Дата на постъпване: не може да е преди датата на трудовия договор"
+    return errors
+
+
+_CYR = re.compile(r"[А-Яа-яЁёЀ-ӿ]")
+_LAT = re.compile(r"[A-Za-z]")
+# patronymic markers of a passport name (Latin): the gender they mean
+_PATRONYMIC = ((re.compile(r"\b(UGLI|OGLI|OGLY|ULY|UULU)\b|(OVICH|EVICH)\b", re.I), "M"),
+               (re.compile(r"\b(KIZI|QIZI|GIZI|KYZY)\b|(OVNA|EVNA|ICHNA)\b", re.I), "F"))
+
+
+def candidate_warnings(data: dict) -> list[str]:
+    """Things a person should look at, but that do not stop the save: a name in the wrong script, a gender that
+    contradicts the patronymic, an empty gender (the documents then print „роден/а“, „г-н/г-жа“)."""
+    out = []
+    name_lat, name_cyr = data.get("name_lat") or "", data.get("name_cyr") or ""
+    if _CYR.search(name_lat):
+        out.append("Името на латиница съдържа кирилски букви (напр. „" + "".join(sorted(set(_CYR.findall(name_lat))))
+                   + "“) – в паспорта всички букви са латински.")
+    if _LAT.search(name_cyr):
+        out.append("Името на кирилица съдържа латински букви (напр. „" + "".join(sorted(set(_LAT.findall(name_cyr))))
+                   + "“) – проверете за сходни букви като e/е, a/а, o/о.")
+    gender = data.get("gender") or ""
+    if not gender:
+        out.append("Полът не е попълнен: документите ще изпишат двете форми (роден/родена, г-н/г-жа).")
+    else:
+        for pattern, meant in _PATRONYMIC:
+            if pattern.search(name_lat) and meant != gender:
+                out.append("Полът („" + ("мъж" if gender == "M" else "жена") + "“) не съвпада с бащиното име в "
+                           "паспорта – проверете пола.")
+                break
+    return out
+
+
 def column_labels() -> dict:
     """Bulgarian names of the database columns, for screens that show a column by name (История на
     промените): the form labels, the График fields and the few link columns."""
@@ -267,5 +394,8 @@ def column_labels() -> dict:
                 "employer_id": "Работодател (№ в базата)", "position_id": "Длъжност (№ в базата)",
                 "candidate_id": "Работник (№ в базата)", "case_type_id": "Вид случай (№ в базата)",
                 "workplace_address": "Адрес на месторабота", "original_name": "Файл", "category": "Група файлове",
-                "name": "Име", "is_extension": "Удължаване", "visa_type": "Тип виза"})
+                "name": "Име", "is_extension": "Удължаване", "visa_type": "Тип виза",
+                # a1_case_progress.status of a Стаф Мениджмънт case (case_pipeline.set_status): its own name, so
+                # it is not read as the free-text „status“ note of the case
+                "stage": "Етап на случая (Стаф Мениджмънт)"})
     return out

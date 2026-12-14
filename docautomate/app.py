@@ -28,13 +28,9 @@ from .db import get_db
 from . import pdf_overlay
 
 ROOT = Path(__file__).resolve().parent.parent
-# Starting values of a new case (contract terms). Per visa type only the contract length differs.
-CASE_DEFAULTS = {"contract_months": 36, "probation_months": 6, "currency": "евро", "pay_day": "30",
-                 "leave_days": 20, "extra_leave_days": 0, "notice_months": 3,
-                 "working_time": "пълно работно време по график на смени при условията на сумирано "
-                                 "изчисляване на работното време /СИРВ/",
-                 "doc_city": "София"}
-CONTRACT_MONTHS = {"3 години": 36, "Удължаване": 12, "3 месеца": 3, "1 година": 12}
+# Starting values of a new case (contract terms): one source in case_pipeline, shared with sm_import and sm_seed.
+CASE_DEFAULTS = case_pipeline.CASE_DEFAULTS
+CONTRACT_MONTHS = case_pipeline.CONTRACT_MONTHS
 EDITABLE_TEXT = {k for k, _ in sched.TEXT_FIELDS}
 EDITABLE_DATES = {k for k, _ in sched.DATE_FIELDS}
 MASTERS_DIR = ROOT / "masters"
@@ -418,13 +414,26 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             countries=d.execute("SELECT DISTINCT co.id, co.name FROM candidate ca JOIN country co"
                                 " ON co.id=ca.citizenship_id ORDER BY co.name").fetchall())
 
+    def _same_passport(passport_no, cid=None):
+        """Another worker with the same passport number (lookalike Cyrillic/Latin letters and spaces ignored, the
+        same key sm_import matches on), or None."""
+        from .sm_import import norm_passport
+        key = norm_passport(passport_no)
+        if not key:
+            return None
+        for r in get_db().execute("SELECT id, ref_no, name_cyr, name_lat, passport_no FROM candidate"
+                                  " WHERE id<>? ORDER BY id", (cid or 0,)):
+            if norm_passport(r["passport_no"]) == key:
+                return r
+        return None
+
     @app.route("/candidates/new", methods=["GET", "POST"])
     @app.route("/candidates/<int:cid>", methods=["GET", "POST"])
     def candidate(cid=None):
         d = get_db()
         row = _one("SELECT * FROM candidate WHERE id=?", cid) if cid else None
         values = dict(row) if row else {"employer_id": request.args.get("employer_id", type=int)}
-        errors = {}
+        errors, dup = {}, None
         if request.method == "POST":
             try:
                 data, errs = {}, {}
@@ -432,6 +441,21 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                     data = forms.parse_form(forms.CANDIDATE, request.form)
                 except forms.FormError as exc:
                     errs.update(exc.errors)
+                # dates that cannot be true (born in the future, passport expiring before issue) stop the save
+                errs.update({k: v for k, v in forms.check_candidate(data).items() if k not in errs})
+                dup = _same_passport(data.get("passport_no"), cid)
+                # a new worker, or a passport number changed into one another worker has: refused. A record that
+                # already shares its unchanged number (an old duplicate) can still be edited; the page links the
+                # other record so a person can resolve it.
+                from .sm_import import norm_passport
+                kept = row is not None and norm_passport(row["passport_no"]) == norm_passport(data.get("passport_no"))
+                if dup and kept:
+                    flash(f"Внимание: работник № {dup['ref_no'] or ''} има същия номер на паспорт – вероятно е "
+                          "същият човек, записан два пъти.", "warn")
+                elif dup and "passport_no" not in errs:
+                    errs["passport_no"] = (f"Номер на паспорт: вече има работник с този паспорт – "
+                                           f"№ {dup['ref_no'] or ''} {dup['name_cyr'] or dup['name_lat'] or ''}".rstrip()
+                                           + ". Отворете него, вместо да създавате втори запис.")
                 data.update(_worker_links(request.form, errs, row))
                 if errs:
                     raise forms.FormError(errs)
@@ -445,6 +469,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                     _save_uploads("worker", cid, "passport", passports)
                 airtable_sync.enqueue(cid)
                 flash("Работникът е записан.", "ok")
+                for w in forms.candidate_warnings(data):
+                    flash("Проверете: " + w, "warn")
                 return redirect(url_for("candidate", cid=cid))
             except forms.FormError as exc:
                 errors = exc.errors
@@ -453,7 +479,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             'SELECT c.*, e.name AS employer, ct.name AS ctype FROM "case" c JOIN employer e ON e.id=c.employer_id'
             " JOIN case_type ct ON ct.id=c.case_type_id WHERE c.candidate_id=? ORDER BY c.created_at DESC",
             (cid or 0,)).fetchall()
-        return render_template("candidate.html", row=row, values=values, errors=errors,
+        return render_template("candidate.html", row=row, values=values, errors=errors, dup=dup,
                                fields=forms.CANDIDATE, countries=_countries(), cases=cases,
                                ocr=mrz.ocr_available(), attach_groups=dbm.WORKER_ATTACHMENTS,
                                files=_attachments("worker", cid) if cid else {}, **_worker_choices(),
@@ -1613,6 +1639,24 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
 
     CASE_LINKS = ("candidate_id", "employer_id", "position_id", "case_type_id")
 
+    def _case_warnings(links, ct, data) -> list[str]:
+        """What a person should look at after saving a case, without stopping the save: the worker's profile says
+        another employer or visa type than the case, or the contract term does not fit the case type."""
+        out = []
+        w = get_db().execute("SELECT employer_id, visa_type FROM candidate WHERE id=?",
+                             (links["candidate_id"],)).fetchone()
+        if w and w["employer_id"] and links["employer_id"] and w["employer_id"] != links["employer_id"]:
+            out.append("в профила на работника е избран друг работодател. Мястото на работа в документите се "
+                       "взема от длъжността или от адресите на работодателя на случая, не от профила.")
+        visa = case_pipeline.visa_type_for(ct)
+        if w and w["visa_type"] and visa and w["visa_type"] != visa:
+            out.append(f"типът виза в профила на работника е „{w['visa_type']}“, а видът случай е за „{visa}“.")
+        expected = CONTRACT_MONTHS.get(visa) if visa and visa != "Удължаване" else None
+        if expected and data.get("contract_months") and data["contract_months"] != expected:
+            out.append(f"срокът на договора е {data['contract_months']} месеца, а видът случай „{ct['name']}“ е за "
+                       f"{expected} месеца.")
+        return out
+
     @app.route("/cases/new", methods=["GET", "POST"])
     @app.route("/cases/<int:case_id>/edit", methods=["GET", "POST"])
     def case_edit(case_id=None):
@@ -1656,10 +1700,19 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                     values["case_type_id"] = ct["id"]
         if locked:
             values.update(candidate_id=locked["id"], employer_id=locked["employer_id"], position_id=locked["position_id"])
+        # an existing case keeps its worker: the worker is chosen once, when the case is made (client, 03.12.2026:
+        # a list search that picks for you put a case on the wrong person). Another worker = a new case.
+        case_worker = None
+        if row:
+            case_worker = _one("SELECT id, ref_no, name_cyr, name_lat, passport_no FROM candidate WHERE id=?",
+                               row["candidate_id"])
         errors = {}
         if request.method == "POST":
             try:
                 data = forms.parse_form(forms.CASE, request.form)
+                term_errors = forms.check_case(data)   # contract terms that cannot go into a contract
+                if term_errors:
+                    raise forms.FormError(term_errors)
                 links = {}
                 for k in CASE_LINKS:
                     v = request.form.get(k, "").strip()
@@ -1670,6 +1723,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                                                               "работника, после отворете случая оттам отново."})
                     links.update(candidate_id=locked["id"], employer_id=locked["employer_id"],
                                  position_id=locked["position_id"])
+                if row:      # the case's worker, whatever the browser sent
+                    links["candidate_id"] = row["candidate_id"]
                 missing = [lbl for k, lbl in (("candidate_id", "Работник"), ("employer_id", "Работодател"),
                                               ("case_type_id", "Вид случай")) if not links[k]]
                 if missing:
@@ -1678,8 +1733,23 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                     p = d.execute("SELECT employer_id FROM position WHERE id=?", (links["position_id"],)).fetchone()
                     if not p or p["employer_id"] != links["employer_id"]:
                         raise forms.FormError({"position_id": "Длъжността не е на избрания работодател."})
+                new_ct = d.execute("SELECT * FROM case_type WHERE id=?", (links["case_type_id"],)).fetchone()
+                if not new_ct:
+                    raise forms.FormError({"Вид случай": "Вид случай: няма такъв вид"})
+                if row and new_ct["id"] != row["case_type_id"] and \
+                        case_pipeline.family_of(new_ct) == pipeline.FAMILY_SM:
+                    # a Стаф Мениджмънт case keeps its stage in the case: the new type must have that stage
+                    prog = d.execute("SELECT status FROM a1_case_progress WHERE case_id=?", (case_id,)).fetchone()
+                    if prog:
+                        try:
+                            case_pipeline.validate_status(new_ct, prog["status"])
+                        except ValueError:
+                            raise forms.FormError({"Вид случай": (
+                                f"Вид случай: случаят е на етап „{prog['status']}“, а във вида „{new_ct['name']}“ "
+                                "такъв етап няма. Видът не е сменен – отворете нов случай от този вид.")})
                 data.update(links)
                 msg = "Случаят е записан."
+                warnings = _case_warnings(links, new_ct, data)
                 if row:
                     _update("case", case_id, data)
                 else:
@@ -1695,6 +1765,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                         # history under this person, so the Airtable read keeps it)
                         msg += " Работникът е в статус „Нов“."
                 flash(msg, "ok")
+                for w in warnings:
+                    flash("Проверете: " + w, "warn")
                 return redirect(url_for("case_view", case_id=case_id))
             except forms.FormError as exc:
                 errors, values = exc.errors, {**values, **request.form.to_dict()}
@@ -1703,6 +1775,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                                   position_id=locked["position_id"])
         return render_template(
             "case_edit.html", row=row, values=values, errors=errors, fields=forms.CASE, copy_id=copy_id, locked=locked,
+            case_worker=case_worker,
             candidates=d.execute("SELECT id, name_cyr, name_lat, passport_no FROM candidate ORDER BY name_cyr").fetchall(),
             employers=d.execute("SELECT id, name FROM employer ORDER BY name").fetchall(),
             positions=d.execute("SELECT id, employer_id, title, nkpd FROM position ORDER BY title").fetchall(),
@@ -1829,7 +1902,12 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             if skipped:
                 flash("Не са генерирани, защото няма текст при длъжността: " + ", ".join(skipped) + ".", "error")
         d = get_db()
-        case_pipeline.set_status(d, case_id, step.next, by=auth.username())
+        try:
+            case_pipeline.set_status(d, case_id, step.next, by=auth.username())   # checks the stage is on the path
+        except ValueError as exc:
+            d.rollback()
+            flash(f"Етапът не е сменен: {exc}", "error")
+            return redirect(back)
         d.commit()
         text = f"Статус: „{step.current}“ → „{step.next}“."
         short = [chk.label for chk in step.warnings if not chk.blank]
@@ -1857,7 +1935,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 flash(e, "error")
             return redirect(back)
         d = get_db()
-        case_pipeline.update_schedule(d, case_id, values)
+        case_pipeline.update_schedule(d, case_id, values, by=auth.username())   # each changed field is audited
         d.commit()
         flash("Графикът на случая е записан.", "ok")
         return redirect(back)

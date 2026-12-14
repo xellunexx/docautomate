@@ -8,7 +8,12 @@ Design:
     `candidate.employer_id`, and given exactly one Staff Management case (`"case"` +
     `a1_case_progress`, recovering `Подаден за апостил` from source status/notes).
   * Re-running the import against the same database creates zero duplicate employers, workers,
-    notes or cases, and preserves operator-entered fields (phone, email, notes, later edits).
+    notes or cases, and preserves operator-entered fields (phone, email, notes, later edits). An employer
+    fact that is already stored and differs from the source (e.g. a seat set by set_workplace) is never
+    overwritten silently: the import stops and lists the difference unless --update-employer is given.
+  * Dates must be unambiguous: when no value in the batch shows whether the export is day-first or
+    month-first (every day and month <= 12), the import stops until --date-format dmy|mdy is given.
+  * A birth date in the future or under 18 years, and an apostille date in the future, are bad rows.
   * Personal data exposure in logs/output is minimised: full ЕГН values are never printed or
     written to `audit_log`.
 
@@ -20,6 +25,7 @@ Example:
 from __future__ import annotations
 
 import argparse
+import datetime as _dt
 import json
 import re
 import sqlite3
@@ -28,7 +34,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import auth, case_pipeline, importer, pipeline, schedule as sched, sm_seed
-from .db import connect, init_db
+from .db import connect, find_country, init_db
+
+APOSTILLE_COLUMN = "Дата апостил"
 
 IMPORT_USER = "импорт Стаф Мениджмънт"
 
@@ -83,6 +91,74 @@ class EmployerSpec:
         if self.rep_gender not in ("", "M", "F"):
             errors.append("Работодател: невалиден пол на управителя (позволени: '', 'M', 'F')")
         return errors
+
+    def warnings(self) -> list[str]:
+        """Checks of the official check digits (ЕИК, ЕГН) and the ЕГН's date and gender. Reported, not refused:
+        the numbers are typed from the company register and a person confirms them."""
+        out = []
+        eik = norm_eik(self.eik)
+        if re.fullmatch(r"\d{9}(\d{4})?", eik) and not eik_valid(eik):
+            out.append("Работодател: контролната цифра на ЕИК не съвпада – проверете ЕИК")
+        egn = re.sub(r"\s+", "", self.rep_egn.strip())
+        if re.fullmatch(r"\d{10}", egn):
+            if not egn_valid(egn):
+                out.append("Работодател: ЕГН на управителя не е валидно (дата или контролна цифра)")
+            elif self.rep_gender and egn_gender(egn) != self.rep_gender:
+                out.append("Работодател: полът на управителя не съвпада с ЕГН")
+        return out
+
+
+def _eik_digit(digits: str, weights) -> int:
+    return sum(int(d) * w for d, w in zip(digits, weights)) % 11
+
+
+def eik_valid(eik: str) -> bool:
+    """Bulgarian ЕИК / БУЛСТАТ check digits (9 digits, or 13 for a branch)."""
+    if not re.fullmatch(r"\d{9}(\d{4})?", eik or ""):
+        return False
+    r = _eik_digit(eik[:8], range(1, 9))
+    if r == 10:
+        r = _eik_digit(eik[:8], range(3, 11))
+        r = 0 if r == 10 else r
+    if r != int(eik[8]):
+        return False
+    if len(eik) == 9:
+        return True
+    r = _eik_digit(eik[8:12], (2, 7, 3, 5))
+    if r == 10:
+        r = _eik_digit(eik[8:12], (4, 9, 5, 7))
+        r = 0 if r == 10 else r
+    return r == int(eik[12])
+
+
+def egn_date(egn: str):
+    """The birth date coded in an ЕГН (month +20 for 1800s, +40 for 2000s), or None."""
+    if not re.fullmatch(r"\d{10}", egn or ""):
+        return None
+    y, m, d = int(egn[:2]), int(egn[2:4]), int(egn[4:6])
+    if m > 40:
+        y, m = 2000 + y, m - 40
+    elif m > 20:
+        y, m = 1800 + y, m - 20
+    else:
+        y += 1900
+    try:
+        return _dt.date(y, m, d)
+    except ValueError:
+        return None
+
+
+def egn_valid(egn: str) -> bool:
+    """Bulgarian ЕГН: a real birth date and the check digit (weights 2,4,8,5,10,9,7,3,6; mod 11, 10 -> 0)."""
+    if egn_date(egn) is None:
+        return False
+    r = sum(int(d) * w for d, w in zip(egn, (2, 4, 8, 5, 10, 9, 7, 3, 6))) % 11
+    return (0 if r == 10 else r) == int(egn[9])
+
+
+def egn_gender(egn: str) -> str:
+    """'M' or 'F' from the ninth digit of an ЕГН (even = male)."""
+    return "M" if int(egn[8]) % 2 == 0 else "F"
 
 
 @dataclass
@@ -145,8 +221,12 @@ def _audit(conn: sqlite3.Connection, action: str, entity: str, entity_id: int,
     )
 
 
-def upsert_canonical_employer(conn: sqlite3.Connection, spec: EmployerSpec) -> tuple[int, str]:
-    """Create or canonically update the single employer row. Never creates duplicates."""
+def upsert_canonical_employer(conn: sqlite3.Connection, spec: EmployerSpec,
+                              update_existing: bool = False) -> tuple[int, str]:
+    """Create or canonically update the single employer row. Never creates duplicates.
+    An empty stored fact is filled from the source. A stored fact that differs from the source (an operator's edit,
+    the seat set by set_workplace) is overwritten only with update_existing; otherwise the import stops and lists
+    the differences."""
     errs = spec.validate()
     if errs:
         raise BatchImportError("; ".join(errs), errs)
@@ -190,10 +270,19 @@ def upsert_canonical_employer(conn: sqlite3.Connection, spec: EmployerSpec) -> t
         return eid, "created"
 
     eid = existing["id"]
-    updates = {}
+    updates, conflicts = {}, []
     for col in ("name", "eik", "address", "rep_name", "rep_role", "rep_egn"):
         if clean[col] and (existing[col] or "") != clean[col]:
             updates[col] = clean[col]
+            if (existing[col] or "").strip():
+                old, new = (mask_egn(existing[col]), mask_egn(clean[col])) if col == "rep_egn" \
+                    else (existing[col], clean[col])
+                conflicts.append(f"{col}: в базата „{old}“, в източника „{new}“")
+    if conflicts and not update_existing:
+        raise BatchImportError(
+            f"Данните на работодател id={eid} в базата се различават от източника (може да са сменени от човек "
+            "или от set_workplace). Нищо не е записано. Проверете и пуснете отново с --update-employer, ако "
+            "източникът е верният.", conflicts)
     if clean["rep_gender"] and not (existing["rep_gender"] or ""):
         updates["rep_gender"] = clean["rep_gender"]
 
@@ -247,6 +336,51 @@ def _find_matching_candidates(conn: sqlite3.Connection, passport_norm: str,
     return []
 
 
+_DATE_PARTS = re.compile(r"(\d{1,2})[/.](\d{1,2})[/.](\d{2,4})")
+
+
+def date_order(values: list[str], date_format: str | None = None) -> bool:
+    """True = day first. An explicit --date-format (dmy / mdy) wins. Otherwise a value with a part > 12 decides;
+    when none decides and some value could be read both ways (e.g. 3/4/1990), the batch is refused instead of
+    guessed."""
+    if date_format:
+        if date_format not in ("dmy", "mdy"):
+            raise BatchImportError("--date-format е dmy (ден/месец/година) или mdy (месец/ден/година).")
+        return date_format == "dmy"
+    ambiguous = []
+    for v in values:
+        m = _DATE_PARTS.fullmatch((v or "").strip().rstrip("."))
+        if not m:
+            continue
+        a, b = int(m.group(1)), int(m.group(2))
+        if a > 12 or b > 12:
+            return importer._detect_day_first(values)
+        if a != b:
+            ambiguous.append(v.strip())
+    if ambiguous:
+        raise BatchImportError(
+            "Датите в източника могат да се прочетат и като ден/месец, и като месец/ден (напр. "
+            f"„{ambiguous[0]}“), а нито една не показва реда. Нищо не е записано. Пуснете отново с "
+            "--date-format dmy или --date-format mdy според експорта.")
+    return True
+
+
+def _single_position(conn: sqlite3.Connection, employer_id: int, position_id: int | None, stats) -> int | None:
+    """The position new SM cases get: the one given, else the employer's only position, else none (warned)."""
+    if position_id:
+        pos = conn.execute("SELECT employer_id FROM position WHERE id=?", (position_id,)).fetchone()
+        if not pos or pos["employer_id"] != employer_id:
+            raise BatchImportError("Избраната длъжност (--position-id) не е на каноничния работодател.")
+        return position_id
+    rows = conn.execute("SELECT id FROM position WHERE employer_id=? ORDER BY id", (employer_id,)).fetchall()
+    if len(rows) == 1:
+        return rows[0]["id"]
+    stats.warnings.append(
+        "новите SM случаи са без длъжност: работодателят има " + (f"{len(rows)} длъжности" if rows else "няма длъжност")
+        + " – изберете с --position-id (без длъжност договорът взема минималната заплата и празно НКПД)")
+    return None
+
+
 def import_sm_batch(
     conn: sqlite3.Connection,
     records: list[dict],
@@ -255,6 +389,10 @@ def import_sm_batch(
     case_type_id: int | None = None,
     open_cases: bool = True,
     dry_run: bool = False,
+    date_format: str | None = None,
+    update_employer: bool = False,
+    position_id: int | None = None,
+    today: _dt.date | None = None,
 ) -> BatchStats:
     """Validate and idempotently import/link an authoritative SM worker batch in one transaction."""
     auth.init(conn)
@@ -280,10 +418,12 @@ def import_sm_batch(
         importer._text(rec.get(importer.F_DOB))
         for _, rec, _ in canon_rows
     ] + [
-        importer._text(rec.get("Дата апостил"))
+        importer._text(rec.get(APOSTILLE_COLUMN))
         for _, rec, _ in canon_rows
     ]
-    day_first = importer._detect_day_first(date_samples)
+    day_first = date_order(date_samples, date_format)
+    today = today or _dt.date.today()
+    firm_key = importer.name_key(employer_spec.name)
 
     # Validate every row BEFORE mutating anything.
     seen_passports: dict[str, int] = {}
@@ -296,7 +436,7 @@ def import_sm_batch(
         passport_key = norm_passport(passport_raw)
         dob_raw = importer._text(rec.get(importer.F_DOB))
         dob_iso = importer.to_iso(dob_raw, day_first) if dob_raw else None
-        apostille_raw = importer._text(rec.get("Дата апостил"))
+        apostille_raw = importer._text(rec.get(APOSTILLE_COLUMN))
         apostille_iso = importer.to_iso(apostille_raw, day_first) if apostille_raw else None
 
         row_errs = []
@@ -308,6 +448,15 @@ def import_sm_batch(
             row_errs.append(f"невалидна дата на раждане „{dob_raw}“")
         if apostille_raw and not apostille_iso:
             row_errs.append(f"невалидна дата апостил „{apostille_raw}“")
+        if dob_iso:
+            born = _dt.date.fromisoformat(dob_iso)
+            age = today.year - born.year - ((today.month, today.day) < (born.month, born.day))
+            if born > today:
+                row_errs.append(f"датата на раждане „{dob_raw}“ е в бъдещето")
+            elif age < 18:
+                row_errs.append(f"датата на раждане „{dob_raw}“ прави работника на {age} години (под 18)")
+        if apostille_iso and _dt.date.fromisoformat(apostille_iso) > today:
+            row_errs.append(f"датата апостил „{apostille_raw}“ е в бъдещето")
         if passport_key and passport_key in seen_passports:
             row_errs.append(f"дублиран паспорт в източника (първо на ред {seen_passports[passport_key]})")
         if name_cyr and dob_iso and (name_cyr, dob_iso) in seen_name_dob:
@@ -335,7 +484,22 @@ def import_sm_batch(
         note_lines: list[str] = []
         if status_raw and status_raw not in sched.ALL_STATUSES:
             note_lines.append(f"Статус в Airtable: {status_raw}")
-        note_lines.extend(extras)
+        # the apostille date has its own column (candidate.apostille_date): not a note line too
+        note_lines.extend(x for x in extras
+                          if importer._col_key(x.split(":", 1)[0]) != importer._col_key(APOSTILLE_COLUMN))
+        firm = importer._text(rec.get(importer.F_EMPLOYER))
+        if firm and importer.name_key(firm) != firm_key:
+            stats.warnings.append(f"ред {line_no}: в колона „Фирма“ пише „{firm}“, а работникът се свързва към "
+                                  f"„{employer_spec.name.strip()}“ – проверете")
+            note_lines.append(f"Фирма в източника: {firm}")
+        position_txt = importer._text(rec.get(importer.F_POSITION))
+        if position_txt:
+            note_lines.append(f"Позиция в източника: {position_txt}")
+        country_txt = importer._text(rec.get(importer.F_COUNTRY))
+        country = find_country(conn, country_txt) if country_txt else None
+        if country_txt and country is None:
+            stats.warnings.append(f"ред {line_no}: непозната държава „{country_txt}“ – гражданството не е попълнено")
+            note_lines.append(f"Държава в източника: {country_txt}")
 
         parsed.append({
             "line_no": line_no,
@@ -347,6 +511,8 @@ def import_sm_batch(
             "status": cand_status,
             "raw_status": status_raw,
             "note_lines": note_lines,
+            "apostille_date": apostille_iso,
+            "citizenship_id": country["id"] if country else None,
         })
 
     if stats.bad_rows:
@@ -355,15 +521,17 @@ def import_sm_batch(
             stats.bad_rows,
         )
 
+    stats.warnings.extend(employer_spec.warnings())
     try:
-        emp_id, emp_action = upsert_canonical_employer(conn, employer_spec)
+        emp_id, emp_action = upsert_canonical_employer(conn, employer_spec, update_employer)
         stats.employer_id = emp_id
         stats.employer_action = emp_action
 
         sm_ct = _default_sm_case_type(conn, case_type_id) if open_cases else None
         sm_visa = case_pipeline.visa_type_for(sm_ct) if sm_ct else ""
         sm_path = pipeline.path_for(sm_visa, pipeline.FAMILY_SM) if sm_ct else ()
-        sm_months = sm_seed.CONTRACT_MONTHS.get(sm_visa, 36) if sm_ct else 36
+        sm_terms = case_pipeline.case_defaults(sm_visa)
+        sm_position = _single_position(conn, emp_id, position_id, stats) if sm_ct else None
 
         for item in parsed:
             matches = _find_matching_candidates(conn, item["passport_key"], item["name_cyr"], item["birth_date"])
@@ -372,6 +540,13 @@ def import_sm_batch(
                     f"ред {item['line_no']}: намерени са {len(matches)} съвпадащи работника в базата "
                     f"(ids={[m['id'] for m in matches]}); импортът спира без запис."
                 )
+            if matches and item["passport_key"] and norm_passport(matches[0]["passport_no"]) \
+                    and norm_passport(matches[0]["passport_no"]) != item["passport_key"]:
+                # found by name + birth date, but the stored passport is another one: maybe another person with the
+                # same name, maybe a renewed passport – a person decides, the import does not merge them
+                raise BatchImportError(
+                    f"ред {item['line_no']}: работник id={matches[0]['id']} има същото име и дата на раждане, но друг "
+                    "номер на паспорт; импортът спира без запис. Проверете дали е същият човек.")
 
             if not matches:
                 notes_val = "\n".join(item["note_lines"])
@@ -383,6 +558,8 @@ def import_sm_batch(
                     "status": item["status"],
                     "notes": notes_val,
                     "employer_id": emp_id,
+                    "apostille_date": item["apostille_date"],
+                    "citizenship_id": item["citizenship_id"],
                 }
                 cols = {k: v for k, v in cols.items() if v not in (None, "")}
                 cid = conn.execute(
@@ -405,7 +582,8 @@ def import_sm_batch(
                         f"(employer_id={existing['employer_id']}); импортът не презаписва чужд работодател."
                     )
                 updates = {}
-                for col in ("name_cyr", "name_lat", "birth_date", "passport_no", "status"):
+                for col in ("name_cyr", "name_lat", "birth_date", "passport_no", "status", "apostille_date",
+                            "citizenship_id"):
                     val = item[col]
                     if val not in (None, "") and not existing[col]:
                         updates[col] = val
@@ -444,10 +622,11 @@ def import_sm_batch(
                     stats.cases_existing += 1
                     stats.case_stage_counts[prog["status"]] = stats.case_stage_counts.get(prog["status"], 0) + 1
                 else:
+                    cols = {"candidate_id": cid, "employer_id": emp_id, "case_type_id": sm_ct["id"],
+                            "position_id": sm_position, **sm_terms}
                     case_id = conn.execute(
-                        'INSERT INTO "case" (candidate_id, employer_id, case_type_id, contract_months)'
-                        " VALUES (?,?,?,?)",
-                        (cid, emp_id, sm_ct["id"], sm_months),
+                        f'INSERT INTO "case" ({", ".join(cols)}) VALUES ({", ".join("?" * len(cols))})',
+                        list(cols.values()),
                     ).lastrowid
                     prog = case_pipeline.ensure_progress(conn, case_id, initial_stage)
                     _audit(conn, "create", "case", case_id, f"случай {case_id}")
@@ -590,6 +769,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--employer-rep-gender", default=None, help="пол на представляващия ('', 'M', 'F')")
     p.add_argument("--case-type-id", type=int, default=None, help="SM вид случай (по подразбиране: 3 години)")
     p.add_argument("--no-cases", action="store_true", help="не отваряй SM случаи, само свържи работниците")
+    p.add_argument("--position-id", type=int, default=None,
+                   help="длъжност за новите SM случаи (по подразбиране: единствената длъжност на работодателя)")
+    p.add_argument("--date-format", choices=("dmy", "mdy"), default=None,
+                   help="ред на датите в CSV: dmy = ден/месец/година, mdy = месец/ден/година (нужен, когато датите "
+                        "не показват реда)")
+    p.add_argument("--update-employer", action="store_true",
+                   help="презапиши записаните данни на работодателя с тези от източника (иначе разлика спира импорта)")
     p.add_argument("--dry-run", action="store_true", help="проба: показва резултата и връща транзакцията назад")
     p.add_argument("--verify", action="store_true", help="провери инвариантите след импорта (или без запис с --dry-run)")
     return p
@@ -618,6 +804,9 @@ def main(argv=None) -> int:
             case_type_id=args.case_type_id,
             open_cases=not args.no_cases,
             dry_run=False,
+            date_format=args.date_format,
+            update_employer=args.update_employer,
+            position_id=args.position_id,
         )
         if args.dry_run:
             stats.dry_run = True

@@ -32,15 +32,24 @@
         <p>{{ locked.position or '—' }}</p><p class="help">От профила на работника. Без длъжност обосновката и ДХ не се генерират.</p>
       </div>
       {% else %}
+      {% if case_worker %}
+      <div class="field">
+        <label>Работник</label>
+        <input type="hidden" name="candidate_id" value="{{ case_worker.id }}">
+        <p><a href="{{ url_for('candidate', cid=case_worker.id) }}" data-help="candidate" title="Работникът на случая. Не се сменя в записан случай – за друг работник отворете нов случай">№ {{ case_worker.ref_no }} {{ case_worker.name_cyr or case_worker.name_lat }}</a>{{ ' · ' ~ case_worker.passport_no if case_worker.passport_no }}</p>
+        <p class="help">Работникът на записан случай не се сменя. За друг работник отворете нов случай от неговия профил.</p>
+      </div>
+      {% else %}
       <div class="field {{ 'has-error' if errors.get('Работник') }}">
         <label for="f-candidate">Работник <span class="req">*</span></label>
-        <input id="cand-search" placeholder="Търси: име или паспорт…" autocomplete="off" aria-label="Търси работник в списъка по име или паспорт" data-help="cand-search" title="Пишете и първото съвпадение се избира в списъка отдолу">
+        <input id="cand-search" placeholder="Търси: име или паспорт…" autocomplete="off" aria-label="Търси работник в списъка по име или паспорт" data-help="cand-search" title="Пишете, за да стесните списъка отдолу. Работникът се избира сам само ако остане един – иначе го изберете от списъка">
         <select id="f-candidate" name="candidate_id" required data-help="candidate" title="Работникът на случая. Задължително">
           <option value="">—</option>
           {% for c in candidates %}<option value="{{ c.id }}" {{ 'selected' if values.candidate_id|string == c.id|string }}>{{ c.name_cyr or c.name_lat }}{{ ' · ' ~ c.passport_no if c.passport_no }}</option>{% endfor %}
         </select>
         <p class="help">Няма го в списъка? <a href="{{ url_for('candidate') }}" target="_blank" title="Отваря нов работник в нов раздел. След запис презаредете тази страница.">Добавете нов работник</a> (в нов раздел, после презаредете тази страница – въведеното тук ще се изгуби).</p>
       </div>
+      {% endif %}
       <div class="field {{ 'has-error' if errors.get('Работодател') }}">
         <label for="f-employer">Работодател <span class="req">*</span></label>
         <select id="f-employer" name="employer_id" required data-help="employer" title="Работодателят на случая. Задължително">
@@ -64,7 +73,7 @@
           {% if not values.case_type_id %}<option value="">— изберете —</option>{% endif %}
           {% for t in case_types %}<option value="{{ t.id }}" {{ 'selected' if values.case_type_id|string == t.id|string }}>{{ t.name }}</option>{% endfor %}
         </select>
-        <p class="help">Определя кои бланки се генерират (кои бланки има всеки вид – в меню Бланки).</p>
+        {% if errors.get('Вид случай') %}<p class="err">{{ errors['Вид случай'] }}</p>{% else %}<p class="help">Определя кои бланки се генерират (кои бланки има всеки вид – в меню Бланки).</p>{% endif %}
       </div>
     </div>
   </fieldset>
@@ -94,8 +103,11 @@
   const search = document.getElementById('cand-search'), sel = document.getElementById('f-candidate');
   if (search && sel) search.addEventListener('input', () => {
     const q = search.value.toLowerCase();
+    // the search narrows the list; it chooses a worker only when exactly one is left (client, 03.12.2026: choosing
+    // the first of several matches while typing put a case on the wrong worker). filterOptions drops a choice the
+    // search hides, so it is never sent unseen.
     const shown = filterOptions(sel, function (o) { return o.text.toLowerCase().includes(q); });
-    if (q) sel.value = shown.length ? shown[0].value : '';  // the first match; no match: nothing is sent
+    if (q && shown.length === 1) sel.value = shown[0].value;
   });
 })();
 </script>
