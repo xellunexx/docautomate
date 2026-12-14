@@ -19,7 +19,7 @@ PORTAL_FIELDS = ("id", "name", "initials", "born", "profession", "country", "sta
                  "reservable", "preliminary", "free_from", "arrival", "docs_valid_to", "photo", "cv",
                  "experience", "languages", "video_url", "video_file", "media_consent_revoked",
                  "in_bg_since", "history", "rating", "rating_count", "employers_rated", "previous",
-                 "first_in_bg")
+                 "first_in_bg", "busy")
 
 
 @dataclass
@@ -222,6 +222,9 @@ def portal_cards(conn, sts: dict[int, WorkerState], today: date, with_cv: bool =
             "profession": st.profession, "country": w.country, "status_key": status.key,
             "status_label": status.label, "reservable": status.reservable, "preliminary": status.preliminary,
             "free_from": status.free_from, "arrival": status.arrival,
+            # (start, end|None) of the worker's current and future assignments: dates only, never whose (LEASING-2:
+            # the reservation form's default period ends before the next one)
+            "busy": status.busy,
             "docs_valid_to": lease_status.d(w.residence_until).strftime("%m.%Y") if w.residence_until and
             lease_status.d(w.residence_until) else "",
             "media_consent_revoked": bool((p.get("media_consent_revoked_at") or "").strip()),

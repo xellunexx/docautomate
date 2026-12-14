@@ -696,14 +696,21 @@ def margin_report(conn, months: list[str], today: date) -> dict:
 
 def freeing(conn, today: date, days_: int) -> list:
     """Workers at work whose assignment ends inside the next `days_` days (spec 5.6: 30/60), as (state, the day
-    after the end). The end is the assignment's (`Status.until`, back-to-back assignments joined), not
-    `free_from`, the first day a reservation fits, which the portal uses (battery P-5)."""
+    after the end, the day the worker is booked again or None). The end is the assignment's (`Status.until`,
+    back-to-back assignments joined), not `free_from`, the first day a reservation fits, which the portal uses
+    (battery P-5). A worker booked again so soon after that not even the shortest reservation fits in between
+    (`lease_status.first_fit`, an open-ended follow-up included) is not freeing and is left out (LEASING-1); one
+    booked again later is listed with that day, so the report never calls a booked worker simply free."""
     from . import lease_workers
     until = today + timedelta(days=days_)
     out = []
     for st in lease_workers.states(conn, today).values():
         if st.status.key == "working" and st.status.until and st.status.until <= until:
-            out.append((st, st.status.until + timedelta(days=1)))
+            day = st.status.until + timedelta(days=1)
+            if lease_status.first_fit(st.status.busy, day) != day:
+                continue
+            last = lease_status.free_until(st.status.busy, day)
+            out.append((st, day, last + timedelta(days=1) if last is not None else None))
     return sorted(out, key=lambda x: (x[1], x[0].w.id))
 
 

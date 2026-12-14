@@ -22,7 +22,7 @@
   {% else %}<tr><td colspan="4" class="muted">Няма данни.</td></tr>{% endfor %}</tbody></table></section>
 <section class="panel"><h2>Освобождават се до 30 / 60 дни</h2>
   {% for n, items in freeing %}<h3>До {{ n }} {{ n|count_word('ден','дни') }} ({{ items|length }})</h3>
-  <ul>{% for st, day in items %}<li>№ {{ st.w.ref_no or st.w.id }} {{ st.w.name_lat or st.w.name_cyr }} – {{ st.profession or '—' }}, свободен от {{ day|bgdate }}</li>{% else %}<li class="muted">Няма.</li>{% endfor %}</ul>{% endfor %}
+  <ul>{% for st, day, again in items %}<li>№ {{ st.w.ref_no or st.w.id }} {{ st.w.name_lat or st.w.name_cyr }} – {{ st.profession or '—' }}, свободен от {{ day|bgdate }}{% if again %}, отново зает от {{ again|bgdate }}{% endif %}</li>{% else %}<li class="muted">Няма.</li>{% endfor %}</ul>{% endfor %}
 </section>
 <section class="panel"><h2>Неплатени и просрочени фактури</h2><table class="list">
   <thead><tr><th>Работодател</th><th>Фактура</th><th>Период</th><th>Падеж</th><th>Остават</th><th>Статус</th></tr></thead>

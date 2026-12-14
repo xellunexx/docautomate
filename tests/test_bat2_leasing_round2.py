@@ -261,11 +261,13 @@ def test_p5_freeing_counts_the_assignment_end_not_the_next_reservable_day(lapp):
     ns = seed(lapp)
     end = TODAY + timedelta(days=10)
     assign(lapp, ns.anil, ns.a, TODAY - timedelta(days=30), end, ns.eor)
-    assign(lapp, ns.anil, ns.b, end + timedelta(days=3), None, ns.eor)        # open-ended follow-up
+    # open-ended follow-up after a gap a reservation fits in (battery 3 LEASING-1: a gap shorter than the shortest
+    # reservation leaves the worker out, test_bat3_leasing)
+    assign(lapp, ns.anil, ns.b, end + timedelta(days=10), None, ns.eor)
     conn = db(lapp)
     rows = lease_pay.freeing(conn, TODAY, 30)
     conn.close()
-    got = {st.w.id: day for st, day in rows}
+    got = {st.w.id: day for st, day, _again in rows}
     assert got.get(ns.anil) == end + timedelta(days=1), got
 
 
@@ -273,7 +275,7 @@ def test_p5_the_report_page_shows_the_day_after_the_end(lapp, staff):
     ns = seed(lapp)
     end = TODAY + timedelta(days=10)
     assign(lapp, ns.anil, ns.a, TODAY - timedelta(days=30), end, ns.eor)
-    assign(lapp, ns.anil, ns.b, end + timedelta(days=3), end + timedelta(days=90), ns.eor)
+    assign(lapp, ns.anil, ns.b, end + timedelta(days=10), end + timedelta(days=90), ns.eor)
     page = staff.get("/leasing/reports").get_data(as_text=True)
     part = page.split("До 30 дни")[1].split("До 60 дни")[0]
     assert "Anil Sharma" in part and f"свободен от {end + timedelta(days=1):%d.%m.%Y}" in part, part

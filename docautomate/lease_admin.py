@@ -541,12 +541,23 @@ def _refs(sts, ids) -> str:
 @bp.post("/links/<int:lid>/<action>")
 def link_action(lid, action):
     db = get_db()
-    row = _one("SELECT l.*, e.name AS employer, p.closed_at AS preview_closed FROM a3_link l"
-               " JOIN employer e ON e.id=l.employer_id LEFT JOIN a3_link_preview p ON p.link_id=l.id WHERE l.id=?", lid)
+    row = _one("SELECT l.*, e.name AS employer, p.closed_at AS preview_closed, (p.link_id IS NOT NULL) AS is_preview,"
+               " c.status AS contract_status FROM a3_link l JOIN employer e ON e.id=l.employer_id"
+               " JOIN a3_contract c ON c.id=l.contract_id LEFT JOIN a3_link_preview p ON p.link_id=l.id WHERE l.id=?",
+               lid)
     label = f"линк …{row['token_tail']} — {row['employer']}"
     if action in ("resume", "renew") and row["preview_closed"]:
         # battery S2-06: a preview stopped because its contract was signed stays stopped
         flash("Линкът за преглед е спрян завинаги: договорът му вече не е чернова. Направете нов линк.", "error")
+        return redirect(url_for(".link", lid=lid))
+    if action in ("resume", "renew") and row["contract_status"] != ("draft" if row["is_preview"] else "signed"):
+        # LEASING-5: the rule of link_new, so staff never switch on (or mail) a link its contract does not allow;
+        # a terminated contract keeps no active link (M-2)
+        status = dict(lease_db.CONTRACT_STATUSES).get(row["contract_status"], row["contract_status"])
+        flash(("Линкът за преглед работи само докато договорът е „Чернова“" if row["is_preview"]
+               else "Линкът работи само при подписан договор") + f"; този договор е „{status}“. "
+              + ("Направете нов линк." if row["is_preview"] else "Първо сменете статуса на „Подписан“ и запишете."),
+              "error")
         return redirect(url_for(".link", lid=lid))
     if action == "suspend":
         db.execute("UPDATE a3_link SET active=0, updated_at=datetime('now','localtime') WHERE id=?", (lid,))

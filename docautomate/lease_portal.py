@@ -296,6 +296,7 @@ def enter(token):
     if link is None or not link_usable(link, today):
         return _closed(404, "Този линк не е активен. Свържете се с нас за нов линк.")
     cur = g.get("portal")
+    switching = False
     if cur is not None and cur["link_id"] == link["id"]:
         # this browser already has a session for this link: use it (a new one per click would only pile up rows)
         return redirect(url_for(".home") if cur["verified_at"] else url_for(".code"))
@@ -306,10 +307,13 @@ def enter(token):
             return render_template("lease_portal_switch.html", action=url_for(".enter", token=token))
         if not hmac.compare_digest(request.form.get("csrf", ""), cur["csrf"]):
             return _closed(400, "Формулярът е остарял. Отворете линка отново.")
-        db.execute("DELETE FROM a3_portal_session WHERE id=?", (cur["id"],))   # „ще излезете от сегашния вход“
+        switching = True
     # count and insert in one write transaction (P-1), as code_send does: a parallel open waits here and then
-    # sees this one's row, so a burst cannot pass the hourly limit
+    # sees this one's row, so a burst cannot pass the hourly limit. The switch's sign-out is in the same transaction
+    # (LEASING-4): begin() commits whatever is open, so a DELETE before it would stay done when the limit says 429
     lease_reserve.begin(db)
+    if switching:
+        db.execute("DELETE FROM a3_portal_session WHERE id=?", (cur["id"],))   # „ще излезете от сегашния вход“
     recent = db.execute("SELECT count(*) FROM a3_portal_session WHERE link_id=? AND ip=? AND created_at>=?",
                         (link["id"], _ip(), stamp(datetime.now() - timedelta(hours=1)))).fetchone()[0]
     if recent >= SESSIONS_PER_HOUR:
@@ -549,14 +553,38 @@ def _can_start(c):
 
 def start_default(cards, today: date) -> date:
     """The start the reservation form is filled in with (battery M-1/X2): the latest day any of these workers can
-    start (`_can_start`: a preparing worker's arrival), never before tomorrow, so the form as shown is one the
-    reservation check accepts. lease-runway.js applies the same rule to the workers put in one form."""
+    start (`_can_start`: a preparing worker's arrival), never before tomorrow; then, if that day leaves no free week
+    for all of them (one is booked again soon after), the first day that does (LEASING-2). lease-runway.js applies
+    the same rule to the workers put in one form. The duration that goes with it: `form_defaults`."""
     days = [today + timedelta(days=1)]
     for c in cards:
         day = _can_start(c) if c["reservable"] else c["free_from"]
         if day is not None:
             days.append(day)
-    return max(days)
+    start = max(days)
+    return lease_status.first_fit([span for c in cards for span in c["busy"]], start) or start
+
+
+DEFAULT_DURATION = ("months", 6)   # the form's usual period; _lease_portal_reserve_fields.html, lease-runway.js
+
+
+def form_defaults(cards, today: date) -> dict:
+    """What the reservation form is filled in with for these workers (battery LEASING-2): the start
+    (`start_default`), the longest period up to the usual 6 months that ends before any of them is booked again,
+    and for each worker booked again before the usual period would end, a line „свободен до …“. No period fits
+    (`duration` None): the lines say why and the usual period stays selected, so the form never pretends."""
+    start = start_default(cards, today)
+    busy = [span for c in cards for span in c["busy"]]
+    fit = lease_status.longest_fit(busy, start, lease_reserve.DURATIONS, DEFAULT_DURATION)
+    usual_end = lease_status.end_of_period(start, DEFAULT_DURATION[1], DEFAULT_DURATION[0])
+    limits = []
+    for c in cards:
+        last = lease_status.free_until(c["busy"], start)
+        if last is not None and last < usual_end:
+            limits.append(f"{c['name']}: свободен до {last:%d.%m.%Y}" if last >= start
+                          else f"{c['name']}: зает от {last + timedelta(days=1):%d.%m.%Y}")
+    unit, n = fit or DEFAULT_DURATION
+    return {"start": start, "duration": f"{unit}:{n}", "fits": fit is not None, "limits": limits}
 
 
 def _when_stops(today: date) -> list:
@@ -591,8 +619,16 @@ def _availability(c) -> str:
     if not c["reservable"] or c["free_from"] is None:
         return "Не може да се резервира сега"
     if c["free_from"] <= date.today():
-        return "Може да започне веднага"
-    return f"Може да започне от {c['free_from']:%d.%m}"
+        return _free_until_note(c, c["free_from"], "Може да започне веднага")
+    line = f"Може да започне от {c['free_from']:%d.%m}"
+    return _free_until_note(c, c["free_from"], line)
+
+
+def _free_until_note(c, start, line: str) -> str:
+    """`line`, and when the worker is booked again later, „свободен до …“ (battery LEASING-6: a ticked row tells
+    the employer how long a period can be)."""
+    last = lease_status.free_until(c["busy"], start) if start else None
+    return f"{line} · свободен до {last:%d.%m}" if last is not None and last >= start else line
 
 
 RUNWAY_PREVIOUS = ("who", "position", "period", "stars", "comment", "hours")
@@ -613,6 +649,8 @@ def _runway_card(c) -> dict:
         "photo": url_for(".photo", cid=c["id"]) if c["photo"] else "", "url": url_for(".worker", cid=c["id"]),
         "previous": [{k: h.get(k) for k in RUNWAY_PREVIOUS} for h in c["previous"]],
         "first_in_bg": bool(c["first_in_bg"]),
+        # the form's default period ends before the next booking (LEASING-2): dates only, "" = open-ended
+        "busy": [[s.isoformat(), e.isoformat() if e else ""] for s, e in c["busy"]],
     }
 
 
@@ -624,7 +662,7 @@ def worker(cid):
     if cid not in vis:
         abort(404)
     card = lease_workers.portal_cards(db, vis, today, with_cv=True, preview=_card_mode(db))[0]
-    start = start_default([card], today)
+    form = form_defaults([card], today)
     if card.get("video_file"):
         video = {
             "kind": "file",
@@ -638,7 +676,8 @@ def worker(cid):
         origins = [video["origin"]] if video["origin"] != "'self'" else []
         g.lp_csp = {("frame-src" if video["kind"] == "youtube" else "media-src"): ["'self'", *origins]}
     return render_template(
-        "lease_portal_worker.html", w=card, price=_price(db, card["profession"]), start=start,
+        "lease_portal_worker.html", w=card, price=_price(db, card["profession"]), start=form["start"],
+        duration=form["duration"], limits=form["limits"], fits=form["fits"],
         durations=lease_reserve.DURATIONS, duration_label=lease_reserve.duration_label,
         hold_days=lease_db.int_setting(db, "hold_working_days"), active="workers",
         video=video, video_link=video_link(card["video_url"]))

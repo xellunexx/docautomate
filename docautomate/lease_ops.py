@@ -205,8 +205,9 @@ def _extend(conn, aid: int, new_end: date, today: date, note: str = "", who=None
                                              except_employer=client)
     if held is not None:                       # battery S4-06: never take a worker an employer is still holding
         return lease_reserve.reservation_text(held)
-    # battery X5: the client's own hold on its worker does not block its extension; the journal names it, so
-    # staff settle that reservation (it now overlaps the longer assignment)
+    # battery X5: the client's own hold on its worker does not block its extension. LEASING-7: that hold now
+    # overlaps the longer assignment, so it could never be confirmed (`overlapping`); it is settled here, in the same
+    # transaction: closed as „Отменена“ with the reason, and the journal of both rows names it
     own = lease_reserve.pending_reservation(conn, a["candidate_id"], a["start"] or today, new_end, today) \
         if client else None
     conn.execute("UPDATE a2_assignment SET end_date=?, updated_at=datetime('now','localtime') WHERE id=?",
@@ -214,7 +215,19 @@ def _extend(conn, aid: int, new_end: date, today: date, note: str = "", who=None
     lease_db.journal(conn, "update", "a2_assignment", aid, label(a), "крайна дата (удължаване)",
                      lease_status.bg(a["end"]) if a["end"] else "", lease_status.bg(new_end)
                      + (f" — {note}" if note else "")
-                     + (f" (резервация № {own['id']} на същия работодател чака решение)" if own else ""), who=who)
+                     + (f" (резервация № {own['id']} на същия работодател е отменена: застъпва се с удължаването)"
+                        if own else ""), who=who)
+    if own:
+        s, e = lease_reserve.period_of(own)
+        why = (f"погълната от удължаване на назначение № {aid} до {lease_status.bg(new_end)}"
+               + (f"; заявеният период е до {lease_status.bg(e)} – при нужда удължете отново" if e > new_end else ""))
+        from flask import has_request_context
+        from . import auth
+        by = who if who is not None else (auth.username() if has_request_context() else "")
+        conn.execute("UPDATE a3_reservation SET status='cancelled', decided_at=datetime('now','localtime'),"
+                     " decided_by=?, decision_note=? WHERE id=? AND status='pending'", (by, why, own["id"]))
+        lease_db.journal(conn, "update", "a3_reservation", own["id"], f"резервация {own['id']}", "status",
+                         "Чака потвърждение", f"Отменена: {why}", who=who)
     return ""
 
 

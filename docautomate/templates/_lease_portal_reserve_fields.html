@@ -1,9 +1,12 @@
-{# The reservation fields (start, duration, working hours, note): the profile form and the table's multi-reserve. #}
+{# The reservation fields (start, duration, working hours, note): the profile form and the table's multi-reserve.
+   `duration` ("unit:n") and `limits` (lines „… свободен до …“) come from lease_portal.form_defaults (LEASING-2);
+   the runway's script fills [data-f-limits] for the workers in its form. #}
 <div class="lp-form">
   <div><label for="r-start">Желана начална дата</label><input type="date" id="r-start" name="start" value="{{ start.isoformat() if start else '' }}" required data-help="r-start" title="От кой ден искате работника"></div>
   <div><label for="r-duration">Продължителност</label><select id="r-duration" name="duration" required data-help="r-duration" title="За колко седмици или месеца">
-    {% for unit, n in durations %}<option value="{{ unit }}:{{ n }}" {{ 'selected' if unit == 'months' and n == 6 }}>{{ duration_label(n, unit) }}</option>{% endfor %}</select></div>
+    {% for unit, n in durations %}<option value="{{ unit }}:{{ n }}" {{ 'selected' if (unit ~ ':' ~ n) == (duration or 'months:6') }}>{{ duration_label(n, unit) }}</option>{% endfor %}</select></div>
   <div><label for="r-from">Работно време от</label><input type="time" id="r-from" name="work_from" value="" data-help="r-from" title="Начало на работния ден"></div>
   <div><label for="r-to">до</label><input type="time" id="r-to" name="work_to" value="" data-help="r-to" title="Край на работния ден"></div>
+  <div class="lp-wide" data-f-limits{% if not limits and (fits is not defined or fits) %} hidden{% endif %}>{% for x in limits or [] %}<p class="muted small">{{ x }}</p>{% endfor %}<p class="muted small" data-f-nofit{% if fits is not defined or fits %} hidden{% endif %}>Няма период, в който всички са свободни от тази дата: изберете друга начална дата.</p></div>
   <div class="lp-wide"><label for="r-note">Обект / бележка (по желание)</label><textarea id="r-note" name="note" rows="2" maxlength="500" placeholder="Напр. кухня на хотел, почивни дни" data-help="r-note"></textarea></div>
 </div>

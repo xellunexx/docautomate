@@ -14,7 +14,7 @@
     {% if x.shown == 'pending' %}<p class="small">{% if r.preliminary %}Пристига {{ ('~' ~ x.arrival.strftime('%d.%m.%Y')) if x.arrival else 'скоро' }}, ще бъде потвърдена при пристигане{% else %}{% if x.free_from %}Свободен от {{ x.free_from.strftime('%d.%m.%Y') }} · {% endif %}Пази се за вас до {{ r.hold_until|bgdate }}{% endif %}</p>
       <form method="post" action="{{ url_for('lease_portal.cancel', rid=r.id) }}"><input type="hidden" name="csrf" value="{{ P.csrf }}">
         <button class="btn small" data-help="res-cancel" title="Отменя резервацията; работникът става свободен за други">Откажи</button></form>
-    {% elif x.shown == 'refused' and r.decision_note %}<p class="small">{{ r.decision_note }}</p>{% endif %}
+    {% elif x.shown in ('refused', 'cancelled') and r.decision_note %}<p class="small">{{ r.decision_note }}</p>{% endif %}
   </div>
 </article>
 {% else %}<p class="lp-card muted">Няма резервации тук.</p>{% endfor %}

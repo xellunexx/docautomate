@@ -59,7 +59,7 @@ def test_runway_json_is_an_allow_list_without_assignment_or_rater(lapp, staff):
     allowed = {"id", "name", "initials", "born", "profession", "country", "status_key", "status_label", "reservable",
                "preliminary", "free_from", "soon", "rating", "employers_rated", "docs_valid_to", "experience",
                "languages", "in_bg_since", "arrival", "reserve_label", "avail", "photo", "url", "previous", "can_start",
-               "first_in_bg"}
+               "first_in_bg", "busy"}                      # busy: booking dates only (battery 3 LEASING-2)
     assert data["cards"] and all(set(card) == allowed for card in data["cards"])
     for card in data["cards"]:
         for h in card["previous"]:                                      # the agreed six, as a literal (S9-06)
