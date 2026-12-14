@@ -169,6 +169,34 @@ def test_r4_reports_b_day_reads_only_a_day_and_an_optional_time():
     assert sched._day("1900-01-01T00:00:00") == date(1900, 1, 1)
 
 
+def test_r5_reports_day_dot_tail_matches_parse_date():
+    # R4RB-1: parse_date strips a trailing dot after spaces ('01.12.2026 .'); _day reads the same tail
+    from docautomate import grammar
+    for text in ("01.12.2026 .", "2026-12-01 .", "01.12.2026  ..", "1.12.2026\t.", "01.12.2026  ."):
+        assert grammar.parse_date(text) == "2026-12-01", text
+        assert sched._day(text) == date(2026, 12, 1), text
+    # what parse_date refuses stays refused: dots split by spaces, a dot tail and then a time
+    for text in ("01.12.2026 . .", "01.12.2026 . 08:00", "2026-12-01 . x"):
+        assert sched._day(text) is None, text
+
+
+def test_r5_reports_day_t_separator_only_after_an_iso_day():
+    # R4RB-2: 'T' joins a time only to a yyyy-mm-dd day; other day forms take a space before the time
+    assert sched._day("2026-12-01T08:00") == date(2026, 12, 1)
+    for text in ("01.12.2026T08:00", "1.2.2026T08:00", "2026-12-01.T08:00", "01/12/2026T08:00",
+                 "2026-1-01T08:00"):
+        assert sched._day(text) is None, text
+    assert sched._day("01.12.2026 08:00") == date(2026, 12, 1)
+    assert sched._day("2026-12-01. 08:00") == date(2026, 12, 1)
+
+
+def test_r5_reports_day_time_takes_only_ascii_digits():
+    # R4RB-3: the time is HH:MM in ASCII digits; other Unicode digits (Arabic-Indic here) are refused
+    for text in ("2026-12-01 ٠٨:٠٠", "2026-12-01T08:٠٠",
+                 "2026-12-01 08:00:٥٩", "2026-12-01T08:00+٠٢:00"):
+        assert sched._day(text) is None, text
+
+
 def test_rev_reports_a_xlsx_help_says_when_the_button_is_grey():
     from docautomate import help as hp
     text = next(c["text"] for c in hp.for_user("insurance", True)["controls"] if c["key"] == "ins-xlsx")

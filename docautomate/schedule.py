@@ -142,19 +142,26 @@ APP_ONLY = frozenset({"visa_date", "arrival_date", "migration_reg_date", "lk_sub
 RESIDENCE_BANDS = (("red", 0, 60), ("orange", 61, 90), ("yellow", 91, 120))
 
 
-# A stored value is the day, optionally followed by a time: [T or space]HH:MM[:SS[.ffffff]][Z|±HH[:]MM].
-# The day part has no space and no „T“; it goes to grammar.parse_date, which holds every day rule.
+# A stored value is the day, then either nothing, a dot tail or a time:
+#   day [whitespace dots]                          - the tail parse_date strips itself („01.12.2026 .“)
+#   day [T or space]HH:MM[:SS[.ffffff]][Z|±HH[:]MM] - „T“ only after a yyyy-mm-dd day (checked in _day)
+# The day part has no ASCII space and no „T“; it goes to grammar.parse_date, which holds every day rule.
+# re.ASCII: the time takes only the digits 0-9; the dot tail's whitespace stays Unicode, as str.strip is.
 _DAY_TIME = re.compile(
     r"(?P<day>[^\sT]+)"
-    r"(?:[T ](?P<h>\d{2}):(?P<m>\d{2})(?::(?P<s>\d{2})(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}(?::?\d{2})?)?)?")
+    r"(?:(?P<tail>(?u:\s)+\.+)"
+    r"|(?P<sep>[T ])(?P<h>\d{2}):(?P<m>\d{2})(?::(?P<s>\d{2})(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}(?::?\d{2})?)?)?",
+    re.ASCII)
+_ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
 
 
 def _day(value) -> date | None:
     """A stored date as a day, for Справки and the process (pipeline). The text must be a day in a form
-    grammar.parse_date accepts at input (dd.mm.yyyy, dd/mm/yyyy, dd-mm-yyyy, yyyy-mm-dd, a trailing dot),
-    optionally followed by a time ([T or space]HH:MM[:SS[.ffffff]][zone]) - an ISO timestamp is one such
-    form. The day itself is read only by parse_date (year >= 1900, four-digit year, a real calendar day), so
-    the two cannot drift apart; anything else after the day is refused, never cut off. Never raises: what is
+    grammar.parse_date accepts at input (dd.mm.yyyy, dd/mm/yyyy, dd-mm-yyyy, yyyy-mm-dd, a trailing dot, also
+    after spaces), or a day optionally followed by a time (space HH:MM[:SS[.ffffff]][zone], ASCII digits) -
+    „T“ instead of the space only after a yyyy-mm-dd day, so an ISO timestamp is one such form. A dot tail
+    and a time are not combined. The day itself is read only by parse_date (year >= 1900, four-digit year,
+    a real calendar day), so the two cannot drift apart; anything else after the day is refused, never cut off. Never raises: what is
     refused is None here. Other date readers still exist (reports.parse_day, the insurance reader). None when
     empty or unreadable."""
     if not value:
@@ -165,6 +172,8 @@ def _day(value) -> date | None:
         return value
     match = _DAY_TIME.fullmatch(str(value).strip())
     if not match:
+        return None
+    if match["sep"] == "T" and not _ISO_DAY.fullmatch(match["day"]):
         return None
     if match["h"] is not None and not (int(match["h"]) < 24 and int(match["m"]) < 60
                                        and (match["s"] is None or int(match["s"]) < 60)):
