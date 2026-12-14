@@ -233,9 +233,10 @@ def build_context(conn: sqlite3.Connection, case_id: int) -> dict:
         if case["position_id"] else None
     ctype = dict(conn.execute("SELECT * FROM case_type WHERE id=?", (case["case_type_id"],)).fetchone())
     cand_data = dict(cand)
-    if cand_data.get("employer_id") != case["employer_id"]:
+    if cand_data.get("employer_id") and case["employer_id"] and cand_data["employer_id"] != case["employer_id"]:
         # the worker's own place of work belongs to the employer of the worker's profile: under another employer
-        # (an older case, or a case opened for another firm) the case's position / employer addresses decide
+        # (an older case, or a case opened for another firm) the case's position / employer addresses decide.
+        # A profile without an employer names no other firm, so its place of work stays
         cand_data["workplace_address"] = ""
     if ctype.get("pipeline_family") == "sm":
         progress = conn.execute("SELECT * FROM a1_case_progress WHERE case_id=?", (case_id,)).fetchone()
@@ -459,8 +460,9 @@ _ADDRESS_WORDS = {"град": "гр", "улица": "ул", "булевард": 
 
 def _address_tokens(s) -> list[str]:
     """Words and numbers of an address in order, with punctuation, quotes, „№“ and case ignored and the usual
-    abbreviations written one way. Number groups stay apart: „1-3“ is [1, 3], never „13“."""
-    text = " ".join(re.findall(r"\w+", str(s or "").casefold().replace("р-н", "район")))
+    abbreviations written one way. Number groups stay apart: „1-3“ is [1, 3], never „13“; a number glued to a word
+    is its own token: „Шипка13“ is [шипка, 13], like „Шипка 13“."""
+    text = " ".join(re.findall(r"\d+|[^\W\d_]+", str(s or "").casefold().replace("р-н", "район")))
     text = f" {text} "
     for word, short in _ADDRESS_WORDS.items():
         text = text.replace(f" {word} ", f" {short} " if short else " ")
