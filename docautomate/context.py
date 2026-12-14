@@ -71,7 +71,7 @@ PLACEHOLDERS: dict[str, tuple[str, str]] = {
     "candidate.ref_no": ("Уникален номер на работника", "1001"),
     "candidate.birth_date": ("Дата на раждане", "01.01.1985"),
     "candidate.birth_place": ("Място на раждане", "Tashkent"),
-    "candidate.birth_country": ("Държава на раждане (официално име)", "Република Узбекистан"),
+    "candidate.birth_country": ("Държава на раждане (официално име; ако няма – гражданството)", "Република Узбекистан"),
     "candidate.citizenship": ("Гражданство (официално име)", "Република Узбекистан"),
     "candidate.citizenship_short": ("Гражданство (кратко)", "Узбекистан"),
     "candidate.birth_country_short": ("Държава на раждане (кратко; ако няма – гражданството)", "Узбекистан"),
@@ -82,7 +82,7 @@ PLACEHOLDERS: dict[str, tuple[str, str]] = {
     "candidate.passport_no": ("Паспорт №", "AB1234567"),
     "candidate.passport_issue_date": ("Паспорт издаден на", "15.03.2020"),
     "candidate.passport_expiry": ("Паспорт валиден до", "14.03.2030"),
-    "candidate.passport_issued_by": ("Паспорт издаден от", "Република Узбекистан"),
+    "candidate.passport_issued_by": ("Паспорт издаден от (ако няма – гражданството)", "Република Узбекистан"),
     "candidate.phone": ("Телефон", "0888123456"),
     "candidate.lnch": ("ЛНЧ", "1000000000"),
     "candidate.address_bg": ("Адрес в България", "гр. София, ул. Примерна 1"),
@@ -233,6 +233,10 @@ def build_context(conn: sqlite3.Connection, case_id: int) -> dict:
         if case["position_id"] else None
     ctype = dict(conn.execute("SELECT * FROM case_type WHERE id=?", (case["case_type_id"],)).fetchone())
     cand_data = dict(cand)
+    if cand_data.get("employer_id") != case["employer_id"]:
+        # the worker's own place of work belongs to the employer of the worker's profile: under another employer
+        # (an older case, or a case opened for another firm) the case's position / employer addresses decide
+        cand_data["workplace_address"] = ""
     if ctype.get("pipeline_family") == "sm":
         progress = conn.execute("SELECT * FROM a1_case_progress WHERE case_id=?", (case_id,)).fetchone()
         if progress:
@@ -243,7 +247,7 @@ def build_context(conn: sqlite3.Connection, case_id: int) -> dict:
     ctx = assemble(cand_data, emp, dict(pos) if pos else {}, dict(case), ctype,
                    _country(conn, cand["citizenship_id"]), _country(conn, cand["birth_country_id"]),
                    agency=agency_settings(conn))
-    ctx["housing_workers"] = housing_workers(conn, cand)
+    ctx["housing_workers"] = housing_workers(conn, cand, case["employer_id"], case_pipeline.visa_type_for(ctype))
     return ctx
 
 
@@ -253,15 +257,19 @@ def agency_settings(conn) -> dict:
             conn.execute("SELECT key, value FROM settings WHERE key LIKE 'agency.%'")}
 
 
-def housing_workers(conn, cand) -> list[str]:
+def housing_workers(conn, cand, employer_id=None, visa_type: str = "") -> list[str]:
     """Workers for the seasonal housing declaration (чл. 28 ЗТМТМ): this worker plus the other workers of
-    the same employer, with the same visa type, living at the same address. Names as „кирилица/ латиница“."""
+    the same employer, with the same visa type, living at the same address. Names as „кирилица/ латиница“.
+    The employer and visa type are the case's (its employer, the visa of its case type) when given, else the
+    worker profile's. Without a visa type only this worker is listed: an empty type groups nobody."""
     rows = [cand]
     addr = (cand["residence_address"] or "").strip()
-    if addr and cand["employer_id"]:
+    employer_id = employer_id or cand["employer_id"]
+    visa = visa_type or cand["visa_type"] or ""
+    if addr and employer_id and visa:
         rows += conn.execute(
             "SELECT * FROM candidate WHERE employer_id=? AND visa_type=? AND trim(residence_address)=? AND id<>?"
-            " ORDER BY name_cyr", (cand["employer_id"], cand["visa_type"] or "", addr, cand["id"])).fetchall()
+            " ORDER BY name_cyr", (employer_id, visa, addr, cand["id"])).fetchall()
     return ["/ ".join(x for x in (r["name_cyr"], r["name_lat"]) if x) for r in rows]
 
 
@@ -443,11 +451,27 @@ def assemble(cand: dict, emp: dict, pos: dict, case: dict, ctype: dict,
     }
 
 
+# written-out words of an address and their usual short form: „град София, улица А 1“ is „гр. София, ул. А 1“
+_ADDRESS_WORDS = {"град": "гр", "улица": "ул", "булевард": "бул", "квартал": "кв", "село": "с", "област": "обл",
+                  "район": "р-н", "блок": "бл", "вход": "вх", "етаж": "ет", "апартамент": "ап", "номер": "",
+                  "жилищен комплекс": "жк", "ж к": "жк"}
+
+
+def _address_tokens(s) -> list[str]:
+    """Words and numbers of an address in order, with punctuation, quotes, „№“ and case ignored and the usual
+    abbreviations written one way. Number groups stay apart: „1-3“ is [1, 3], never „13“."""
+    text = " ".join(re.findall(r"\w+", str(s or "").casefold().replace("р-н", "район")))
+    text = f" {text} "
+    for word, short in _ADDRESS_WORDS.items():
+        text = text.replace(f" {word} ", f" {short} " if short else " ")
+    return text.split()
+
+
 def _same_address(a, b) -> bool:
-    """Two non-empty address texts that differ only in spaces, punctuation, quote style or case."""
-    def key(s):
-        return re.sub(r"[\W_]+", "", str(s or "").casefold())
-    return bool(key(a)) and key(a) == key(b)
+    """Two non-empty address texts that name the same place: they differ only in spaces, punctuation, quote style,
+    case or written-out / short words (гр./град, ул./улица). Different number groups are different places."""
+    ta = _address_tokens(a)
+    return bool(ta) and ta == _address_tokens(b)
 
 
 def flatten(ctx: dict, prefix: str = "") -> dict:
@@ -461,8 +485,13 @@ def flatten(ctx: dict, prefix: str = "") -> dict:
     return out
 
 
+# the worker's gender forms (роден/родена, г-н/г-жа, his/her…): with no gender they print both forms with a slash
+GENDER_KEYS = {f"candidate.{k}" for k in grammar.CANDIDATE_FORMS}
+
+
 def missing_fields(ctx: dict, used: set[str]) -> list[str]:
-    """Dotted keys used by a template whose value is empty."""
+    """Dotted keys used by a template whose value is empty. A template that prints a gender form of the worker
+    while the worker's gender is empty lists „candidate.gender“: the document would print „роден/родена“."""
     flat = flatten(ctx)
     out = []
     for key in sorted(used):
@@ -471,6 +500,9 @@ def missing_fields(ctx: dict, used: set[str]) -> list[str]:
         v = flat.get(key)
         if v is None or isinstance(v, Blank) or (isinstance(v, list) and not v):
             out.append(key)
+    gender = flat.get("candidate.gender")
+    if (gender is None or isinstance(gender, Blank)) and set(used) & GENDER_KEYS and "candidate.gender" not in out:
+        out.append("candidate.gender")
     return out
 
 

@@ -5,6 +5,7 @@ Everything here is pure and deterministic so it can be unit tested.
 from __future__ import annotations
 
 import datetime as _dt
+import re
 
 # ---------------------------------------------------------------- gender forms
 
@@ -148,17 +149,26 @@ def fmt_date(value) -> str:
 
 
 def parse_date(value) -> str | None:
-    """Accept dd.mm.yyyy, dd/mm/yyyy, yyyy-mm-dd; return ISO or None. Raises ValueError on garbage."""
+    """Accept dd.mm.yyyy, dd/mm/yyyy, dd-mm-yyyy, yyyy-mm-dd; return ISO or None. Raises ValueError on garbage.
+
+    The whole text must be the date: trailing characters are refused, never cut off. The year has four digits:
+    a two-digit year has no safe century (a birth year „60“ is 1960, a passport expiry „30“ is 2030), so it is
+    refused with a message instead of being guessed."""
     if value is None:
         return None
     s = str(value).strip().rstrip(".").strip()
     if not s:
         return None
-    for fmt in ("%Y-%m-%d", "%d.%m.%Y", "%d/%m/%Y", "%d-%m-%Y", "%d.%m.%y"):
+    for fmt in ("%Y-%m-%d", "%d.%m.%Y", "%d/%m/%Y", "%d-%m-%Y"):
         try:
-            return _dt.datetime.strptime(s[:10] if fmt == "%Y-%m-%d" else s, fmt).date().isoformat()
+            d = _dt.datetime.strptime(s, fmt).date()
         except ValueError:
             continue
+        if d.year < 1900:
+            break
+        return d.isoformat()
+    if re.fullmatch(r"\d{1,2}[./-]\d{1,2}[./-]\d{2}", s):
+        raise ValueError(f"Невалидна дата: {value!r} – годината трябва да е с 4 цифри (дд.мм.гггг)")
     raise ValueError(f"Невалидна дата: {value!r} (очаква се дд.мм.гггг)")
 
 
@@ -180,7 +190,11 @@ _TRANSLIT = {
     "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ж": "zh", "з": "z", "и": "i", "й": "y",
     "к": "k", "л": "l", "м": "m", "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u",
     "ф": "f", "х": "h", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "sht", "ъ": "a", "ь": "y", "ю": "yu", "я": "ya",
+    # Russian and Ukrainian letters the Bulgarian table has not: without them a name such as „Пётр“ or „Олексій“
+    # kept Cyrillic letters inside the English text
+    "ё": "yo", "ы": "y", "э": "e", "і": "i", "ї": "yi", "є": "ye", "ґ": "g",
 }
+_CYRILLIC_RUN = r"[А-Яа-яЁёІіЇїЄєҐґ]"
 
 
 def _translit_word(word: str) -> str:
@@ -210,9 +224,8 @@ def translit_bg(text) -> str:
     """Latin form of Bulgarian text (names, company names, addresses); other characters are kept."""
     if not text:
         return ""
-    import re as _re
-    return "".join(_translit_word(t) if _re.match(r"[А-Яа-яЁё]", t) else t
-                   for t in _re.split(r"([А-Яа-яЁё]+)", str(text)))
+    return "".join(_translit_word(t) if re.match(_CYRILLIC_RUN, t) else t
+                   for t in re.split(f"({_CYRILLIC_RUN}+)", str(text)))
 
 
 # closed vocabularies: an unknown value stays empty (the document shows a blank line), never guessed

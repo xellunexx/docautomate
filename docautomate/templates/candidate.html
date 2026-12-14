@@ -10,6 +10,7 @@
 </div>
 <p class="intro">{{ 'Промените тук влизат във всички документи, генерирани след записа. Вече генерираните документи не се променят.' if row else 'Попълнете данните и натиснете „Запиши работника“ най-долу. Профилът се записва, когато са попълнени всички полета със звездичка и е избран работодател.' }}</p>
 {{ error_box(errors) }}
+{% if dup %}<p class="flash warn">Работник със същия номер на паспорт: <a href="{{ url_for('candidate', cid=dup.id) }}" data-help="edit-worker" title="Отваря вече записания работник със същия номер на паспорт">№ {{ dup.ref_no }} {{ dup.name_cyr or dup.name_lat }}{{ ' · ' ~ dup.passport_no if dup.passport_no }}</a></p>{% endif %}
 
 <section class="panel mrz" id="mrz-panel">
   <h2>Попълни от паспорта (по желание)</h2>

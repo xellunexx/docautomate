@@ -1,8 +1,12 @@
 """CLI: open Staff Management cases for existing bare candidates.
 
 The command never names a batch or a firm: the operator chooses the employer of record, the SM case type
-and the candidates. Use --dry-run first. Example:
-python -m docautomate.sm_seed --database COPY.db --employer-id 5 --case-type-id 8 --all-caseless --limit 10 --dry-run
+and the candidates. Use --dry-run first: it works on an in-memory copy, so not a byte of the database file changes
+(not even the schema migration). Example:
+python -m docautomate.sm_seed --database data/docautomate.db --employer-id 5 --case-type-id 8 --all-caseless --limit 10 --dry-run
+
+New cases get the same starting contract terms as a case made in the web form (case_pipeline.case_defaults) and the
+position given with --position-id, else the employer's only position (with more or none it says so).
 """
 from __future__ import annotations
 
@@ -14,7 +18,7 @@ from pathlib import Path
 from . import case_pipeline, pipeline
 from .db import connect, init_db
 
-CONTRACT_MONTHS = {"3 години": 36, "1 година": 12, "3 месеца": 3, "Удължаване": 12}
+CONTRACT_MONTHS = case_pipeline.CONTRACT_MONTHS
 NOTE_STATUS = re.compile(r"(?:Статус в Airtable|Стар статус):\s*([^\r\n]+)")
 
 
@@ -60,6 +64,15 @@ def seed(conn, *, employer_id: int, case_type_id: int, candidate_ids=None, all_c
         if not pos or pos["employer_id"] != employer_id:
             print("Грешка: длъжността трябва да е на избрания преходен работодател.", file=out)
             return 2
+    else:
+        positions = conn.execute("SELECT id FROM position WHERE employer_id=? ORDER BY id", (employer_id,)).fetchall()
+        if len(positions) == 1:
+            position_id = positions[0]["id"]
+        else:
+            print("Внимание: случаите се отварят без длъжност (работодателят има "
+                  + (f"{len(positions)} длъжности" if positions else "няма длъжност")
+                  + "); изберете с --position-id. Без длъжност договорът взема минималната заплата и празно НКПД.",
+                  file=out)
     visa = case_pipeline.visa_type_for(ct)
     path = pipeline.path_for(visa, pipeline.FAMILY_SM)
     if status and status not in path:
@@ -106,10 +119,10 @@ def seed(conn, *, employer_id: int, case_type_id: int, candidate_ids=None, all_c
     opened, initial_counts = [], {}
     for cand in selected:
         initial, source = inferred_status(cand, path, status)
-        months = CONTRACT_MONTHS.get(visa, 36)
-        cur = conn.execute(
-            'INSERT INTO "case" (candidate_id, employer_id, position_id, case_type_id, contract_months)'
-            " VALUES (?,?,?,?,?)", (cand["id"], employer_id, position_id, case_type_id, months))
+        cols = {"candidate_id": cand["id"], "employer_id": employer_id, "position_id": position_id,
+                "case_type_id": case_type_id, **case_pipeline.case_defaults(visa)}
+        cur = conn.execute(f'INSERT INTO "case" ({", ".join(cols)}) VALUES ({", ".join("?" * len(cols))})',
+                           list(cols.values()))
         case_id = cur.lastrowid
         case_pipeline.ensure_progress(conn, case_id, initial)
         for client_id in _ids(client_ids):
@@ -141,7 +154,8 @@ def seed(conn, *, employer_id: int, case_type_id: int, candidate_ids=None, all_c
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Отваря SM случаи за съществуващи кандидати без нито един случай.")
-    p.add_argument("--database", required=True, help="път към КОПИЕ на docautomate.db; командата не познава живата база")
+    p.add_argument("--database", required=True,
+                   help="път към docautomate.db; първо пуснете с --dry-run (работи върху копие в паметта)")
     p.add_argument("--employer-id", required=True, type=int, help="преходен работодател / employer of record")
     p.add_argument("--case-type-id", required=True, type=int, help="SM вид случай")
     p.add_argument("--candidate-id", action="append", help="номер на кандидат; повторете или разделете със запетаи")
@@ -159,9 +173,13 @@ def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     path = Path(args.database)
     if not path.exists():
-        print(f"Грешка: базата не съществува: {path}. Командата работи само върху вече копирана база.")
+        print(f"Грешка: базата не съществува: {path}.")
         return 2
-    conn = connect(path)
+    if args.dry_run:
+        from .sm_import import _open_dry_run_copy   # in-memory copy: the dry run writes nothing to disk
+        conn = _open_dry_run_copy(path)
+    else:
+        conn = connect(path)
     try:
         init_db(conn)  # additive schema/seed migration before the transactional seed work
         return seed(conn, employer_id=args.employer_id, case_type_id=args.case_type_id,

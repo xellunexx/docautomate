@@ -15,6 +15,22 @@ PROGRESS_FIELDS = (
 )
 DATE_FIELDS = tuple(k for k in PROGRESS_FIELDS if k != "in_no")
 
+# Starting values of a new case (contract terms), whichever path opens it: the case form, the worker's „Генерирай“,
+# sm_import and sm_seed. Per visa type only the contract length differs (CONTRACT_MONTHS).
+CASE_DEFAULTS = {"contract_months": 36, "probation_months": 6, "currency": "евро", "pay_day": "30",
+                 "leave_days": 20, "extra_leave_days": 0, "notice_months": 3,
+                 "working_time": "пълно работно време по график на смени при условията на сумирано "
+                                 "изчисляване на работното време /СИРВ/",
+                 "doc_city": "София"}
+CONTRACT_MONTHS = {"3 години": 36, "Удължаване": 12, "3 месеца": 3, "1 година": 12}
+# audit_log field of the SM stage (a1_case_progress.status); forms.column_labels names it
+STAGE_FIELD = "stage"
+
+
+def case_defaults(visa_type: str = "") -> dict:
+    """The contract terms a new case starts with, for this visa type."""
+    return {**CASE_DEFAULTS, "contract_months": CONTRACT_MONTHS.get(visa_type or "", 36)}
+
 
 def family_of(case_type) -> str:
     return pipeline.family_key((case_type or {}).get("pipeline_family") if isinstance(case_type, dict)
@@ -64,8 +80,39 @@ def validate_status(case_type, status: str) -> None:
         raise ValueError(f"„{status}“ не е етап от този вид случай")
 
 
+def case_type_of(conn: sqlite3.Connection, case_id: int):
+    return conn.execute('SELECT ct.* FROM case_type ct JOIN "case" c ON c.case_type_id=ct.id WHERE c.id=?',
+                        (case_id,)).fetchone()
+
+
+def _audit(conn: sqlite3.Connection, case_id: int, changes: list, by: str = "") -> None:
+    """One „История на промените“ row per changed field of the case's SM state, written through the caller's
+    connection so it lands in the same transaction as the change. changes: [(field, old, new)]."""
+    if not changes:
+        return
+    user = None
+    name = by
+    try:
+        from flask import has_request_context
+        if has_request_context():
+            from . import auth
+            user = auth.current_user()
+            name = by or auth.username()
+    except ImportError:  # pragma: no cover - flask is a dependency of the app
+        pass
+    for field, old, new in changes:
+        conn.execute("INSERT INTO audit_log (user_id, username, action, entity, entity_id, label, field, old_value,"
+                     " new_value) VALUES (?,?,?,?,?,?,?,?,?)",
+                     (user["id"] if user else None, name or "", "update", "case", case_id, f"случай {case_id}",
+                      field, "" if old is None else str(old), "" if new is None else str(new)))
+
+
 def set_status(conn: sqlite3.Connection, case_id: int, new_status: str, *, by: str = "") -> bool:
-    """Manual transition of a case-centred pipeline, with its own history."""
+    """Manual transition of a case-centred pipeline, with its own history and a „История на промените“ row.
+    Raises ValueError when the stage is not on the path of the case's type."""
+    ct = case_type_of(conn, case_id)
+    if ct is not None:
+        validate_status(ct, new_status)
     progress = ensure_progress(conn, case_id)
     if new_status == progress["status"]:
         return False
@@ -73,6 +120,7 @@ def set_status(conn: sqlite3.Connection, case_id: int, new_status: str, *, by: s
                  " updated_at=datetime('now','localtime') WHERE case_id=?", (new_status, case_id))
     conn.execute("INSERT INTO a1_case_status_history (case_id, old_status, new_status, changed_by)"
                  " VALUES (?,?,?,?)", (case_id, progress["status"], new_status, by))
+    _audit(conn, case_id, [(STAGE_FIELD, progress["status"], new_status)], by)
     if new_status == pipeline.APOSTILLE_STATUS:
         # the single store of the date is the worker (candidate.apostille_date); an existing date stays
         from .apostille import fill_date
@@ -81,14 +129,19 @@ def set_status(conn: sqlite3.Connection, case_id: int, new_status: str, *, by: s
     return True
 
 
-def update_schedule(conn: sqlite3.Connection, case_id: int, values: dict) -> None:
-    """Replace editable case schedule fields. `values` must already contain ISO dates or empty strings."""
+def update_schedule(conn: sqlite3.Connection, case_id: int, values: dict, *, by: str = "") -> None:
+    """Replace editable case schedule fields. `values` must already contain ISO dates or empty strings.
+    Each changed field gets a „История на промените“ row (old → new), like a worker's schedule edit."""
     if not values:
         return
-    ensure_progress(conn, case_id)
+    unknown = set(values) - set(PROGRESS_FIELDS)
+    if unknown:
+        raise ValueError(f"Непознати полета на графика: {', '.join(sorted(unknown))}")
+    before = ensure_progress(conn, case_id)
     sets = ", ".join(f"{k}=?" for k in values)
     conn.execute(f"UPDATE a1_case_progress SET {sets}, updated_at=datetime('now','localtime') WHERE case_id=?",
                  [*values.values(), case_id])
+    _audit(conn, case_id, [(k, before[k], v) for k, v in values.items() if (before[k] or "") != (v or "")], by)
 
 
 def history(conn: sqlite3.Connection, case_id: int):

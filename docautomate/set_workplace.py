@@ -3,8 +3,11 @@
 Written for a client order (Стаф Мениджмънт, 03.12.2026: „адрес на месторабота на всички …“), but nothing about that
 client is in the code: the employer and the address come from the command line.
 
-    python -m docautomate.set_workplace --database data-stafconsult/docautomate.db --eik 208552561 \
-        --address 'гр. София (1113), р-н Изгрев, "Драган Цанков", 36' [--seat '…'] [--dry-run]
+    python -m docautomate.set_workplace --database data/docautomate.db --eik <ЕИК> \
+        --address '<адресът, на който работят работниците>' [--seat '<седалището по Търговския регистър>'] [--dry-run]
+
+--address is the place of work; --seat is the registered seat. They are usually different texts: passing the seat as
+--address would make the seat every worker's place of work.
 
 What it does, all in one transaction:
 - the address goes FIRST in the employer's address list; the other addresses stay as further options. First matters:
