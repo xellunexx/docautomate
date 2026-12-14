@@ -564,3 +564,15 @@ def test_grid_table_holds_no_form_controls(client, app):
         assert 'data-help="g-status"' in html and 'data-help="s:filed_date"' in html
         # the „Генерирай“ of „Интервю виза“ is a button per row driving ONE form outside the table
         assert html.count('id="interview-form"') == 1 and html.count("data-cid=") == 60
+
+
+def test_a_cell_taller_than_the_page_still_gives_the_pdf(client, app):
+    """Found on the live data copy (battery release check, 14.12.2026): /schedule.pdf answered 500 with reportlab's
+    LayoutError, because one worker's text cell was taller than a whole A3 page and a table row could not be split.
+    A long cell now continues on the next page instead of breaking the export."""
+    c = _db(app)
+    c.execute("INSERT INTO candidate (name_cyr, name_lat, contact) VALUES ('Дълъг Текст', 'Long Text', ?)",
+              ("\n".join(f"ред {i} – бележка за контакт" for i in range(400)),))
+    c.commit()
+    r = client.get("/schedule.pdf")
+    assert r.status_code == 200 and r.data.startswith(b"%PDF")

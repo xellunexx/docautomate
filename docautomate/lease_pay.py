@@ -526,7 +526,7 @@ def _pdf(title: str, intro: list[str], head: list[str], rows: list[list], foot: 
                             bottomMargin=14 * mm, title=title)
     story = [Paragraph(escape(title), h1)] + [Paragraph(escape(x), st) for x in intro] + [Spacer(1, 6)]
     data = [[Paragraph(f"<b>{escape(h)}</b>", st) for h in head]] + [[Paragraph(escape(str(c)), st) for c in r] for r in rows]
-    t = Table(data, repeatRows=1)
+    t = Table(data, repeatRows=1, splitInRow=1)   # a row taller than a page continues on the next one
     t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#999999")),
                            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#EEEEEE")),
                            ("VALIGN", (0, 0), (-1, -1), "TOP")]))

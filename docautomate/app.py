@@ -775,7 +775,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                                 topMargin=8 * mm, bottomMargin=8 * mm, title="Справки (График)")
         # every column gets a share of the page; № is narrow (up to 32 columns fit an A3 landscape page)
         unit = doc.width / (len(cols) - 0.6)
-        t = Table(data, repeatRows=1, colWidths=[unit * 0.4] + [unit] * (len(cols) - 1))
+        # splitInRow: a cell taller than a page (a long note) continues on the next page instead of a LayoutError
+        t = Table(data, repeatRows=1, splitInRow=1, colWidths=[unit * 0.4] + [unit] * (len(cols) - 1))
         t.setStyle(TableStyle([
             ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#C9CDD8")),
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#F0F1F5")),
