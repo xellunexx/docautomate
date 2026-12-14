@@ -1,7 +1,27 @@
 """The Airtable sync must never write to Airtable while the lock is on (operator decision 2026-11-29).
 No real network: every request goes to a fake session that records the HTTP method."""
+import pytest
+
 from docautomate import airtable_sync
 from docautomate.db import connect, init_db
+
+
+@pytest.fixture(autouse=True)
+def _no_real_network(monkeypatch):
+    """conftest clears the inherited DOCAUTOMATE_NO_AIRTABLE and AIRTABLE_TOKEN, so these tests see the sync as
+    the server does once a token is set. A real HTTP session must never be used here: any request through
+    requests.Session fails the test instead of reaching Airtable."""
+    import requests
+
+    def _refuse(self, method, url, *a, **k):
+        raise AssertionError(f"real network call {method} {url} attempted")
+
+    monkeypatch.setattr(requests.Session, "request", _refuse)
+
+
+def _empty_queue():
+    while not airtable_sync._queue.empty():
+        airtable_sync._queue.get_nowait()
 
 
 class FakeSession:
@@ -52,17 +72,35 @@ def test_push_record_sends_nothing(tmp_path, monkeypatch):
 
 def test_enqueue_and_pull_do_not_queue_pushes(tmp_path, monkeypatch):
     monkeypatch.setenv("AIRTABLE_TOKEN", "fake-token")
-    while not airtable_sync._queue.empty():
-        airtable_sync._queue.get_nowait()
-    airtable_sync.enqueue(1)
-    assert airtable_sync._queue.empty()
-    # a pull where the local side differs from Airtable must not queue a push
-    conn = _db(tmp_path)
-    conn.execute("INSERT INTO candidate (name_cyr, contact, airtable_id) VALUES ('Местен', 'от програмата', 'recY')")
-    conn.commit()
-    stats = {"applied": 0, "conflicts": 0, "created": 0, "errors": 0}
-    airtable_sync._pull_record(conn, {"_id": "recY", "Име": "Местен", "Контакт": "от Airtable"}, stats)
-    assert airtable_sync._queue.empty()
+    assert airtable_sync.enabled()          # the sync is on: only the write lock may keep the queue empty
+    _empty_queue()
+    try:
+        airtable_sync.enqueue(1)
+        assert airtable_sync._queue.empty()
+        # a pull where a person changed a value here since the link (dirty_remote): only the lock stops the push
+        conn = _db(tmp_path)
+        rec = {"_id": "recY", "Име": "Местен", "Контакт": "от Airtable"}
+        airtable_sync._pull_record(conn, rec, _stats())
+        cid = conn.execute("SELECT id FROM candidate WHERE airtable_id='recY'").fetchone()[0]
+        _person_edit(conn, cid, "contact", "от програмата")
+        airtable_sync._pull_record(conn, rec, _stats())
+        assert conn.execute("SELECT contact FROM candidate WHERE id=?", (cid,)).fetchone()[0] == "от програмата"
+        assert airtable_sync._queue.empty()
+    finally:
+        _empty_queue()
+
+
+def test_sync_switched_off_on_the_server_shows_the_disabled_message(client, monkeypatch):
+    """DOCAUTOMATE_NO_AIRTABLE=1 (the setting of the Стаф Мениджмънт unit) wins over a token: nothing is read."""
+    monkeypatch.setenv("AIRTABLE_TOKEN", "fake-token")
+    monkeypatch.setenv("DOCAUTOMATE_NO_AIRTABLE", "1")
+    called = []
+    monkeypatch.setattr(airtable_sync, "pull", lambda d, **k: called.append(1) or _stats())
+    assert not airtable_sync.enabled()
+    r = client.post("/schedule/sync", follow_redirects=True)
+    assert r.status_code == 200 and called == []
+    assert "четенето не е включено" in r.get_data(as_text=True)
+    assert "Прочети от Airtable" not in client.get("/schedule").get_data(as_text=True)
 
 
 def test_manual_sync_button_sends_nothing(client, monkeypatch):

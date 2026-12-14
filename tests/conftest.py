@@ -5,14 +5,46 @@ from pathlib import Path
 
 import pytest
 
-# Test Turbo: disable crashing Word COM in non-COM unit tests & enable memory/no-fsync SQLite
-os.environ.setdefault("DOCAUTOMATE_NO_PDF_COM", "1")
+# Test Turbo: memory/no-fsync SQLite (tests marked "production_settings" run without it, see below).
 os.environ.setdefault("DOCAUTOMATE_FAST_DB", "1")
+
+# Word COM opens windows on the operator's desktop: off for every test run, whatever the shell exported (an
+# inherited "0" or "" used to switch it back on, because render.py only checks for "1"). The one way to let a
+# test start Word is the explicit opt-in DOCAUTOMATE_TEST_ALLOW_COM=1.
+if os.environ.get("DOCAUTOMATE_TEST_ALLOW_COM") != "1":
+    os.environ["DOCAUTOMATE_NO_PDF_COM"] = "1"
+
+# The Airtable switches the shell may carry (the server units set DOCAUTOMATE_NO_AIRTABLE=1, an operator may have
+# exported a real AIRTABLE_TOKEN) never reach a test: every test starts from "no token, not switched off" and a
+# test that needs the sync on sets its own fake token. A real token is therefore never used by the suite.
+_INHERITED_AIRTABLE = ("DOCAUTOMATE_NO_AIRTABLE", "AIRTABLE_TOKEN")
 
 
 @pytest.fixture(autouse=True)
-def _fast_password_hash(monkeypatch):
-    """Use fast pbkdf2:sha256:1000 in unit tests (real werkzeug hash/verify, ~100x faster than scrypt)."""
+def _no_inherited_airtable(monkeypatch):
+    for name in _INHERITED_AIRTABLE:
+        monkeypatch.delenv(name, raising=False)
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "production_settings: run with the production password hash and the "
+                                       "production SQLite journal (no Test Turbo shortcuts)")
+
+
+@pytest.fixture(autouse=True)
+def _production_settings(request, monkeypatch):
+    """A test marked production_settings runs the database without DOCAUTOMATE_FAST_DB (journal and fsync as on
+    the server). Its password hash is left alone by _fast_password_hash."""
+    if request.node.get_closest_marker("production_settings"):
+        monkeypatch.delenv("DOCAUTOMATE_FAST_DB", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _fast_password_hash(request, monkeypatch):
+    """Use fast pbkdf2:sha256:1000 in unit tests (real werkzeug hash/verify, ~100x faster than scrypt).
+    Not for tests marked production_settings: they check what the server really stores."""
+    if request.node.get_closest_marker("production_settings"):
+        return
     import werkzeug.security as _ws
     _orig = _ws.generate_password_hash
 

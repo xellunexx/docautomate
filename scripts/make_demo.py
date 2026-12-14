@@ -5,6 +5,7 @@
 Default folder: ./demo-data (separate from the real ./data). Useful to see the app working
 before entering real cases.
 """
+import os
 import sys
 from pathlib import Path
 
@@ -24,8 +25,12 @@ DUTIES = """Извършва товарене, разтоварване и пр�
 Изпълнява и други задачи, възложени от прекия ръководител."""
 
 
-def main():
-    data = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("demo-data")
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    data = Path(argv[0]) if argv else Path("demo-data")
+    # a demo never sends e-mail reports and never reads Airtable: no background workers, whatever .env holds
+    os.environ["DOCAUTOMATE_NO_MAILER"] = "1"
+    os.environ["DOCAUTOMATE_NO_AIRTABLE"] = "1"
     app = create_app(data_dir=data)
     with app.app_context():
         d = get_db()
@@ -63,12 +68,15 @@ def main():
                  "дирекция „Миграция“ – МВР"))
             d.commit()
         case_id = d.execute('SELECT id FROM "case" ORDER BY id LIMIT 1').fetchone()[0]
-        gen_id, errors = app.generate_case(case_id)
-        folder = d.execute("SELECT folder FROM generation WHERE id=?", (gen_id,)).fetchone()[0]
-        print("Готово:", data / "generated" / folder)
+        gen_id, errors, skipped = app.generate_case(case_id)
+        if gen_id is not None:
+            folder = d.execute("SELECT folder FROM generation WHERE id=?", (gen_id,)).fetchone()[0]
+            print("Готово:", data / "generated" / folder)
+        for name in skipped:
+            print("Пропусната бланка (няма текст):", name)
         for e in errors:
             print("Грешка:", e)
-        return 1 if errors else 0
+        return 1 if errors or gen_id is None else 0
 
 
 if __name__ == "__main__":
