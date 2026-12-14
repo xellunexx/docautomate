@@ -145,7 +145,7 @@ def test_impossible_contract_terms_are_refused_field_by_field(client, app):
         assert text in page, text
     assert _db(app).execute('SELECT count(*) FROM "case"').fetchone()[0] == 0
     errs = forms.check_case({"contract_months": 3, "probation_months": 6})
-    assert "по-дълъг от срока" in errs["probation_months"]
+    assert "чл. 70" in errs["probation_months"]   # battery 3: under a year the limit is 1 month
     assert forms.check_case({"contract_months": -5})["contract_months"]
     good = {"salary": "1 077", "pay_day": "30", "contract_months": 36, "probation_months": 6}
     assert forms.check_case(good) == {} and good["salary"] == "1077"

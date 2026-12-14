@@ -92,7 +92,7 @@
     <p class="help">По желание. Файловете се прикачват към работника при „Запиши работника“. Другите документи се качват в профила след записа.</p>
   </div>
   {% endif %}
-  <div class="form-actions"><button class="btn primary" data-help="save" title="Записва всички полета на работника. Ако има грешка, нищо не се записва">Запиши работника</button></div>
+  <div class="form-actions">{% if dup_confirm %}<label class="check" data-help="passport-dup-ok" title="Отметнете само ако работникът със същия номер е от друга държава и е друг човек"><input type="checkbox" name="passport_dup_ok" value="1"> Друг човек със същия номер (паспорт на друга държава)</label> {% endif %}<button class="btn primary" data-help="save" title="Записва всички полета на работника. Ако има грешка, нищо не се записва">Запиши работника</button></div>
 </form>
 
 {% if row %}
@@ -147,7 +147,7 @@
   {% endif %}
   <h3>Срокове</h3>
   {% if dls %}<ul class="deadlines">{% for level, text, link in dls %}<li class="dl-{{ level or 'none' }}"><a href="{{ link }}" data-help="deadline" title="Отваря мястото, където се вижда и сменя датата">{{ text }}</a></li>{% endfor %}</ul>
-  {% else %}<p class="help">Няма срокове в следващите {{ 14 }} дни.</p>{% endif %}
+  {% else %}<p class="help">Няма срокове в следващите {{ 14 }} {{ 14|days_bg }}.</p>{% endif %}
 </section>
 <section class="panel" id="schedule">
   <div class="head-row"><h2>График</h2><a class="btn link" href="{{ url_for('schedule') }}" data-help="to-schedule" title="Отваря таблицата „Справки (График)“ с всички работници">Към графика</a></div>
@@ -159,7 +159,7 @@
         {% for s in statuses %}<option {{ 'selected' if row.status == s }}>{{ s }}</option>{% endfor %}
         {% if row.status not in statuses %}<option selected>{{ row.status }}</option>{% endif %}
       </select>
-      <p class="help">{% if info.days_in_status is not none %}{{ info.days_in_status }} дни в този статус{% if info.delay %} – <b class="delay-text-{{ info.delay }}">{{ 'червено' if info.delay == 'red' else 'оранжево' }}</b>{% endif %}{% endif %}</p>
+      <p class="help">{% if info.days_in_status is not none %}{{ info.days_in_status }} {{ info.days_in_status|days_bg }} в този статус{% if info.delay %} – <b class="delay-text-{{ info.delay }}">{{ 'червено' if info.delay == 'red' else 'оранжево' }}</b>{% endif %}{% endif %}</p>
     </div>
     <div class="field">
       <label for="s-assigned">Отговорник (Assigned)</label>

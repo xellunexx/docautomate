@@ -163,7 +163,13 @@ PLACEHOLDERS: dict[str, tuple[str, str]] = {
     "case.currency": ("Валута", "евро"),
     "case.pay_day": ("Ден на изплащане", "30"),
     "case.leave_days": ("Платен годишен отпуск (дни)", "20"),
+    "case.leave_unit": ("ден/дни за платения отпуск", "дни"),
+    "case.leave_unit_ru": ("RU: день/дня/дней за платения отпуск", "дней"),
+    "case.leave_unit_en": ("EN: day/days за платения отпуск", "days"),
     "case.extra_leave_days": ("Допълнителен отпуск (дни)", "0"),
+    "case.extra_leave_unit": ("ден/дни за допълнителния отпуск", "дни"),
+    "case.extra_leave_unit_ru": ("RU: день/дня/дней за доп. отпуск", "дней"),
+    "case.extra_leave_unit_en": ("EN: day/days за доп. отпуск", "days"),
     "case.extra_leave_words_ru": ("RU: доп. отпуск с думи", "ноль"),
     "case.notice_months": ("Предизвестие (месеци)", "3"),
     "case.notice_words": ("Предизвестие с думи", "три"),
@@ -199,6 +205,17 @@ BODY_FIELDS = {
     "position.obosnovka", "position.obosnovka_paragraphs", "position.dh_purpose", "position.dh_duties",
     "position.dh_responsibilities", "position.dh_rights", "position.dh_requirements", "position.dh_conditions",
 }
+
+
+# A count's unit word (месеца / дни / months / days, chosen by grammar from the number): a word of the sentence,
+# not data. The master generators print data in bold and these in the formatting of the text around them.
+PLAIN_FIELDS = frozenset(k for k in PLACEHOLDERS if re.fullmatch(r"case\.\w+_unit(_ru|_en)?", k))
+
+
+def is_plain_tag(tag: str) -> bool:
+    """True for a „{{ key }}“ whose key is in PLAIN_FIELDS (printed in the surrounding text's formatting)."""
+    m = re.fullmatch(r"\{\{\s*([\w.]+)\s*\}\}", tag.strip())
+    return bool(m) and m.group(1) in PLAIN_FIELDS
 
 
 def text_missing(used: set[str], missing) -> bool:
@@ -369,6 +386,7 @@ def assemble(cand: dict, emp: dict, pos: dict, case: dict, ctype: dict,
     pm = _int(case.get("probation_months"))
     nm = _int(case.get("notice_months"))
     xl = _int(case.get("extra_leave_days"))
+    ld = _int(case.get("leave_days"))
     if (case.get("salary") or "").strip() if isinstance(case.get("salary"), str) else case.get("salary"):
         salary, salary_source, currency = case.get("salary"), "въведена в случая", case.get("currency")
     elif (cand.get("salary") or "").strip():
@@ -410,8 +428,15 @@ def assemble(cand: dict, emp: dict, pos: dict, case: dict, ctype: dict,
         "currency": currency,
         "currency_en": grammar.lookup_en(grammar.CURRENCY_EN, currency),
         "pay_day": case.get("pay_day"),
-        "leave_days": _int(case.get("leave_days")),
+        "leave_days": ld,
+        # the unit after a count agrees with it („1 ден“, „21 день“, „22 дня“, „1 day“): never a fixed word in a master
+        "leave_unit": grammar.days_bg(ld) if ld is not None else None,
+        "leave_unit_ru": grammar.days_ru(ld) if ld is not None else None,
+        "leave_unit_en": grammar.days_en(ld) if ld is not None else None,
         "extra_leave_days": xl,
+        "extra_leave_unit": grammar.days_bg(xl) if xl is not None else None,
+        "extra_leave_unit_ru": grammar.days_ru(xl) if xl is not None else None,
+        "extra_leave_unit_en": grammar.days_en(xl) if xl is not None else None,
         "extra_leave_words_ru": grammar.words_ru(xl) if xl is not None else None,
         "notice_months": nm,
         "notice_words": grammar.words_bg(nm) if nm is not None else None,

@@ -33,7 +33,7 @@ def test_the_default_terms_of_every_visa_type_pass_the_case_check(visa):
 
 def test_a_3_month_case_starts_with_a_probation_no_longer_than_the_contract():
     terms = case_pipeline.case_defaults("3 месеца")
-    assert (terms["contract_months"], terms["probation_months"]) == (3, 3)
+    assert (terms["contract_months"], terms["probation_months"]) == (3, 1)   # КТ чл. 70 (battery 3, RECORDS-2)
     assert case_pipeline.case_defaults("3 години")["probation_months"] == 6, "longer contracts keep 6"
 
 
@@ -46,7 +46,7 @@ def test_the_new_case_form_of_a_3_month_worker_is_prefilled_with_terms_it_accept
         m = re.search(rf'name="{name}"[^>]*value="([^"]*)"', page) or \
             re.search(rf'value="([^"]*)"[^>]*name="{name}"', page)
         return m and m.group(1)
-    assert (value("contract_months"), value("probation_months")) == ("3", "3")
+    assert (value("contract_months"), value("probation_months")) == ("3", "1")
 
 
 def test_the_workers_generate_creates_a_3_month_case_the_case_form_accepts(client, app, monkeypatch):
@@ -56,7 +56,7 @@ def test_the_workers_generate_creates_a_3_month_case_the_case_form_accepts(clien
     client.post(f"/candidates/{cid}/generate")
     case = _db(app).execute('SELECT * FROM "case" WHERE candidate_id=?', (cid,)).fetchone()
     assert case is not None
-    assert (case["contract_months"], case["probation_months"]) == (3, 3)
+    assert (case["contract_months"], case["probation_months"]) == (3, 1)
     assert forms.check_case(dict(case)) == {}
 
 

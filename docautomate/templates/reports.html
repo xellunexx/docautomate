@@ -42,8 +42,8 @@
 
 <section class="panel report">
   <h2>Време между етапите</h2>
-  <p>От входиране до разрешение: <b>{{ stage.permit.median if stage.permit.median is not none else '—' }}</b> дни (медиана – половината са по-бързо; работници: {{ stage.permit.count }})</p>
-  <p>От интервю до виза: <b>{{ stage.visa.median if stage.visa.median is not none else '—' }}</b> дни (медиана – половината са по-бързо; работници: {{ stage.visa.count }})</p>
+  <p>От входиране до разрешение: <b>{{ stage.permit.median if stage.permit.median is not none else '—' }}</b> {{ stage.permit.median|days_bg }} (медиана – половината са по-бързо; работници: {{ stage.permit.count }})</p>
+  <p>От интервю до виза: <b>{{ stage.visa.median if stage.visa.median is not none else '—' }}</b> {{ stage.visa.median|days_bg }} (медиана – половината са по-бързо; работници: {{ stage.visa.count }})</p>
   <p class="muted small">Броят се само работниците, при които са въведени и двете дати и втората е след първата.</p>
 </section>
 

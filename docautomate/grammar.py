@@ -5,6 +5,7 @@ Everything here is pure and deterministic so it can be unit tested.
 from __future__ import annotations
 
 import datetime as _dt
+from decimal import Decimal, InvalidOperation
 import re
 
 # ---------------------------------------------------------------- gender forms
@@ -103,8 +104,30 @@ def months_en(n: int) -> str:
     return "month" if n == 1 else "months"
 
 
-def months_bg(n: int) -> str:
-    return "месец" if n == 1 else "месеца"
+def days_en(n: int) -> str:
+    return "day" if n == 1 else "days"
+
+
+def _count_bg(n, one: str, many: str) -> str:
+    """Bulgarian count agreement: the singular only for exactly 1 („1 месец“, „21 месеца“, „1,5 месеца“). Takes an
+    int, a numeric string or anything else (None, „—“ -> the plural, as „— дни“)."""
+    try:
+        num = Decimal(str(n).replace(",", ".").strip())
+    except (InvalidOperation, ValueError):
+        return many
+    return one if num == 1 else many
+
+
+def months_bg(n) -> str:
+    return _count_bg(n, "месец", "месеца")
+
+
+def days_bg(n) -> str:
+    return _count_bg(n, "ден", "дни")
+
+
+def years_bg(n) -> str:
+    return _count_bg(n, "година", "години")
 
 
 def months_ru(n: int) -> str:
@@ -129,7 +152,7 @@ def term_text_bg(months: int | None) -> str:
         return ""
     if months % 12 == 0:
         years = months // 12
-        return "1 година" if years == 1 else f"{years} години"
+        return f"{years} {years_bg(years)}"
     return f"{months} {months_bg(months)}"
 
 

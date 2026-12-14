@@ -12,6 +12,7 @@ import uuid
 from datetime import date, timedelta
 
 from . import lease_db, lease_status, lease_workers
+from .grammar import months_bg
 
 DURATIONS = [("weeks", n) for n in (1, 2, 3, 4, 6, 8)] + [("months", n) for n in (1, 2, 3, 4, 5, 6, 9, 12)]
 
@@ -19,7 +20,7 @@ DURATIONS = [("weeks", n) for n in (1, 2, 3, 4, 6, 8)] + [("months", n) for n in
 def duration_label(n: int, unit: str) -> str:
     if unit == "weeks":
         return f"{n} седмица" if n == 1 else f"{n} седмици"
-    return f"{n} месец" if n == 1 else f"{n} месеца"
+    return f"{n} {months_bg(n)}"
 
 
 class Refused(Exception):

@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 
 from .db import VISA_TYPES
-from .grammar import parse_date
+from .grammar import days_bg, months_bg, parse_date, years_bg
 
 
 @dataclass(frozen=True)
@@ -65,7 +65,7 @@ EMPLOYER = [
     F("phone", "Телефон за контакт", required=True),
     F("email", "Имейл за контакт", "email", required=True),
     # незадължителни
-    F("rep_egn", "ЕГН на МОЛ", help="Обосновка и декларации"),
+    F("rep_egn", "ЕГН на МОЛ", help="Обосновка и декларации. За чужденец – неговият ЛНЧ"),
     F("rep_role", "Длъжност на МОЛ", help="напр. управител"),
     F("rep_gender", "Пол на МОЛ", "gender"),
     # English half of the documents (BG/EN contract, Invitation Letter)
@@ -261,8 +261,19 @@ def parse_form(fields: list[F], form) -> dict:
 
 ADULT_AGE = 18
 MAX_PROBATION_MONTHS = 6      # Кодекс на труда, чл. 70, ал. 1: изпитателният срок е до 6 месеца
+SHORT_TERM_PROBATION_MONTHS = 1   # чл. 70, ал. 1: при срок на договора, по-кратък от една година – до един месец
 MIN_LEAVE_DAYS = 20           # Кодекс на труда, чл. 155, ал. 4: основният платен годишен отпуск е поне 20 дни
 MAX_NOTICE_MONTHS = 12
+
+
+def max_probation(contract_months) -> int:
+    """The longest probation the Labour Code allows for this contract length (Кодекс на труда, чл. 70, ал. 1):
+    a fixed-term contract shorter than one year – 1 month; otherwise (one year or more, or no term: 0 / None)
+    6 months. One rule for the defaults of a new case (case_pipeline.case_defaults), the case form
+    (check_case) and the generation of documents."""
+    if contract_months and 0 < contract_months < 12:
+        return SHORT_TERM_PROBATION_MONTHS
+    return MAX_PROBATION_MONTHS
 
 
 def _iso(value):
@@ -288,7 +299,8 @@ def check_candidate(data: dict, today=None) -> dict:
         if born > today:
             errors["birth_date"] = "Дата на раждане: датата е в бъдещето. Проверете годината"
         elif _years_between(born, today) < ADULT_AGE:
-            errors["birth_date"] = (f"Дата на раждане: работникът излиза на {_years_between(born, today)} години "
+            age = _years_between(born, today)
+            errors["birth_date"] = (f"Дата на раждане: работникът излиза на {age} {years_bg(age)} "
                                     f"(под {ADULT_AGE}). Проверете годината")
     if issued:
         if issued > today:
@@ -313,7 +325,7 @@ def check_employer(data: dict, stored=None) -> tuple[dict, list[str]]:
     (stored without them). Returns (errors, warnings); a warning (the МОЛ's gender against the ЕГН) does not stop
     the save. An empty ЕГН stays allowed. A number the record already holds (`stored`: an import reports a wrong
     check digit as a warning and keeps it) is not refused again; only a new or changed one is."""
-    from .sm_import import egn_gender, egn_valid, eik_valid
+    from .sm_import import LNCH_ACCEPTED, accepted_as_lnch, egn_gender, egn_valid, eik_valid, lnch_valid
     errors, warnings = {}, []
     eik = data["eik"] = re.sub(r"\s+", "", data.get("eik") or "")
     if eik and not _same(eik, stored, "eik"):
@@ -325,8 +337,15 @@ def check_employer(data: dict, stored=None) -> tuple[dict, list[str]]:
     if egn and not _same(egn, stored, "rep_egn"):
         if not re.fullmatch(r"\d{10}", egn):
             errors["rep_egn"] = "ЕГН на МОЛ: трябва да е 10 цифри"
-        elif not egn_valid(egn):
-            errors["rep_egn"] = "ЕГН на МОЛ: невалидно ЕГН (датата или контролната цифра не съвпада)"
+        elif not egn_valid(egn) and not lnch_valid(egn):
+            # a foreign МОЛ has a ЛНЧ instead (other check digit, no birth date in it): either is accepted
+            errors["rep_egn"] = "ЕГН на МОЛ: невалидно ЕГН или ЛНЧ (датата или контролната цифра не съвпада)"
+    if egn and not _same(egn, stored, "rep_egn") and "rep_egn" not in errors and accepted_as_lnch(egn):
+        # either check digit lets the number through: say which one did, so a mistyped ЕГН that happens to pass
+        # as an ЛНЧ is seen (and the gender, which only an ЕГН codes, is known to be unchecked). Only for a new or
+        # changed number, like the refusals above: a stored number was already shown with this notice, here or by
+        # the Staff Management import, which reports it with the same text (R4-RECORDS-N2, R4REC-B)
+        warnings.append("ЕГН на МОЛ: " + LNCH_ACCEPTED)
     if egn and egn_valid(egn) and data.get("rep_gender") and egn_gender(egn) != data["rep_gender"]:
         warnings.append("Полът на МОЛ не съвпада с ЕГН – проверете пола (от него зависи „Долуподписаният/ата“).")
     return errors, warnings
@@ -353,18 +372,20 @@ def check_case(data: dict) -> dict:
     if cm is not None and cm < 1:
         errors["contract_months"] = "Срок на договора: трябва да е поне 1 месец"
     if pm is not None:
-        if pm < 0 or pm > MAX_PROBATION_MONTHS:
-            errors["probation_months"] = (f"Изпитателен срок: от 0 до {MAX_PROBATION_MONTHS} месеца "
-                                          "(Кодекс на труда, чл. 70)")
-        elif cm is not None and cm >= 1 and pm > cm:
-            errors["probation_months"] = "Изпитателен срок: не може да е по-дълъг от срока на договора"
+        limit = max_probation(cm if cm is not None and cm >= 1 else None)
+        if pm < 0 or pm > limit:
+            errors["probation_months"] = (   # the unit follows the number (grammar.months_bg), as in the contract
+                f"Изпитателен срок: при срок на договора {cm} {months_bg(cm)} (по-кратък от една година) е "
+                f"най-много {limit} {months_bg(limit)} (Кодекс на труда, чл. 70)" if limit < MAX_PROBATION_MONTHS
+                else f"Изпитателен срок: от 0 до {limit} {months_bg(limit)} (Кодекс на труда, чл. 70)")
     if nm is not None:
         if nm < 0 or nm > MAX_NOTICE_MONTHS:
-            errors["notice_months"] = f"Предизвестие: от 0 до {MAX_NOTICE_MONTHS} месеца"
+            errors["notice_months"] = f"Предизвестие: от 0 до {MAX_NOTICE_MONTHS} {months_bg(MAX_NOTICE_MONTHS)}"
         elif cm is not None and cm >= 1 and nm > cm:
             errors["notice_months"] = "Предизвестие: не може да е по-дълго от срока на договора"
     if data.get("leave_days") is not None and data["leave_days"] < MIN_LEAVE_DAYS:
-        errors["leave_days"] = (f"Платен годишен отпуск: поне {MIN_LEAVE_DAYS} дни (Кодекс на труда, чл. 155)")
+        errors["leave_days"] = (f"Платен годишен отпуск: поне {MIN_LEAVE_DAYS} {days_bg(MIN_LEAVE_DAYS)} "
+                                f"(Кодекс на труда, чл. 155)")
     if data.get("extra_leave_days") is not None and data["extra_leave_days"] < 0:
         errors["extra_leave_days"] = "Допълнителен платен отпуск: не може да е отрицателен"
     salary = data.get("salary")

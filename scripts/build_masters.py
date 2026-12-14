@@ -11,6 +11,7 @@ The English and Russian contract versions are translations made by Claude for Xe
 from __future__ import annotations
 
 import copy
+import sys
 from pathlib import Path
 
 import docx
@@ -19,6 +20,8 @@ from docx.shared import Cm, Pt
 
 ROOT = Path(__file__).resolve().parent.parent
 MASTERS = ROOT / "masters"
+sys.path.insert(0, str(ROOT))
+from docautomate.context import is_plain_tag  # noqa: E402
 
 # ----------------------------------------------------------------------------------------------
 # 1. BG/EN contract (3 years, extension): same layout as the BG/RU master, English in the right
@@ -60,9 +63,10 @@ EN_CONTRACT = [
     "adverse working conditions in accordance with the legislation of the Republic of Bulgaria",
     "Art. 2.4 The EMPLOYEE undertakes to start work after receiving the residence document from the Ministry of "
     "Interior",
-    "Art. 2.5 The basic (extended) paid annual leave is {{ case.leave_days }} days. The EMPLOYEE is entitled to use "
-    "paid leave after completing 4 /four/ months of total length of service in the Republic of Bulgaria. The "
-    "additional paid annual leave is {{ case.extra_leave_days }} /{{ case.extra_leave_words_en }}/ days",
+    "Art. 2.5 The basic (extended) paid annual leave is {{ case.leave_days }} {{ case.leave_unit_en }}. The EMPLOYEE "
+    "is entitled to use paid leave after completing 4 /four/ months of total length of service in the Republic of "
+    "Bulgaria. The additional paid annual leave is {{ case.extra_leave_days }} /{{ case.extra_leave_words_en }}/ "
+    "{{ case.extra_leave_unit_en }}",
     "3. Accommodation, medical insurance, transport",
     "Art. 3.1 The EMPLOYEE is provided with suitable accommodation meeting all health and safety requirements until "
     "the end of the contract. If the EMPLOYEE refuses it, accommodation is entirely at the EMPLOYEE’s expense",
@@ -156,7 +160,7 @@ def _set_text(paragraph, text):
 
 def _set_segments(paragraph, text, heading=False):
     """Write `text` into the paragraph with the client's convention: the data ({{ placeholders }}) in bold,
-    the clause text plain; a heading is bold throughout. Run formatting (font, size) comes from the
+    the clause text and a count's unit word plain; a heading is bold throughout. Run formatting (font, size) comes from the
     paragraph's first run, so the English column looks like the column it replaces."""
     import copy
     import re
@@ -170,7 +174,7 @@ def _set_segments(paragraph, text, heading=False):
         run = paragraph.add_run(part)
         if base is not None and base.find(docx.oxml.ns.qn("w:rPr")) is not None:
             run._r.insert(0, copy.deepcopy(base.find(docx.oxml.ns.qn("w:rPr"))))
-        run.bold = True if (heading or part.startswith("{{")) else False
+        run.bold = bool(heading or (part.startswith("{{") and not is_plain_tag(part)))
 
 
 def build_bg_en_contract():

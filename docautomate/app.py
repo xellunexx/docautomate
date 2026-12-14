@@ -1,6 +1,7 @@
 """Flask web app: candidates, employers, positions, cases, templates, PDF generation."""
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -24,7 +25,7 @@ from . import lease_admin, lease_db, lease_intake, lease_portal  # a3: leasing (
 from . import schedule as sched
 from . import help as help_
 from . import insurance
-from .grammar import parse_date
+from .grammar import days_bg, months_bg, parse_date, years_bg
 from .context import LIST_FIELDS, PLACEHOLDERS, build_context, flatten, missing_fields, text_missing
 from .db import get_db
 from . import pdf_overlay
@@ -182,7 +183,45 @@ def install_masters(conn, templates_dir: Path) -> None:
         for item in items:
             if item.get("for_interview"):
                 conn.execute("UPDATE doc_template SET for_interview=1 WHERE master_key=?", (item["file"],))
+    _refresh_untouched_masters(conn, templates_dir, sm_mode)
     conn.commit()
+
+
+def _superseded_masters() -> dict[str, set[str]]:
+    """{manifest file name: SHA-256 of every earlier shipped version}. masters/superseded.json lists every released
+    version of every master ("released", oldest first); the version that is the master file now is left out - so a
+    master changed without a new entry still replaces its last listed version. A masters/sm/ version counts for the
+    same file name (it is installed under that name on the Staff Management instance)."""
+    p = MASTERS_DIR / "superseded.json"
+    if not p.exists():
+        return {}
+    out: dict[str, set[str]] = {}
+    for rel, hashes in json.loads(p.read_text(encoding="utf-8")).get("released", {}).items():
+        src = MASTERS_DIR / rel
+        now = hashlib.sha256(src.read_bytes()).hexdigest() if src.is_file() else None
+        older = set(hashes) - {now}
+        if older:
+            out.setdefault(Path(rel).name, set()).update(older)
+    return out
+
+
+def _refresh_untouched_masters(conn, templates_dir: Path, sm_mode: bool) -> None:
+    """A corrected master reaches an installation that already has it (install_masters copies a master only
+    once): an installed copy that is byte for byte an earlier shipped version is replaced by the current master
+    (from masters/sm/ on the Staff Management instance, as at install) and its placeholder list is re-read. A copy
+    staff uploaded in Бланки matches no shipped version and is never touched."""
+    for fname, hashes in _superseded_masters().items():
+        sm_src = MASTERS_DIR / "sm" / fname
+        src = sm_src if (sm_mode and sm_src.exists()) else (MASTERS_DIR / fname)
+        if not src.exists():
+            continue
+        for t in conn.execute("SELECT id, filename FROM doc_template WHERE master_key=?", (fname,)).fetchall():
+            dst = templates_dir / t["filename"]
+            if not dst.is_file() or hashlib.sha256(dst.read_bytes()).hexdigest() not in hashes:
+                continue
+            shutil.copy2(src, dst)
+            conn.execute("UPDATE doc_template SET placeholders=? WHERE id=?",
+                         (",".join(sorted(render.check_template(dst).used)), t["id"]))
 
 
 def _link_sm_mirror(conn, template_id, sc_case_type_name):
@@ -202,6 +241,34 @@ def _link_case_types(conn, template_id, item):
 
 
 # ---------------------------------------------------------------- helpers
+
+# the contract terms of a case that forms.check_case judges, and the placeholders that print them (the field
+# itself or a form of it: case.probation_months, case.probation_words_ru, case.contract_term, ...)
+CASE_TERM_FIELDS = ("contract_months", "probation_months", "notice_months", "leave_days", "extra_leave_days")
+_TERM_PLACEHOLDER = re.compile(r"case\.(%s)_(?:months|days|term|unit|words)" % "|".join(
+    re.escape(re.sub(r"_(?:months|days)$", "", f)) for f in CASE_TERM_FIELDS))
+
+
+def uses_contract_terms(placeholders) -> bool:
+    """A template set prints a contract term when any of its placeholders is one (REV-RECORDS-5a)."""
+    return any(_TERM_PLACEHOLDER.match(p or "") for p in placeholders)
+
+
+def same_person_passport(holder, citizenship_id) -> bool:
+    """A passport number is unique only within the country that issued it: the same number is surely the same
+    passport when the citizenship matches, or when one side has none to tell them apart (RECORDS-6)."""
+    return not holder["citizenship_id"] or not citizenship_id or holder["citizenship_id"] == citizenship_id
+
+
+def passport_clash(holders, citizenship_id):
+    """(kind, worker) for a passport number already held by `holders` (every other worker with it, oldest first):
+    ("same", the first holder that is the same passport) if any is; ("other", the first holder) when all are
+    another country's; (None, None) when nobody holds it (REV-RECORDS-6a)."""
+    same = next((h for h in holders if same_person_passport(h, citizenship_id)), None)
+    if same is not None:
+        return "same", same
+    return ("other", holders[0]) if holders else (None, None)
+
 
 def _one(sql, *args):
     row = get_db().execute(sql, args).fetchone()
@@ -346,6 +413,11 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         bg = sched.chip_color(value, kind)
         return Markup(f'style="background:{bg};color:{sched.chip_ink(bg)}"') if bg else ""
 
+    # the unit word after a count („1 ден“ / „2 дни“): {{ n }} {{ n|days_bg }} (R4-RECORDS-N1)
+    app.add_template_filter(months_bg, "months_bg")
+    app.add_template_filter(days_bg, "days_bg")
+    app.add_template_filter(years_bg, "years_bg")
+
     @app.template_filter("bgdate")
     def _bgdate(v):
         from .grammar import fmt_date
@@ -434,18 +506,41 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             countries=d.execute("SELECT DISTINCT co.id, co.name FROM candidate ca JOIN country co"
                                 " ON co.id=ca.citizenship_id ORDER BY co.name").fetchall())
 
-    def _same_passport(passport_no, cid=None):
-        """Another worker with the same passport number (lookalike Cyrillic/Latin letters and spaces ignored, the
-        same key sm_import matches on), or None."""
+    def _same_passports(passport_no, cid=None) -> list:
+        """Every other worker with the same passport number (lookalike Cyrillic/Latin letters and spaces ignored,
+        the same key sm_import matches on), oldest first."""
         from .sm_import import norm_passport
         key = norm_passport(passport_no)
         if not key:
-            return None
-        for r in get_db().execute("SELECT id, ref_no, name_cyr, name_lat, passport_no FROM candidate"
-                                  " WHERE id<>? ORDER BY id", (cid or 0,)):
-            if norm_passport(r["passport_no"]) == key:
-                return r
-        return None
+            return []
+        return [r for r in get_db().execute("SELECT id, ref_no, name_cyr, name_lat, passport_no, citizenship_id"
+                                            " FROM candidate WHERE id<>? ORDER BY id", (cid or 0,))
+                if norm_passport(r["passport_no"]) == key]
+
+    def _passport_verdict(kind, dup, kept, errs) -> tuple[bool, str | None]:
+        """What the worker form does with a passport_clash: (offer the „Друг човек“ box, warning to show after the
+        save). One rule for the first check and the re-check under the lock (RECORDS-6, RECORDS-8)."""
+        if dup is None:
+            return False, None
+        if kept:
+            # a record that already shares its unchanged number (an old duplicate) can still be edited; the page
+            # links the other record so a person can resolve it
+            return False, (f"Внимание: работник № {dup['ref_no'] or ''} има същия номер на паспорт – вероятно е "
+                           "същият човек, записан два пъти.")
+        if "passport_no" in errs:
+            return False, None
+        name = f"№ {dup['ref_no'] or ''} {dup['name_cyr'] or dup['name_lat'] or ''}".rstrip()
+        if kind == "same":
+            errs["passport_no"] = (f"Номер на паспорт: вече има работник с този паспорт – {name}. Отворете него, "
+                                   "вместо да създавате втори запис.")
+            return False, None
+        if request.form.get("passport_dup_ok"):
+            # only other countries hold the number, and the person confirmed another person: saved, flagged
+            return False, (f"Внимание: работник № {dup['ref_no'] or ''} от друга държава има същия номер на "
+                           "паспорт. Записано след потвърждение, че е друг човек.")
+        errs["passport_no"] = (f"Номер на паспорт: работник {name} от друга държава има същия номер. Ако е друг "
+                               "човек, отметнете „Друг човек със същия номер“ до бутона и запишете отново.")
+        return True, None
 
     @app.route("/candidates/new", methods=["GET", "POST"])
     @app.route("/candidates/<int:cid>", methods=["GET", "POST"])
@@ -453,9 +548,18 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         d = get_db()
         row = _one("SELECT * FROM candidate WHERE id=?", cid) if cid else None
         values = dict(row) if row else {"employer_id": request.args.get("employer_id", type=int)}
-        errors, dup = {}, None
+        errors, dup, dup_confirm = {}, None, False
         if request.method == "POST":
+            write_lock = False
             try:
+                if not row:
+                    # check and insert of a new worker are one step: BEGIN IMMEDIATE takes the write lock before
+                    # the duplicate check, so a second submit of the same worker (double click, two people) waits
+                    # and then sees the first one (RECORDS-8). Released by the commit of _insert or the rollback.
+                    if d.in_transaction:
+                        d.commit()
+                    d.execute("BEGIN IMMEDIATE")
+                    write_lock = True
                 data, errs = {}, {}
                 try:
                     data = forms.parse_form(forms.CANDIDATE, request.form)
@@ -463,20 +567,23 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                     errs.update(exc.errors)
                 # dates that cannot be true (born in the future, passport expiring before issue) stop the save
                 errs.update({k: v for k, v in forms.check_candidate(data).items() if k not in errs})
-                dup = _same_passport(data.get("passport_no"), cid)
-                # a new worker, or a passport number changed into one another worker has: refused. A record that
-                # already shares its unchanged number (an old duplicate) can still be edited; the page links the
-                # other record so a person can resolve it.
+                # a new worker, or a passport number changed into one another worker has, is checked against every
+                # holder of the number: refused if any is the same passport, the box offered if all are another
+                # country's (passport_clash)
                 from .sm_import import norm_passport
                 kept = row is not None and norm_passport(row["passport_no"]) == norm_passport(data.get("passport_no"))
-                if dup and kept:
-                    flash(f"Внимание: работник № {dup['ref_no'] or ''} има същия номер на паспорт – вероятно е "
-                          "същият човек, записан два пъти.", "warn")
-                elif dup and "passport_no" not in errs:
-                    errs["passport_no"] = (f"Номер на паспорт: вече има работник с този паспорт – "
-                                           f"№ {dup['ref_no'] or ''} {dup['name_cyr'] or dup['name_lat'] or ''}".rstrip()
-                                           + ". Отворете него, вместо да създавате втори запис.")
+                kind, dup = passport_clash(_same_passports(data.get("passport_no"), cid), data.get("citizenship_id"))
+                dup_confirm, dup_warning = _passport_verdict(kind, dup, kept, errs)
                 data.update(_worker_links(request.form, errs, row))
+                if write_lock and not d.in_transaction and not errs:
+                    # _worker_links saved a new position, and its commit ended the lock: take it again and look
+                    # once more, with the same rule – a worker with this passport may have been saved meanwhile
+                    d.execute("BEGIN IMMEDIATE")
+                    late_kind, late = passport_clash(_same_passports(data.get("passport_no"), cid),
+                                                     data.get("citizenship_id"))
+                    if late is not None and (dup is None or late["id"] != dup["id"] or late_kind != kind):
+                        dup = late
+                        dup_confirm, dup_warning = _passport_verdict(late_kind, late, kept, errs)
                 if errs:
                     raise forms.FormError(errs)
                 if row:
@@ -489,17 +596,23 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                     _save_uploads("worker", cid, "passport", passports)
                 airtable_sync.enqueue(cid)
                 flash("Работникът е записан.", "ok")
+                if dup_warning:
+                    flash(dup_warning, "warn")
                 for w in forms.candidate_warnings(data):
                     flash("Проверете: " + w, "warn")
                 return redirect(url_for("candidate", cid=cid))
             except forms.FormError as exc:
                 errors = exc.errors
                 values = {**values, **request.form.to_dict()}
+            finally:
+                if write_lock and d.in_transaction:   # refused (or failed) before the insert: free the write lock
+                    d.rollback()
         cases = d.execute(
             'SELECT c.*, e.name AS employer, ct.name AS ctype FROM "case" c JOIN employer e ON e.id=c.employer_id'
             " JOIN case_type ct ON ct.id=c.case_type_id WHERE c.candidate_id=? ORDER BY c.created_at DESC",
             (cid or 0,)).fetchall()
         return render_template("candidate.html", row=row, values=values, errors=errors, dup=dup,
+                               dup_confirm=dup_confirm,
                                fields=forms.CANDIDATE, countries=_countries(), cases=cases,
                                ocr=mrz.ocr_available(), attach_groups=dbm.WORKER_ATTACHMENTS,
                                files=_attachments("worker", cid) if cid else {}, **_worker_choices(),
@@ -888,7 +1001,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                         - {"assigned_user_id"})
             return jsonify(ok=not errors, errors=errors, status=row["status"], delay=info["delay"],
                            assigned_user_id=row["assigned_user_id"],
-                           days_in_status=info["days_in_status"], residence_days=info["residence_days"],
+                           days_in_status=info["days_in_status"], days_word=days_bg(info["days_in_status"]),
+                           residence_days=info["residence_days"],
                            residence_band=info["residence_band"],
                            values={k: (_iso_to_bg(row[k]) if k in date_labels else row[k]) for k in reported}), \
                 (200 if not errors else 422)
@@ -1725,6 +1839,14 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         return render_template("cases.html", rows=get_db().execute(sql, args).fetchall(), q=q)
 
     CASE_LINKS = ("candidate_id", "employer_id", "position_id", "case_type_id")
+    # the numeric contract terms check_case rules on (the salary is a text the person types, checked on the form)
+    # the terms a new case gets from its case type when the form still holds the generic ones (RECORDS-3)
+    TYPE_TERM_FIELDS = ("contract_months", "probation_months", "notice_months")
+
+    def _type_terms(ct) -> dict:
+        """The contract terms of a case type: case_defaults of its visa type, restricted to TYPE_TERM_FIELDS."""
+        terms = case_pipeline.case_defaults(case_pipeline.visa_type_for(ct))
+        return {k: terms[k] for k in TYPE_TERM_FIELDS}
 
     def _case_warnings(links, ct, data) -> list[str]:
         """What a person should look at after saving a case, without stopping the save: the worker's profile says
@@ -1740,8 +1862,9 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             out.append(f"типът виза в профила на работника е „{w['visa_type']}“, а видът случай е за „{visa}“.")
         expected = CONTRACT_MONTHS.get(visa) if visa and visa != "Удължаване" else None
         if expected and data.get("contract_months") and data["contract_months"] != expected:
-            out.append(f"срокът на договора е {data['contract_months']} месеца, а видът случай „{ct['name']}“ е за "
-                       f"{expected} месеца.")
+            got = data["contract_months"]
+            out.append(f"срокът на договора е {got} {months_bg(got)}, а видът случай „{ct['name']}“ е за "
+                       f"{expected} {months_bg(expected)}.")
         return out
 
     @app.route("/cases/new", methods=["GET", "POST"])
@@ -1835,8 +1958,19 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                             raise forms.FormError({"Вид случай": (
                                 f"Вид случай: случаят е на етап „{prog['status']}“, а във вида „{new_ct['name']}“ "
                                 "такъв етап няма. Видът не е сменен – отворете нов случай от този вид.")})
-                data.update(links)
                 msg = "Случаят е записан."
+                generic = {k: CASE_DEFAULTS[k] for k in TYPE_TERM_FIELDS}
+                if not row and not copy_id and {k: data.get(k) for k in TYPE_TERM_FIELDS} == generic:
+                    # the form was not changed from the generic 36/6/3, but the chosen case type has its own terms
+                    # (a „3 месеца“ case = 3-month contract, 1 month probation): the type decides, as on every
+                    # other path that opens a case (case_pipeline.case_defaults)
+                    typed = _type_terms(new_ct)
+                    if typed != generic:
+                        data.update(typed)
+                        msg += (f" Условията са според вида случай: договор {typed['contract_months']} мес., "
+                                f"изпитателен срок {typed['probation_months']} мес., предизвестие "
+                                f"{typed['notice_months']} мес.")
+                data.update(links)
                 warnings = _case_warnings(links, new_ct, data)
                 if row:
                     _update("case", case_id, data)
@@ -1868,6 +2002,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             employers=d.execute("SELECT id, name FROM employer ORDER BY name").fetchall(),
             positions=d.execute("SELECT id, employer_id, title, nkpd FROM position ORDER BY title").fetchall(),
             case_types=d.execute("SELECT * FROM case_type ORDER BY sort_order, name").fetchall(),
+            type_terms=_type_terms, generic_terms={k: CASE_DEFAULTS[k] for k in TYPE_TERM_FIELDS},
         )
 
     def _case_tpls(case_id):
@@ -2101,7 +2236,19 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         d = get_db()
         c = _one('SELECT c.*, ca.name_cyr FROM "case" c JOIN candidate ca ON ca.id=c.candidate_id WHERE c.id=?',
                  case_id)
+        # the contract terms are checked again here, with the rules of the case form (forms.check_case): a case
+        # saved before a rule existed (e.g. 6 months probation on a 3-month contract) must not print an unlawful
+        # contract. Nothing is generated until the case is corrected.
         tpls = _templates_for_case_type(c["case_type_id"], _case_iso3(case_id), stage=stage)
+        # The visa-interview set (declaration of housing, invitation letter, visa application) prints no contract
+        # term, so the terms hold back only a set that prints one; an interview template that does is checked too.
+        checks_terms = stage != "interview" or uses_contract_terms(
+            p for t in tpls for p in (t["placeholders"] or "").split(","))
+        term_errors = forms.check_case({k: c[k] for k in CASE_TERM_FIELDS}) if checks_terms else {}
+        if term_errors:
+            return None, [f"Случай № {case_id} ({c['name_cyr'] or ''}): документите не са генерирани – "
+                          + "; ".join(term_errors.values()) + ". Поправете условията с „Редактирай случая“ "
+                          "и генерирайте отново."], []
         if not tpls:
             if stage == "interview":
                 return None, ["За този работник няма бланки за интервю за виза (меню Бланки, колона „За интервю“;"
@@ -2406,6 +2553,9 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
     def import_page():
         from . import importer
         summary = None
+        date_format = request.form.get("date_format", "") if request.method == "POST" else ""
+        if date_format not in importer.DATE_FORMATS:
+            date_format = ""
         if request.method == "POST":
             upload = request.files.get("file")
             if not upload or not upload.filename.lower().endswith(".csv"):
@@ -2416,12 +2566,12 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                     upload.save(p)
                     try:
                         records = importer.read_csv(p)
-                        stats = importer.import_records(get_db(), records)
+                        stats = importer.import_records(get_db(), records, date_format=date_format or None)
                         summary = f"Прочетени записи: {len(records)}\n" + stats.summary()
                     except (UnicodeDecodeError, Exception) as exc:  # bad encoding / not a CSV
                         get_db().rollback()
                         flash(f"Импортът не успя, нищо не е записано: {exc}", "error")
-        return render_template("import.html", summary=summary)
+        return render_template("import.html", summary=summary, date_format=date_format)
 
 
 def _iso_to_bg(iso):

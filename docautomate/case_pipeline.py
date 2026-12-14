@@ -16,8 +16,9 @@ PROGRESS_FIELDS = (
 DATE_FIELDS = tuple(k for k in PROGRESS_FIELDS if k != "in_no")
 
 # Starting values of a new case (contract terms), whichever path opens it: the case form, the worker's „Генерирай“,
-# sm_import and sm_seed – always through case_defaults(visa_type): per visa type the contract length differs
-# (CONTRACT_MONTHS), and the probation never runs past it (forms.check_case refuses that).
+# the Airtable importer, sm_import and sm_seed – always through case_defaults(visa_type): per visa type the
+# contract length differs (CONTRACT_MONTHS), and the probation is within the Labour Code limit for it
+# (forms.max_probation; forms.check_case refuses more).
 CASE_DEFAULTS = {"contract_months": 36, "probation_months": 6, "currency": "евро", "pay_day": "30",
                  "leave_days": 20, "extra_leave_days": 0, "notice_months": 3,
                  "working_time": "пълно работно време по график на смени при условията на сумирано "
@@ -29,12 +30,13 @@ STAGE_FIELD = "stage"
 
 
 def case_defaults(visa_type: str = "") -> dict:
-    """The contract terms a new case starts with, for this visa type. The probation and the notice are capped
-    at the contract length (a „3 месеца“ contract starts with 3 months probation, not 6), so the defaults always
-    pass forms.check_case."""
+    """The contract terms a new case starts with, for this visa type. The probation is the longest the Labour
+    Code allows for that contract length (forms.max_probation, чл. 70: a „3 месеца“ contract starts with 1 month,
+    not 3 or 6) and the notice is capped at the contract length, so the defaults always pass forms.check_case."""
+    from .forms import max_probation
     months = CONTRACT_MONTHS.get(visa_type or "", CASE_DEFAULTS["contract_months"])
     return {**CASE_DEFAULTS, "contract_months": months,
-            "probation_months": min(CASE_DEFAULTS["probation_months"], months),
+            "probation_months": min(CASE_DEFAULTS["probation_months"], max_probation(months)),
             "notice_months": min(CASE_DEFAULTS["notice_months"], months)}
 
 

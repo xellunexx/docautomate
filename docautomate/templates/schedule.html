@@ -17,7 +17,7 @@
     {#- the editable cells are plain text (Safari re-processed thousands of form controls on every typed key):
         data-field / data-kind / data-value tell the ONE shared editor (below the table) what it edits -#}
     <td data-col="status" data-field="status" data-kind="status" data-value="{{ r.status or '' }}" tabindex="0"
-        data-help="g-status" title="{{ ('Забавяне: ' ~ i.days_in_status ~ ' дни в този статус. ') if i.delay }}Изборът се записва веднага, без проверките на „Следваща стъпка“">{% if r.status %}<span class="pill delay-{{ i.delay or 'none' }}" {{ r.status|chip('status') }}>{{ r.status }}</span>{% endif %}</td>
+        data-help="g-status" title="{{ ('Забавяне: ' ~ i.days_in_status ~ ' ' ~ i.days_in_status|days_bg ~ ' в този статус. ') if i.delay }}Изборът се записва веднага, без проверките на „Следваща стъпка“">{% if r.status %}<span class="pill delay-{{ i.delay or 'none' }}" {{ r.status|chip('status') }}>{{ r.status }}</span>{% endif %}</td>
 {%- elif kind == 'visa' -%}
     <td data-col="visa_type" data-field="visa_type" data-kind="visa" data-value="{{ r.visa_type or '' }}" tabindex="0" data-help="g-visa" title="Тип виза – записва се веднага. Избира бланките и етапите на работника">{% if r.visa_type %}<span class="pill" {{ r.visa_type|chip('visa') }}>{{ r.visa_type }}</span>{% endif %}</td>
 {%- elif kind == 'text' -%}
@@ -513,7 +513,7 @@
             pill.classList.remove('delay-none', 'delay-orange', 'delay-red');
             pill.classList.add('delay-' + (d.delay || 'none'));
           }
-          st.title = (d.delay ? ('Забавяне: ' + d.days_in_status + ' дни в този статус. ') : '') + statusBaseTitle;
+          st.title = (d.delay ? ('Забавяне: ' + d.days_in_status + ' ' + d.days_word + ' в този статус. ') : '') + statusBaseTitle;
         }
         tr.querySelector('[data-out=days]').textContent = d.days_in_status ?? '';
         tr.querySelector('[data-out=delay]').innerHTML = d.delay ? '<span class="tag delay-' + d.delay + '">' + (d.delay === 'red' ? 'червено' : 'оранжево') + '</span>' : '';

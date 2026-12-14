@@ -107,10 +107,10 @@ def test_rep_3_grid_profile_and_save_count_a_return_to_new_from_the_return(clien
     grid = client.get("/schedule?group=none").get_data(as_text=True)
     assert 'data-out="days">1<' in grid and 'data-out="days">400<' not in grid
     profile = client.get(f"/candidates/{cid}").get_data(as_text=True)
-    assert "1 дни в този статус" in profile and "400 дни" not in profile
-    assert "1 дни в „Нов“" in profile
+    assert "1 ден в този статус" in profile and "400 дни" not in profile
+    assert "1 ден в „Нов“" in profile    # R4-RECORDS-N1: 1 ден, not 1 дни
     r = client.post(f"/schedule/{cid}", json={"lk_submit_date": ""})
-    assert r.get_json()["days_in_status"] == 1
+    assert r.get_json()["days_in_status"] == 1 and r.get_json()["days_word"] == "ден"
 
 
 # ------------------------------------------------------------------ REP-4 dd.mm.yyyy is not proof when future
