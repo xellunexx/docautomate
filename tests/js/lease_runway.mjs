@@ -82,5 +82,19 @@ removes[0].click();
 const left = JSON.parse(w.sessionStorage.getItem('lp-rw-team:/naem/')).map(m => m.id);
 check('„Махни“ takes the member out of the team', JSON.stringify(left) === JSON.stringify(X.keep.slice(1)), left);
 
+// ---------------------------------------------------------------- a member with no card on the page still leaves
+// (a team kept in the tab from an earlier page: the worker is no longer shown, or no longer reservable)
+const onPage = [...open().document.querySelectorAll('[data-rw-cell]')].map(c => +c.getAttribute('data-id'));
+const ghost = Math.max(0, ...onPage, ...X.keep) + 1;
+w = open([...X.team.filter(m => X.keep.includes(m.id)), { id: ghost, name: 'y', initials: 'Y', profession: '' }]); d = w.document;
+d.querySelector('[data-t-reserve]').click();
+const panel2 = d.querySelector('[data-rw-form]');
+const rows2 = [...panel2.querySelectorAll('input[name="worker"]')].map(i => +i.value);
+check('the form lists the cardless member too', rows2.join() === [...X.keep, ghost].join(), rows2);
+[...panel2.querySelectorAll('[data-f-members] button')][rows2.indexOf(ghost)].click();
+const left2 = JSON.parse(w.sessionStorage.getItem('lp-rw-team:/naem/')).map(m => m.id);
+check('„Махни“ takes a member with no card out of the team', JSON.stringify(left2) === JSON.stringify(X.keep), left2);
+check('…and the tray counts what is left', d.querySelector('[data-t-label]').textContent === 'Избран екип · ' + X.keep.length);
+
 if (bad) { console.log(bad + ' failed'); process.exit(1); }
 console.log('all passed');

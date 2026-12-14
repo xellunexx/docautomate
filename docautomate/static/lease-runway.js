@@ -324,11 +324,13 @@
   var tray = $("[data-rw-tray]");
   function inTeam(id) { return team.some(function (m) { return m.id === id; }); }
   function toggleTeam(id) {
+    /* taking a member out needs no card: a team kept in the tab may hold a worker this page no longer shows or
+       no longer offers (R3V-LEASING-2); only adding one needs his card */
+    if (inTeam(id)) { team = team.filter(function (m) { return m.id !== id; }); saveTeam(); return; }
     var c = cards[id];
     if (!c || !c.reservable || D.preview) return;
-    if (inTeam(id)) team = team.filter(function (m) { return m.id !== id; });
-    else team.push({ id: c.id, name: c.name, initials: c.initials, profession: c.profession, free_from: c.free_from,
-                     can_start: c.can_start, busy: c.busy || [] });   /* busy: REV-LEASING-2, see busyOf */
+    team.push({ id: c.id, name: c.name, initials: c.initials, profession: c.profession, free_from: c.free_from,
+                can_start: c.can_start, busy: c.busy || [] });   /* busy: REV-LEASING-2, see busyOf */
     saveTeam();
   }
   function saveTeam() {

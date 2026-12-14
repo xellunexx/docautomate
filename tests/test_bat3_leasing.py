@@ -292,6 +292,34 @@ def test_rev_l1_a_follow_up_ending_after_the_window_leaves_the_worker_out_of_tha
     assert got[60][ns.anil] == (follow[1] + timedelta(days=1), None)
 
 
+# ------------------------------------------------------------------------------- review round 4 (R3V-LEASING-1)
+
+def test_r3v_l1_the_window_counts_the_last_busy_day(lapp):
+    """A worker whose assignment ends ON the window's last day is in that window; one day later is not."""
+    ns = seed(lapp)
+    assign(lapp, ns.anil, ns.a, TODAY - timedelta(days=30), TODAY + timedelta(days=30), ns.eor)
+    assign(lapp, ns.sunita, ns.a, TODAY - timedelta(days=30), TODAY + timedelta(days=31), ns.eor)
+    conn = db(lapp)
+    got = {n: {r[0].w.id: r[1:] for r in lease_pay.freeing(conn, TODAY, n)} for n in (30, 60)}
+    conn.close()
+    assert got[30][ns.anil] == (TODAY + timedelta(days=31), None)
+    assert ns.sunita not in got[30]
+    assert got[60][ns.sunita] == (TODAY + timedelta(days=32), None)
+
+
+def test_r3v_l1_a_short_follow_up_ending_on_the_window_edge_counts(lapp):
+    """The short-follow-up rule (REV-LEASING-1) with the follow-up's last day exactly on the window's last day."""
+    ns = seed(lapp)
+    end = TODAY + timedelta(days=20)
+    follow = (end + timedelta(days=3), TODAY + timedelta(days=30))
+    assign(lapp, ns.anil, ns.a, TODAY - timedelta(days=30), end, ns.eor)
+    assign(lapp, ns.anil, ns.b, *follow, ns.eor)
+    conn = db(lapp)
+    got = {r[0].w.id: r[1:] for r in lease_pay.freeing(conn, TODAY, 30)}
+    conn.close()
+    assert got[ns.anil] == (follow[1] + timedelta(days=1), None)
+
+
 def _runway_html(client, query=""):
     html = client.get("/naem/" + query).get_data(as_text=True)
     data = json.loads(re.search(r'<script id="lp-rw-data" type="application/json">(.*?)</script>', html, re.S).group(1))
