@@ -324,11 +324,13 @@
   var tray = $("[data-rw-tray]");
   function inTeam(id) { return team.some(function (m) { return m.id === id; }); }
   function toggleTeam(id) {
+    /* taking a member out needs no card: a team kept in the tab may hold a worker this page no longer shows or
+       no longer offers (R3V-LEASING-2); only adding one needs his card */
+    if (inTeam(id)) { team = team.filter(function (m) { return m.id !== id; }); saveTeam(); return; }
     var c = cards[id];
     if (!c || !c.reservable || D.preview) return;
-    if (inTeam(id)) team = team.filter(function (m) { return m.id !== id; });
-    else team.push({ id: c.id, name: c.name, initials: c.initials, profession: c.profession, free_from: c.free_from,
-                     can_start: c.can_start });
+    team.push({ id: c.id, name: c.name, initials: c.initials, profession: c.profession, free_from: c.free_from,
+                can_start: c.can_start, busy: c.busy || [] });   /* busy: REV-LEASING-2, see busyOf */
     saveTeam();
   }
   function saveTeam() {
@@ -473,19 +475,89 @@
     if (dtb) dtb.addEventListener("click", function () { if (openId !== null) toggleTeam(openId); });
   }
 
-  /* one reservation form for one worker or the whole team: one `worker` input per person */
+  /* ---- the form's default period (lease_status.first_fit / free_until / longest_fit, lease_portal.form_defaults):
+     dates are "yyyy-mm-dd" strings, compared as text and counted in UTC */
+  function isoDay(s) { var p = s.split("-"); return new Date(Date.UTC(+p[0], +p[1] - 1, +p[2])); }
+  function isoOf(d) { return d.toISOString().slice(0, 10); }
+  function addDays(s, n) { var d = isoDay(s); d.setUTCDate(d.getUTCDate() + n); return isoOf(d); }
+  function periodEnd(s, unit, n) {          /* lease_status.end_of_period */
+    if (unit === "weeks") return addDays(s, 7 * n - 1);
+    var d = isoDay(s), m = d.getUTCMonth() + n, y = d.getUTCFullYear() + Math.floor(m / 12);
+    m = m % 12;
+    var last = new Date(Date.UTC(y, m + 1, 0));
+    if (d.getUTCDate() > last.getUTCDate()) return isoOf(last);
+    return addDays(isoOf(new Date(Date.UTC(y, m, d.getUTCDate()))), -1);
+  }
+  function clashes(busy, a, b) { return busy.filter(function (x) { return x[0] <= b && (!x[1] || x[1] >= a); }); }
+  function firstFit(busy, frm) {            /* lease_status.first_fit: the first day with a free week */
+    var d = frm;
+    for (;;) {
+      var c = clashes(busy, d, addDays(d, 6));
+      if (!c.length) return d;
+      if (c.some(function (x) { return !x[1]; })) return null;
+      d = addDays(c.map(function (x) { return x[1]; }).sort().pop(), 1);
+    }
+  }
+  function freeUntil(busy, from) {          /* lease_status.free_until */
+    var nxt = busy.filter(function (x) { return !x[1] || x[1] >= from; }).map(function (x) { return x[0]; }).sort();
+    return nxt.length ? addDays(nxt[0], -1) : "";
+  }
+  function bgDay(s) { var p = s.split("-"); return p[2] + "." + p[1] + "." + p[0]; }
+  /* a member's bookings and name: from his card, or, when this page does not show him (a filtered page carries only
+     the shown cards), from his team entry, which keeps them since he was added (REV-LEASING-2) */
+  function member(id) { return team.filter(function (t) { return t.id === id; })[0] || null; }
+  function busyOf(id) { var m = cards[id] || member(id); return (m && m.busy) || []; }
+  function nameOf(id) { var m = cards[id] || member(id); return (m && m.name) || ""; }
+  var USUAL = "months:6";                   /* lease_portal.DEFAULT_DURATION */
+  /* the longest period up to the usual one that ends before any of them is booked again, and the lines that say
+     who is free until when; no period fits: the usual one stays and the form says so */
+  function fitPeriod() {
+    var start = panel.querySelector('input[name="start"]'), sel = panel.querySelector('select[name="duration"]');
+    var box = panel.querySelector("[data-f-limits]");
+    if (!start || !sel || !box || !start.value) return;
+    var busy = [], from = start.value;
+    formIds.forEach(function (id) { busy = busy.concat(busyOf(id)); });
+    var u = USUAL.split(":"), usualEnd = periodEnd(from, u[0], +u[1]), best = null, bestEnd = "";
+    Array.prototype.forEach.call(sel.options, function (o) {
+      var v = o.value.split(":"), end = periodEnd(from, v[0], +v[1]);
+      if (end > usualEnd || clashes(busy, from, end).length) return;
+      if (!best || end > bestEnd) { best = o.value; bestEnd = end; }
+    });
+    /* a duration the employer picked stays; only the one this script set follows the start */
+    if (!sel.hasAttribute("data-f-auto") || sel.value === sel.getAttribute("data-f-auto")) {
+      sel.value = best || USUAL;
+      sel.setAttribute("data-f-auto", sel.value);
+    }
+    var nofit = box.querySelector("[data-f-nofit]");
+    Array.prototype.slice.call(box.querySelectorAll("p:not([data-f-nofit])")).forEach(function (p) { p.remove(); });
+    var lines = 0;
+    formIds.forEach(function (id) {
+      var last = freeUntil(busyOf(id), from), name = nameOf(id);
+      if (!last || last >= usualEnd || !name) return;
+      box.insertBefore(el("p", "muted small", name + ": " + (last >= from ? "свободен до " + bgDay(last)
+                                                               : "зает от " + bgDay(addDays(last, 1)))), nofit);
+      lines++;
+    });
+    if (nofit) nofit.hidden = !!best;
+    box.hidden = !lines && !!best;
+  }
+
+  /* one reservation form for one worker or the whole team: one `worker` input per person. `rebuild`: the same form
+     after „Махни“ — a start the employer typed stays (it is only moved later, never earlier: LEASING-3) */
   var formIds = [];
-  function openForm(ids) {
+  function openForm(ids, rebuild) {
     if (!panel || D.preview) return;
     formIds = ids.filter(function (id, i) { return ids.indexOf(id) === i; });
     if (!formIds.length) return;
     var holder = $("[data-f-workers]", panel), list = $("[data-f-members]", panel);
     holder.textContent = ""; list.textContent = "";
     /* the start is the latest day any of them can start (a preparing worker: his arrival), never before the
-       server's default (tomorrow): lease_portal.start_default, so the form as filled in is one the check accepts */
+       server's default (tomorrow, the value the page was rendered with — not one the browser restored), then the
+       first day with a free week for all: lease_portal.start_default, so the form as filled in is one the check
+       accepts */
     var start = panel.querySelector('input[name="start"]');
-    if (start && !start.hasAttribute("data-f-default")) start.setAttribute("data-f-default", start.value);
-    var latest = start ? start.getAttribute("data-f-default") || "" : "";
+    var sel = panel.querySelector('select[name="duration"]');
+    var latest = start ? start.defaultValue || "" : "";
     formIds.forEach(function (id) {
       var m = cards[id] || team.filter(function (t) { return t.id === id; })[0] || { id: id, name: "", initials: "", profession: "" };
       var inp = document.createElement("input");
@@ -504,7 +576,7 @@
         /* the button comes from the page's <template>, with its help key and hover text (the page's help rule) */
         var rm = tpl.content.firstElementChild.cloneNode(true);
         rm.addEventListener("click", function () {
-          openForm(formIds.filter(function (x) { return x !== id; }));
+          openForm(formIds.filter(function (x) { return x !== id; }), true);
           if (inTeam(id)) toggleTeam(id);
         });
         li.appendChild(rm);
@@ -516,12 +588,23 @@
       : "Избран екип · " + formIds.length;
     $("[data-f-sub]", panel).textContent = one ? (one.profession || "") : "Една заявка за всички в списъка.";
     $("[data-f-submit]", panel).textContent = formIds.length > 1 ? "Резервирай екипа · " + formIds.length : "Резервирай";
-    if (start && latest) start.value = latest;
+    if (start && latest) {
+      var busyAll = [];
+      formIds.forEach(function (id) { busyAll = busyAll.concat(busyOf(id)); });
+      var auto = firstFit(busyAll, latest) || latest;
+      var typed = rebuild && start.value && start.value !== start.getAttribute("data-f-auto");
+      if (!typed) { start.value = auto; start.setAttribute("data-f-auto", auto); }
+      else if (start.value < latest) start.value = latest;      /* the monotone rule: a typed start only moves later */
+    }
+    if (sel && !rebuild) sel.removeAttribute("data-f-auto");    /* a fresh form: the period follows the start again */
+    fitPeriod();
     open(panel);
     setTimeout(function () { if (start) start.focus(); }, 40);
   }
   if (panel) {
     $("[data-rw-fclose]", panel).addEventListener("click", function () { close(panel); });
+    var fStart = panel.querySelector('input[name="start"]');
+    if (fStart) fStart.addEventListener("change", fitPeriod);
   }
   if (scrim) scrim.addEventListener("click", function () { close(panel); close(drawer); });
   document.addEventListener("keydown", function (e) {

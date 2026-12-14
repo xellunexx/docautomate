@@ -93,6 +93,31 @@ def first_fit(busy, frm: date, days: int = MIN_PERIOD_DAYS) -> date | None:
             return None
         day = max(clash) + timedelta(days=1)
 
+
+def free_until(busy, start: date) -> date | None:
+    """The last free day from `start` on: the day before the first busy (start, end|None) span that is not over
+    by `start`. Earlier than `start` when a span covers `start` itself. None: no booking after `start`."""
+    nxt = [s for s, e in busy if e is None or e >= start]
+    return min(nxt) - timedelta(days=1) if nxt else None
+
+
+def longest_fit(busy, start: date, durations, cap=None):
+    """The (unit, n) of `durations` with the latest end whose period from `start` clashes with no busy span (the
+    test period_conflict() applies), never longer than `cap` (a (unit, n), the form's usual default); None when
+    not even the shortest fits (battery LEASING-2). lease-runway.js repeats this rule."""
+    limit = end_of_period(start, cap[1], cap[0]) if cap else None
+    best = None
+    for unit, n in durations:
+        end = end_of_period(start, n, unit)
+        if limit and end > limit:
+            continue
+        if any(s <= end and (e is None or e >= start) for s, e in busy):
+            continue
+        if best is None or end > best[0]:
+            best = (end, unit, n)
+    return (best[1], best[2]) if best else None
+
+
 @dataclass(frozen=True)
 class Status:
     key: str                       # free | working | planned | reserved | preparing | inactive

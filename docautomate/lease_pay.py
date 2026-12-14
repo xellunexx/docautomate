@@ -696,14 +696,24 @@ def margin_report(conn, months: list[str], today: date) -> dict:
 
 def freeing(conn, today: date, days_: int) -> list:
     """Workers at work whose assignment ends inside the next `days_` days (spec 5.6: 30/60), as (state, the day
-    after the end). The end is the assignment's (`Status.until`, back-to-back assignments joined), not
-    `free_from`, the first day a reservation fits, which the portal uses (battery P-5)."""
+    after the end, the day the worker is booked again or None). The end is the assignment's (`Status.until`,
+    back-to-back assignments joined), not `free_from`, the first day a reservation fits, which the portal uses
+    (battery P-5). The day listed is the first from which the shortest reservation fits (`lease_status.first_fit`,
+    LEASING-1): a follow-up booked so soon that no reservation fits in between moves it to the follow-up's end
+    (review REV-LEASING-1), and the worker is listed only while his last busy day (the day before) is inside the
+    window, the same rule as the assignment end above (R3V-LEASING-1: an end on day 30 is in the 30-day list); an
+    open-ended follow-up (no such day) leaves him out. A booking after that day is named, so the report never
+    calls a booked worker simply free."""
     from . import lease_workers
     until = today + timedelta(days=days_)
     out = []
     for st in lease_workers.states(conn, today).values():
         if st.status.key == "working" and st.status.until and st.status.until <= until:
-            out.append((st, st.status.until + timedelta(days=1)))
+            day = lease_status.first_fit(st.status.busy, st.status.until + timedelta(days=1))
+            if day is None or day - timedelta(days=1) > until:
+                continue
+            last = lease_status.free_until(st.status.busy, day)
+            out.append((st, day, last + timedelta(days=1) if last is not None else None))
     return sorted(out, key=lambda x: (x[1], x[0].w.id))
 
 
