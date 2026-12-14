@@ -988,6 +988,7 @@ def assignment(aid):
         f = request.form
         action = f.get("action", "")
         err = ""
+        settled = []                    # the client's own reservations an extension cancels (REV-LEASING-3)
         if action == "terms":
             err = lease_ops.update_terms(db, aid, {k: f.get(k, "") for k in
                                                    ("site", "work_from", "work_to", "pay_rate", "bill_rate")}, today)
@@ -995,8 +996,8 @@ def assignment(aid):
         elif action == "extend":
             new_end = _date(f.get("new_end"))
             err = "Нова крайна дата: дд.мм.гггг" if new_end is None else \
-                lease_ops.extend(db, aid, new_end, today, f.get("note", "").strip())
-            done = "Назначението е удължено."
+                lease_ops.extend(db, aid, new_end, today, f.get("note", "").strip(), settled=settled)
+            done = " ".join(filter(None, ("Назначението е удължено.", lease_ops.settled_text(settled))))
         elif action == "terminate":
             on = _date(f.get("terminated_on"))
             err = "Дата на прекратяване: дд.мм.гггг" if on is None else \
@@ -1025,13 +1026,16 @@ def extension_decide(xid, action):
         abort(404)
     db = get_db()
     x = _one("SELECT * FROM a3_extension WHERE id=?", xid)
-    err = lease_ops.decide_extension(db, xid, action == "approve", request.form.get("note", ""), date.today())
+    settled = []                        # the client's own reservations the extension cancels (REV-LEASING-3)
+    err = lease_ops.decide_extension(db, xid, action == "approve", request.form.get("note", ""), date.today(),
+                                     settled=settled)
     if err:
         db.rollback()
         flash(err[:1].upper() + err[1:], "error")
     else:
         db.commit()
-        flash("Удължаването е одобрено." if action == "approve" else "Заявката е отказана.", "ok")
+        flash(" ".join(filter(None, ("Удължаването е одобрено." if action == "approve" else "Заявката е отказана.",
+                                     lease_ops.settled_text(settled)))), "ok")
     return redirect(url_for(".assignment", aid=x["assignment_id"]))
 
 

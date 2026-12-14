@@ -261,3 +261,137 @@ def test_l7_a_reservation_reaching_past_the_new_end_says_so(lapp):
                                 (created[0],)).fetchone()
     conn.close()
     assert status == "cancelled" and "удължете отново" in note
+
+
+# ------------------------------------------------------------------------------- review round 3 (REV-LEASING-1..4)
+
+def test_rev_l1_a_short_follow_up_lists_the_worker_from_its_end(lapp):
+    """A follow-up too short to free the worker in between moves the report's day to its end, never drops him."""
+    ns = seed(lapp)
+    end = TODAY + timedelta(days=10)
+    follow = (end + timedelta(days=3), end + timedelta(days=8))
+    assign(lapp, ns.anil, ns.a, TODAY - timedelta(days=30), end, ns.eor)
+    assign(lapp, ns.anil, ns.b, *follow, ns.eor)
+    conn = db(lapp)
+    got = {n: {r[0].w.id: r[1:] for r in lease_pay.freeing(conn, TODAY, n)} for n in (30, 60)}
+    conn.close()
+    assert got[30][ns.anil] == (follow[1] + timedelta(days=1), None)
+    assert got[60][ns.anil] == (follow[1] + timedelta(days=1), None)
+
+
+def test_rev_l1_a_follow_up_ending_after_the_window_leaves_the_worker_out_of_that_window(lapp):
+    ns = seed(lapp)
+    end = TODAY + timedelta(days=10)
+    follow = (end + timedelta(days=3), end + timedelta(days=30))                # ends on day 40
+    assign(lapp, ns.anil, ns.a, TODAY - timedelta(days=30), end, ns.eor)
+    assign(lapp, ns.anil, ns.b, *follow, ns.eor)
+    conn = db(lapp)
+    got = {n: {r[0].w.id: r[1:] for r in lease_pay.freeing(conn, TODAY, n)} for n in (30, 60)}
+    conn.close()
+    assert ns.anil not in got[30]
+    assert got[60][ns.anil] == (follow[1] + timedelta(days=1), None)
+
+
+def _runway_html(client, query=""):
+    html = client.get("/naem/" + query).get_data(as_text=True)
+    data = json.loads(re.search(r'<script id="lp-rw-data" type="application/json">(.*?)</script>', html, re.S).group(1))
+    return html, {c["id"]: c for c in data["cards"]}
+
+
+def test_rev_l2_a_team_member_not_on_the_page_keeps_his_bookings(lapp, tmp_path, monkeypatch):
+    """„Избран екип“ keeps each member's bookings: on a page filtered so that he is not among the cards, the
+    form still ends the period before his next booking and says „свободен до“ (toggleTeam stores `busy`)."""
+    from test_js import needs_node, run_js   # noqa: F401
+    if needs_node.args[0]:
+        pytest.skip("Node or jsdom missing")
+    ns = seed(lapp)
+    assign(lapp, ns.anil, ns.b, TODAY + timedelta(days=20), TODAY + timedelta(days=80), ns.eor)
+    a = portal(lapp, ns.ta)
+    full, cards = _runway_html(a)
+    anil = cards[ns.anil]
+    assert anil["busy"]
+    # 1. adding him to the team (on the full page) stores his bookings with him
+    page = tmp_path / "full.html"
+    page.write_text(full, encoding="utf-8")
+    expect = tmp_path / "store.json"
+    expect.write_text(json.dumps({"cases": [], "store_busy_of": ns.anil}), encoding="utf-8")
+    monkeypatch.setenv("RUNWAY_HTML", str(page))
+    monkeypatch.setenv("RUNWAY_START_EXPECT", str(expect))
+    assert "all passed" in run_js("lease_runway_start.mjs")
+    # 2. on a page that does not show him, the form reads them from the team entry
+    other = next(c for i, c in cards.items() if i != ns.anil and c["reservable"])
+    filtered, shown = _runway_html(a, "?q=" + other["name"].split()[0])
+    assert ns.anil not in shown
+    page.write_text(filtered, encoding="utf-8")
+    member = {k: anil[k] for k in ("id", "name", "initials", "profession", "free_from", "can_start", "busy")}
+    expect.write_text(json.dumps({"cases": [{
+        "team": [ns.anil], "members": [member], "start": (TODAY + timedelta(days=1)).isoformat(),
+        "duration": "weeks:2", "limits": [f"Anil Sharma: свободен до {TODAY + timedelta(days=19):%d.%m.%Y}"]}]}),
+        encoding="utf-8")
+    assert "all passed" in run_js("lease_runway_start.mjs")
+
+
+def test_rev_l3_the_staff_flash_names_the_cancelled_reservation(lapp, staff):
+    ns = seed(lapp)
+    aid = assign(lapp, ns.ramesh, ns.a, TODAY - timedelta(days=10), TODAY + timedelta(days=20), ns.eor)
+    conn = db(lapp)
+    with lapp.test_request_context():
+        created, _ = lease_reserve.reserve(
+            conn, employer_id=ns.a, contract_id=ns.ca, link_id=None, worker_ids=[ns.ramesh],
+            start=TODAY + timedelta(days=21), n=2, unit="months", work_from="", work_to="", note="", today=TODAY,
+            who="тест")
+    conn.commit()
+    conn.close()
+    page = staff.post(f"/leasing/assignments/{aid}", data={
+        "action": "extend", "new_end": (TODAY + timedelta(days=30)).strftime("%d.%m.%Y")},
+        follow_redirects=True).get_data(as_text=True)
+    assert "Назначението е удължено." in page
+    assert f"Резервация № {created[0]} на същия работодател е отменена" in page, page
+
+
+def test_rev_l3_an_approved_request_names_the_cancelled_reservation_too(lapp, staff):
+    ns = seed(lapp)
+    aid = assign(lapp, ns.ramesh, ns.a, TODAY - timedelta(days=10), TODAY + timedelta(days=20), ns.eor)
+    conn = db(lapp)
+    with lapp.test_request_context():
+        created, _ = lease_reserve.reserve(
+            conn, employer_id=ns.a, contract_id=ns.ca, link_id=None, worker_ids=[ns.ramesh],
+            start=TODAY + timedelta(days=21), n=2, unit="weeks", work_from="", work_to="", note="", today=TODAY,
+            who="тест")
+        assert lease_ops.request_extension(conn, aid, ns.a, TODAY + timedelta(days=40), "", TODAY, "тест") == ""
+    conn.commit()
+    xid = conn.execute("SELECT id FROM a3_extension").fetchone()[0]
+    conn.close()
+    page = staff.post(f"/leasing/extensions/{xid}/approve", data={"note": ""},
+                      follow_redirects=True).get_data(as_text=True)
+    assert "Удължаването е одобрено." in page
+    assert f"Резервация № {created[0]} на същия работодател е отменена" in page, page
+
+
+def test_rev_l3_no_reservation_no_extra_flash(lapp, staff):
+    ns = seed(lapp)
+    aid = assign(lapp, ns.ramesh, ns.a, TODAY - timedelta(days=10), TODAY + timedelta(days=20), ns.eor)
+    page = staff.post(f"/leasing/assignments/{aid}", data={
+        "action": "extend", "new_end": (TODAY + timedelta(days=30)).strftime("%d.%m.%Y")},
+        follow_redirects=True).get_data(as_text=True)
+    assert "Назначението е удължено." in page and "на същия работодател е отменена" not in page
+
+
+def test_rev_l4_the_hint_allows_ending_on_the_free_until_day(lapp):
+    ns = seed(lapp)
+    html = portal(lapp, ns.ta).get("/naem/?view=b").get_data(as_text=True)
+    assert "свършва най-късно на най-ранното „свободен до“" in html
+    assert "свършва преди най-ранното" not in html
+
+
+def test_rev_l4_a_preparing_row_counts_free_until_from_the_arrival():
+    """The row's line for a worker still preparing documents follows the same rule as the others, from the day he
+    can start (his arrival). lease_status.derive makes a worker with any booking „planned“, so today a preparing
+    row has no booking; the rule is applied anyway so the line never depends on that."""
+    arrival = TODAY + timedelta(days=40)
+    card = {"status_key": "preparing", "arrival": arrival, "reservable": True, "free_from": TODAY,
+            "busy": ((TODAY + timedelta(days=60), TODAY + timedelta(days=120)),)}
+    want = f"Пристига ~{arrival:%d.%m} · свободен до {TODAY + timedelta(days=59):%d.%m}"
+    assert lease_portal._availability(card) == want
+    assert lease_portal._availability(dict(card, busy=())) == f"Пристига ~{arrival:%d.%m}"
+    assert lease_portal._availability(dict(card, arrival=None)) == "Подготвя документите"

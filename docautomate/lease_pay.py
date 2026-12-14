@@ -698,16 +698,18 @@ def freeing(conn, today: date, days_: int) -> list:
     """Workers at work whose assignment ends inside the next `days_` days (spec 5.6: 30/60), as (state, the day
     after the end, the day the worker is booked again or None). The end is the assignment's (`Status.until`,
     back-to-back assignments joined), not `free_from`, the first day a reservation fits, which the portal uses
-    (battery P-5). A worker booked again so soon after that not even the shortest reservation fits in between
-    (`lease_status.first_fit`, an open-ended follow-up included) is not freeing and is left out (LEASING-1); one
-    booked again later is listed with that day, so the report never calls a booked worker simply free."""
+    (battery P-5). The day listed is the first from which the shortest reservation fits (`lease_status.first_fit`,
+    LEASING-1): a follow-up booked so soon that no reservation fits in between moves it to the follow-up's end
+    (review REV-LEASING-1), and the worker is listed only while that day is inside the window; an open-ended
+    follow-up (no such day) leaves him out. A booking after that day is named, so the report never calls a booked
+    worker simply free."""
     from . import lease_workers
     until = today + timedelta(days=days_)
     out = []
     for st in lease_workers.states(conn, today).values():
         if st.status.key == "working" and st.status.until and st.status.until <= until:
-            day = st.status.until + timedelta(days=1)
-            if lease_status.first_fit(st.status.busy, day) != day:
+            day = lease_status.first_fit(st.status.busy, st.status.until + timedelta(days=1))
+            if day is None or day > until:
                 continue
             last = lease_status.free_until(st.status.busy, day)
             out.append((st, day, last + timedelta(days=1) if last is not None else None))

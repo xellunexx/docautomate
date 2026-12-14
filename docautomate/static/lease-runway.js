@@ -328,7 +328,7 @@
     if (!c || !c.reservable || D.preview) return;
     if (inTeam(id)) team = team.filter(function (m) { return m.id !== id; });
     else team.push({ id: c.id, name: c.name, initials: c.initials, profession: c.profession, free_from: c.free_from,
-                     can_start: c.can_start });
+                     can_start: c.can_start, busy: c.busy || [] });   /* busy: REV-LEASING-2, see busyOf */
     saveTeam();
   }
   function saveTeam() {
@@ -501,7 +501,11 @@
     return nxt.length ? addDays(nxt[0], -1) : "";
   }
   function bgDay(s) { var p = s.split("-"); return p[2] + "." + p[1] + "." + p[0]; }
-  function busyOf(id) { return (cards[id] && cards[id].busy) || []; }
+  /* a member's bookings and name: from his card, or, when this page does not show him (a filtered page carries only
+     the shown cards), from his team entry, which keeps them since he was added (REV-LEASING-2) */
+  function member(id) { return team.filter(function (t) { return t.id === id; })[0] || null; }
+  function busyOf(id) { var m = cards[id] || member(id); return (m && m.busy) || []; }
+  function nameOf(id) { var m = cards[id] || member(id); return (m && m.name) || ""; }
   var USUAL = "months:6";                   /* lease_portal.DEFAULT_DURATION */
   /* the longest period up to the usual one that ends before any of them is booked again, and the lines that say
      who is free until when; no period fits: the usual one stays and the form says so */
@@ -526,7 +530,7 @@
     Array.prototype.slice.call(box.querySelectorAll("p:not([data-f-nofit])")).forEach(function (p) { p.remove(); });
     var lines = 0;
     formIds.forEach(function (id) {
-      var last = freeUntil(busyOf(id), from), name = cards[id] ? cards[id].name : "";
+      var last = freeUntil(busyOf(id), from), name = nameOf(id);
       if (!last || last >= usualEnd || !name) return;
       box.insertBefore(el("p", "muted small", name + ": " + (last >= from ? "свободен до " + bgDay(last)
                                                                : "зает от " + bgDay(addDays(last, 1)))), nofit);

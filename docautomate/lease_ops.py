@@ -179,14 +179,26 @@ def update_terms(conn, aid: int, values: dict, today: date) -> str:
 
 
 @lease_reserve.one_writer
-def extend(conn, aid: int, new_end: date, today: date, note: str = "", who=None) -> str:
+def extend(conn, aid: int, new_end: date, today: date, note: str = "", who=None, settled: list | None = None) -> str:
     """New end date, no re-entry (spec 5.1). Refused when it would overlap another assignment of the worker or a
     reservation still waiting for confirmation. One writer (battery S4-01): the overlap is read under the write lock,
-    as a reservation's confirmation does, so the two cannot both pass at the same moment. The caller commits."""
-    return _extend(conn, aid, new_end, today, note, who)
+    as a reservation's confirmation does, so the two cannot both pass at the same moment. The caller commits.
+    `settled`: a list the ids of the client's own pending reservations this extension cancels are added to, so the
+    caller can tell staff (`settled_text`, review REV-LEASING-3)."""
+    return _extend(conn, aid, new_end, today, note, who, settled)
 
 
-def _extend(conn, aid: int, new_end: date, today: date, note: str = "", who=None) -> str:
+def settled_text(ids) -> str:
+    """The staff message for the client's own pending reservations an extension cancelled (review REV-LEASING-3);
+    "" for none."""
+    if not ids:
+        return ""
+    nums = ", ".join(f"№ {i}" for i in ids)
+    return (f"Резервация {nums} на същия работодател е отменена: застъпва се с удължаването." if len(ids) == 1
+            else f"Резервации {nums} на същия работодател са отменени: застъпват се с удължаването.")
+
+
+def _extend(conn, aid: int, new_end: date, today: date, note: str = "", who=None, settled: list | None = None) -> str:
     """extend's check and write; the caller holds the write lock."""
     a = assignment(conn, aid, today)
     if a is None:
@@ -228,6 +240,8 @@ def _extend(conn, aid: int, new_end: date, today: date, note: str = "", who=None
                      " decided_by=?, decision_note=? WHERE id=? AND status='pending'", (by, why, own["id"]))
         lease_db.journal(conn, "update", "a3_reservation", own["id"], f"резервация {own['id']}", "status",
                          "Чака потвърждение", f"Отменена: {why}", who=who)
+        if settled is not None:
+            settled.append(own["id"])
     return ""
 
 
@@ -271,10 +285,10 @@ def request_extension(conn, aid: int, client_id: int, new_end: date, note: str, 
 
 
 @lease_reserve.one_writer
-def decide_extension(conn, xid: int, approve: bool, note: str, today: date) -> str:
+def decide_extension(conn, xid: int, approve: bool, note: str, today: date, settled: list | None = None) -> str:
     """Staff approve (the end date moves) or refuse a request. One writer (battery S4-02): the request is read under
     the write lock and decided only while still pending, so an approval and a refusal at the same moment cannot both
-    be recorded. The caller commits."""
+    be recorded. The caller commits. `settled`: as `extend`'s."""
     from . import auth
     x = conn.execute("SELECT * FROM a3_extension WHERE id=?", (xid,)).fetchone()
     if x is None:
@@ -282,7 +296,8 @@ def decide_extension(conn, xid: int, approve: bool, note: str, today: date) -> s
     if x["status"] != "pending":
         return "заявката вече е решена"
     if approve:
-        err = _extend(conn, x["assignment_id"], lease_status.d(x["new_end"]), today, note or "заявка от работодателя")
+        err = _extend(conn, x["assignment_id"], lease_status.d(x["new_end"]), today, note or "заявка от работодателя",
+                      settled=settled)
         if err:
             return err
     elif not note.strip():

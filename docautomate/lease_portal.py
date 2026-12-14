@@ -614,8 +614,9 @@ def _reserve_label(c) -> str:
 
 def _availability(c) -> str:
     """One short, gender-neutral line under the status: when the worker can start (the day `_can_start` gives)."""
-    if c["status_key"] == "preparing":
-        return f"Пристига ~{c['arrival']:%d.%m}" if c["arrival"] else "Подготвя документите"
+    if c["status_key"] == "preparing":    # starts on arrival: „свободен до“ counts from that day (REV-LEASING-4)
+        return (_free_until_note(c, c["arrival"], f"Пристига ~{c['arrival']:%d.%m}") if c["arrival"]
+                else "Подготвя документите")
     if not c["reservable"] or c["free_from"] is None:
         return "Не може да се резервира сега"
     if c["free_from"] <= date.today():
