@@ -46,6 +46,15 @@ CREATE TABLE IF NOT EXISTS airtable_file (
 );
 """
 _AT_NAME = re.compile(r"^(worker|employer)-(\d+)-at-(att[A-Za-z0-9]+)")
+_AT_ID = re.compile(r"att[A-Za-z0-9]+")      # an Airtable attachment id: the only shape put into a file name
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def clean_file_name(name) -> str:
+    """The last part of an uploaded or copied file name, without control characters (a CR/LF would break the
+    download header), at most 200 characters."""
+    text = _CONTROL.sub("", str(name or "")).replace("\\", "/")
+    return Path(text).name.strip()[:200] or "файл"
 
 
 def init(conn) -> None:
@@ -88,6 +97,13 @@ def _label(conn, owner_type, owner_id) -> str:
 def _copy(conn, session, folder, owner_type, owner_id, category, group_label, att, stats, dry_run, pause):
     if not isinstance(att, dict) or not att.get("url") or not att.get("id"):
         return
+    original = clean_file_name(att.get("filename"))
+    if not isinstance(att["id"], str) or not _AT_ID.fullmatch(att["id"]):
+        # the id goes into the file name on disk: anything but Airtable's own shape (a path part, a
+        # separator) is refused, so a bad answer can never write outside data/attachments
+        stats["failed"] += 1
+        stats.setdefault("errors", []).append(f"{original}: непознат вид Airtable id на файла"[:200])
+        return
     if conn.execute("SELECT 1 FROM airtable_file WHERE att_id=? AND owner_type=? AND owner_id=?",
                     (att["id"], owner_type, owner_id)).fetchone():
         stats["skipped_existing"] += 1
@@ -96,7 +112,6 @@ def _copy(conn, session, folder, owner_type, owner_id, category, group_label, at
         stats["copied"] += 1
         stats["bytes"] += att.get("size") or 0
         return
-    original = Path(str(att.get("filename") or "файл").replace("\\", "/")).name[:200] or "файл"
     stored = f"{owner_type}-{owner_id}-at-{att['id']}{_safe_ext(original)}"
     try:
         r = session.get(att["url"], timeout=120)          # read only

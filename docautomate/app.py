@@ -11,9 +11,11 @@ import tempfile
 import zipfile
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from flask import (Flask, abort, flash, jsonify, redirect, render_template, request,
                    send_file, session, url_for)
+from werkzeug.exceptions import HTTPException
 from werkzeug.utils import secure_filename
 
 from . import db as dbm
@@ -240,6 +242,11 @@ def _countries():
     return get_db().execute("SELECT * FROM country ORDER BY name").fetchall()
 
 
+# a Word template as uploaded: its zip parts together, unpacked, and how many parts (see _docx_unpacked_too_big)
+TEMPLATE_UNZIPPED_MAX = 64 * 1024 * 1024
+TEMPLATE_PARTS_MAX = 2000
+
+
 def _safe_name(text: str) -> str:
     text = re.sub(r'[\\/:*?"<>|\r\n]+', " ", text or "").strip()
     return re.sub(r"\s+", " ", text)[:80] or "документ"
@@ -368,7 +375,19 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
     @app.errorhandler(sqlite3.IntegrityError)
     def _integrity(exc):
         flash(_integrity_message(exc), "error")
-        return redirect(request.referrer or url_for("home"))
+        return redirect(_same_site_back())
+
+    def _same_site_back():
+        """Back to the page the form was on: only the Referer's path and query on this address, never its
+        host (a Referer of another site must not send the user there). Home when there is no usable path."""
+        try:
+            parts = urlsplit(request.referrer or "")
+        except ValueError:
+            return url_for("home")
+        path = parts.path
+        if not path.startswith("/") or path.startswith("//") or "\\" in path:
+            return url_for("home")
+        return path + (f"?{parts.query}" if parts.query else "")
 
     # ------------------------------------------------------------ home
     # ------------------------------------------------------------ candidates
@@ -1250,13 +1269,19 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 upload = request.files.get("scan")
                 if not upload or not upload.filename:
                     return jsonify(error="Изберете скан на паспорта или поставете двата реда с <<<."), 400
-                suffix = Path(upload.filename).suffix.lower() or ".jpg"
-                with tempfile.TemporaryDirectory() as tmp:
+                suffix = re.sub(r"[^a-z0-9.]", "", Path(upload.filename).suffix.lower())[:10] or ".jpg"
+                # a passport scan: removed even when Windows still holds the file for a moment
+                with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
                     p = Path(tmp) / f"scan{suffix}"
                     upload.save(p)
                     res = mrz.read_mrz_from_file(p)
-        except Exception as exc:  # OCR missing, unreadable image…
+        except HTTPException:
+            raise                     # an unknown attachment stays a 404
+        except mrz.MrzError as exc:   # OCR missing, unreadable or oversized picture: text written for staff
             return jsonify(error=str(exc)), 422
+        except Exception:  # noqa: BLE001 - details go to the log, never to the browser (server paths)
+            app.logger.exception("MRZ read failed")
+            return jsonify(error="Паспортът не може да се прочете от този файл. Въведете данните ръчно."), 422
         country = dbm.find_country(get_db(), res.nationality)
         issuer = dbm.find_country(get_db(), res.issuing_country)
         return jsonify(
@@ -1397,7 +1422,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         folder = Path(dbm.data_dir()) / "attachments"
         n = 0
         for f in files:
-            original = Path(f.filename.replace("\\", "/")).name[:200] or "файл"
+            original = airtable_files.clean_file_name(f.filename)
             ext = re.sub(r"[^a-z0-9.]", "", Path(original).suffix.lower())[:10]
             stored = f"{owner_type}-{owner_id}-{datetime.now():%Y%m%d%H%M%S}-{secrets.token_hex(4)}{ext}"
             f.save(folder / stored)
@@ -1451,6 +1476,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             d.execute('DELETE FROM "case" WHERE id=?', (c["id"],))
         for a in d.execute("SELECT * FROM attachment WHERE owner_type='worker' AND owner_id=?", (cid,)).fetchall():
             (Path(dbm.data_dir()) / "attachments" / a["stored_name"]).unlink(missing_ok=True)
+            _drop_thumbs(a)
         d.execute("DELETE FROM attachment WHERE owner_type='worker' AND owner_id=?", (cid,))
         airtable_sync.forget_deleted(d, cid, label)   # else the next Airtable read adds the worker again
         d.execute("DELETE FROM candidate WHERE id=?", (cid,))
@@ -1485,6 +1511,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             return redirect(url_for("employer", eid=eid))
         for a in d.execute("SELECT * FROM attachment WHERE owner_type='employer' AND owner_id=?", (eid,)).fetchall():
             (Path(dbm.data_dir()) / "attachments" / a["stored_name"]).unlink(missing_ok=True)
+            _drop_thumbs(a)
         d.execute("DELETE FROM attachment WHERE owner_type='employer' AND owner_id=?", (eid,))
         d.execute("DELETE FROM position WHERE employer_id=?", (eid,))
         d.execute("DELETE FROM employer WHERE id=?", (eid,))
@@ -1501,21 +1528,32 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
     def attachment_get(aid):
         a = _one("SELECT * FROM attachment WHERE id=?", aid)
         inline = Path(a["original_name"]).suffix.lower() in INLINE_TYPES and request.args.get("dl") != "1"
+        # names saved before control characters were dropped on upload would break the header
         resp = send_file(Path(dbm.data_dir()) / "attachments" / a["stored_name"],
-                         download_name=a["original_name"], as_attachment=not inline)
+                         download_name=airtable_files.clean_file_name(a["original_name"]), as_attachment=not inline)
         resp.headers["X-Content-Type-Options"] = "nosniff"
         return resp
+
+    def _thumb_path(a):
+        """The cached preview belongs to the stored file, not to the row id: ids are reused after a delete
+        (attachment.id has no AUTOINCREMENT), stored names never are."""
+        return Path(dbm.data_dir()) / "thumbs" / (Path(a["stored_name"]).name + ".jpg")
+
+    def _drop_thumbs(a):
+        """Remove an attachment's cached preview, and the copy of the old id-named cache if there is one."""
+        _thumb_path(a).unlink(missing_ok=True)
+        (Path(dbm.data_dir()) / "thumbs" / f"{a['id']}.jpg").unlink(missing_ok=True)
 
     @app.get("/attachments/<int:aid>/thumb")
     def attachment_thumb(aid):
         """Small preview for the record card: photos scaled down, PDFs from their first page. Cached."""
         a = _one("SELECT * FROM attachment WHERE id=?", aid)
         src = Path(dbm.data_dir()) / "attachments" / a["stored_name"]
-        cache = Path(dbm.data_dir()) / "thumbs" / f"{aid}.jpg"
-        if not cache.exists():
+        cache = _thumb_path(a)
+        if not cache.exists() or (src.exists() and cache.stat().st_mtime < src.stat().st_mtime):
             ext = Path(a["original_name"]).suffix.lower()
+            (Path(dbm.data_dir()) / "thumbs" / f"{aid}.jpg").unlink(missing_ok=True)   # old id-keyed cache
             try:
-                from PIL import Image
                 if ext == ".pdf":
                     import pypdfium2 as pdfium
 
@@ -1528,7 +1566,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                         finally:
                             doc.close()
                 elif ext in THUMB_EXT:
-                    img = Image.open(src)
+                    img = mrz.open_image(src, 480)      # picture formats only, pixel cap, file closed
                 else:
                     abort(404)
                 img = img.convert("RGB")
@@ -1550,6 +1588,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                  attach_categories.get(a["owner_type"], {}).get(a["category"], a["category"]), a["original_name"], "")
         get_db().commit()
         (Path(dbm.data_dir()) / "attachments" / a["stored_name"]).unlink(missing_ok=True)
+        _drop_thumbs(a)
         endpoint, arg, _ = owner_page[a["owner_type"]]
         flash(f"Файлът „{a['original_name']}“ е изтрит.", "ok")
         return redirect(url_for(endpoint, **{arg: a["owner_id"]}) + "#attachments")
@@ -2050,6 +2089,27 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         links = {(r["case_type_id"], r["template_id"]) for r in d.execute("SELECT * FROM case_type_template")}
         return render_template("templates.html", rows=rows, types=types, links=links)
 
+    def _case_type_ids(values):
+        """The ticked case types that exist: anything else in the form (not a number, an unknown id) is left out."""
+        known = {r[0] for r in get_db().execute("SELECT id FROM case_type")}
+        return sorted({int(v) for v in values if str(v).strip().isdigit() and int(v) in known})
+
+    def _docx_unpacked_too_big(path):
+        """A .docx is a zip: refuse one whose parts unpack past TEMPLATE_UNZIPPED_MAX before any part is read
+        (a small upload can unpack to gigabytes). The sizes are the ones the zip declares; Python's zip reader
+        stops at the declared size, so a part can not unpack to more. None when the file may go on."""
+        try:
+            with zipfile.ZipFile(path) as z:
+                infos = z.infolist()
+        except (zipfile.BadZipFile, OSError):
+            return None                     # not a zip: check_template says what is wrong with it
+        total = sum(i.file_size for i in infos)
+        if len(infos) > TEMPLATE_PARTS_MAX or total > TEMPLATE_UNZIPPED_MAX:
+            return (f"Бланката не е приета: след разархивиране е над {TEMPLATE_UNZIPPED_MAX // (1024 * 1024)} MB "
+                    f"или има над {TEMPLATE_PARTS_MAX} части. Отворете я в Word, запишете я отново като .docx "
+                    "и я качете пак.")
+        return None
+
     @app.post("/templates/upload")
     def template_upload():
         upload = request.files.get("file")
@@ -2069,6 +2129,10 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "upload.docx"
             upload.save(p)
+            too_big = _docx_unpacked_too_big(p)
+            if too_big:
+                flash(too_big, "error")
+                return redirect(url_for("templates"))
             check = render.check_template(p)
             if not check.ok:
                 return render_template("template_check.html", check=check, filename=upload.filename,
@@ -2088,8 +2152,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         else:
             tid = d.execute("INSERT INTO doc_template (name, filename, placeholders) VALUES (?,?,?)",
                             (name or Path(upload.filename).stem, fname, ",".join(sorted(check.used)))).lastrowid
-            for ct in request.form.getlist("case_types"):
-                d.execute("INSERT OR IGNORE INTO case_type_template VALUES (?,?)", (int(ct), tid))
+            for ct in _case_type_ids(request.form.getlist("case_types")):
+                d.execute("INSERT OR IGNORE INTO case_type_template VALUES (?,?)", (ct, tid))
         d.commit()
         flash(f"Бланката е качена. Намерени полета: {len(check.used)}.", "ok")
         return redirect(url_for("templates"))
@@ -2105,8 +2169,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                    request.form.get("sort_order", type=int) or 100, iso("countries"), iso("exclude_countries"),
                    1 if request.form.get("for_interview") else 0, tid))
         d.execute("DELETE FROM case_type_template WHERE template_id=?", (tid,))
-        for ct in request.form.getlist("case_types"):
-            d.execute("INSERT OR IGNORE INTO case_type_template VALUES (?,?)", (int(ct), tid))
+        for ct in _case_type_ids(request.form.getlist("case_types")):
+            d.execute("INSERT OR IGNORE INTO case_type_template VALUES (?,?)", (ct, tid))
         d.commit()
         flash("Настройките на бланката са записани.", "ok")
         return redirect(url_for("templates"))

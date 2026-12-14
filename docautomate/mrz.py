@@ -173,31 +173,76 @@ def ocr_available() -> bool:
         return False
 
 
+class MrzError(RuntimeError):
+    """A failure whose text is written for the operator (Bulgarian, no server paths): shown as it is."""
+
+
+# Uploaded files are decoded only by these Pillow readers: never by every format Pillow knows (an EPS named
+# .png would otherwise reach Ghostscript). The JPEG reader also opens phone-camera MPO files.
+RASTER_FORMATS = ("JPEG", "PNG", "WEBP", "GIF", "BMP", "TIFF")
+# Pixels decoded from one picture, after JPEG's reduced-scale decoding: a small file can declare a huge
+# bitmap (a 160 KB PNG of 12000x12000 is 144 Mpx, ~750 MB of memory). 50 Mpx covers camera photos and scans.
+MAX_PIXELS = 50_000_000
+# The longest side of any picture the reader works on (A4 at 300 dpi is 2480x3508): a scan, a PDF page or
+# the enlarged MRZ strip. Bounds every bitmap handed to OCR to MAX_WORK_SIDE² pixels.
+MAX_WORK_SIDE = 4000
+PDF_DPI = 300
+
+
+def open_image(path: Path, max_side: int):
+    """An uploaded picture as RGB, its longest side at most max_side. Only RASTER_FORMATS are decoded, and a
+    picture over MAX_PIXELS is refused before its pixels are decoded. The file is closed on every path."""
+    from PIL import Image, UnidentifiedImageError
+    try:
+        with Image.open(path, formats=RASTER_FORMATS) as im:
+            im.draft("RGB", (max_side, max_side))     # JPEG decodes at 1/2..1/8 scale when that is enough
+            w, h = im.size
+            if w * h > MAX_PIXELS:
+                raise MrzError(f"Изображението е твърде голямо ({w}x{h} точки). Качете го в по-малък размер.")
+            img = im.convert("RGB")
+    except MrzError:
+        raise
+    except (UnidentifiedImageError, Image.DecompressionBombError) as exc:
+        raise MrzError("Файлът не е изображение, което може да се прочете (JPG, PNG, WEBP, GIF, BMP, TIFF) "
+                       "или PDF.") from exc
+    except (OSError, ValueError, SyntaxError) as exc:   # truncated or damaged file
+        raise MrzError("Изображението е повредено и не може да се прочете.") from exc
+    img.thumbnail((max_side, max_side))
+    return img
+
+
 def _image_from_file(path: Path):
-    from PIL import Image
     if path.suffix.lower() == ".pdf":
         import pypdfium2 as pdfium
 
         from .pdf_overlay import PDFIUM_LOCK
         with PDFIUM_LOCK:             # pdfium is not thread-safe (one lock for every caller)
-            pdf = pdfium.PdfDocument(str(path))
             try:
-                return pdf[0].render(scale=300 / 72).to_pil().convert("RGB")
+                pdf = pdfium.PdfDocument(str(path))
+            except pdfium.PdfiumError as exc:
+                raise MrzError("PDF файлът е повреден и не може да се прочете.") from exc
+            try:
+                if len(pdf) == 0:
+                    raise MrzError("PDF файлът няма страници.")
+                page = pdf[0]
+                # 300 dpi, but never past MAX_WORK_SIDE: the page size comes from the file, not from paper
+                scale = min(PDF_DPI / 72, MAX_WORK_SIDE / max(max(page.get_size()), 1))
+                return page.render(scale=scale).to_pil().convert("RGB")
             finally:
                 pdf.close()
-    return Image.open(path).convert("RGB")
+    return open_image(path, MAX_WORK_SIDE)
 
 
 def ocr_passes(path: Path) -> list[str]:
     """OCR the whole page, then the bottom third enlarged (where the MRZ is)."""
     global _ocr_engine
     if not ocr_available():
-        raise RuntimeError("Модулът за разчитане (OCR) не е инсталиран. Въведете данните ръчно.")
+        raise MrzError("Модулът за разчитане (OCR) не е инсталиран. Въведете данните ръчно.")
+    img = _image_from_file(path)      # an unreadable file is refused before the OCR engine loads
     import numpy as np
     from rapidocr_onnxruntime import RapidOCR
     if _ocr_engine is None:
         _ocr_engine = RapidOCR()
-    img = _image_from_file(path)
     texts = []
     for candidate in (img, _bottom(img)):
         result, _ = _ocr_engine(np.array(candidate))
@@ -212,8 +257,11 @@ def _bottom(img):
     w, h = img.size
     crop = img.crop((0, int(h * 0.6), w, h))
     if crop.width < 1600:
-        f = 1600 / crop.width
-        crop = crop.resize((int(crop.width * f), int(crop.height * f)))
+        # enlarge to 1600 wide, but never more than 4x and never past MAX_WORK_SIDE on either side
+        # (an 8x500 picture would otherwise become 1600x40000)
+        f = min(1600 / crop.width, 4.0, MAX_WORK_SIDE / max(crop.height, 1))
+        if f > 1:
+            crop = crop.resize((max(1, int(crop.width * f)), max(1, int(crop.height * f))))
     return crop
 
 
