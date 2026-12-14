@@ -28,7 +28,7 @@
 <section class="card">
   <h2>{{ g.employer.name if g.employer else 'Без работодател' }}</h2>
   <table class="list"><thead><tr><th>Работник</th><th>Гражданство</th><th>Дата на раждане</th><th>Паспорт</th><th>Интервю</th><th>Начало</th><th>Край</th></tr></thead><tbody>
-  {% for r in g.rows %}<tr><td>{{ r.name_lat }}</td><td>{{ r.citizenship }}</td><td>{{ fmt(r.birth_date) }}</td><td>{{ r.passport_no }}</td><td>{{ fmt(r.interview) }}</td><td>{{ fmt(r.start) }}</td><td>{{ fmt(r.end) }}</td></tr>{% endfor %}
+  {% for r in g.rows %}<tr><td>{{ r.name_lat }}{% if r.gaps %} <span class="tag warn">липсва: {{ r.gaps|join(', ') }} – не може да се изпрати</span>{% endif %}</td><td>{{ r.citizenship }}</td><td>{{ fmt(r.birth_date) }}</td><td>{{ r.passport_no }}</td><td>{{ fmt(r.interview) }}</td><td>{{ fmt(r.start) }}</td><td>{{ fmt(r.end) }}</td></tr>{% endfor %}
   {% for r in g.missing %}<tr><td>{{ r.name_lat }}</td><td>{{ r.citizenship }}</td><td>{{ fmt(r.birth_date) }}</td><td>{{ r.passport_no }}</td><td colspan="3"><span class="tag warn">няма дата на интервю – не влиза във файла и писмото</span></td></tr>{% endfor %}
   </tbody></table>
   {% if g.employer and g.rows %}

@@ -6,7 +6,9 @@ keeps what was sent and any error.
 """
 from __future__ import annotations
 
+import logging
 import os
+import re
 import smtplib
 import ssl
 import threading
@@ -17,6 +19,8 @@ from email.message import EmailMessage
 from flask import render_template
 
 from . import reports
+
+log = logging.getLogger(__name__)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS setting (
@@ -75,14 +79,43 @@ def settings(conn) -> dict:
     return out
 
 
-def save_settings(conn, values: dict) -> None:
+SECURITY = ("ssl", "starttls")
+
+
+def _check(key: str, value: str) -> tuple[str, str]:
+    """(value to store, why it is refused or ''). Empty is always allowed: it means „take .env or the default“."""
+    if not value:
+        return value, ""
+    if key == "send_hour":
+        return value, "" if value.isdigit() and 0 <= int(value) <= 23 else "цяло число от 0 до 23"
+    if key == "smtp_port":
+        return value, "" if value.isdigit() and 0 < int(value) < 65536 else "цяло число (465 или 587)"
+    if key == "smtp_security":
+        value = value.lower()
+        return value, "" if value in SECURITY else "ssl или starttls"
+    if key == "mail_from" and (re.search(r"[\x00-\x1f,;]", value) or "@" not in value):
+        return value, "един имейл адрес, без нови редове"
+    if key in ("mail_extra", "smtp_host", "smtp_user", "base_url") and re.search(r"[\r\n]", value):
+        return value, "без нови редове"
+    return value, ""
+
+
+def save_settings(conn, values: dict) -> dict:
+    """Store the fields given. A value that cannot work (an hour 25, a port „abc“, a sender with a line break)
+    is not stored: {key: why} is returned for the screen and the stored value stays as it was."""
+    errors = {}
     for k, _, _ in FIELDS:
         if k in values:
             if k == "smtp_password" and not values[k]:
                 continue  # empty = keep the stored password
+            value, why = _check(k, str(values[k]).strip())
+            if why:
+                errors[k] = why
+                continue
             conn.execute("INSERT INTO setting (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                         (k, str(values[k]).strip()))
+                         (k, value))
     conn.commit()
+    return errors
 
 
 def recipients(conn) -> list[str]:
@@ -141,12 +174,13 @@ def deliver(conn, to: list[str], subject: str, html: str, kind: str, period: str
     s = settings(conn)
     if not sender_ready(conn) or not to:
         return False, "Няма настроена поща или получател."
-    msg = EmailMessage()
-    msg["Subject"], msg["From"], msg["To"] = subject, s["mail_from"], ", ".join(to)
-    msg.set_content("Отворете писмото в програма за поща, която показва HTML.")
-    msg.add_alternative(html, subtype="html")
     ok, error = True, ""
     try:
+        # built inside the try: a header the library refuses (a line break in the sender) is a logged failure
+        msg = EmailMessage()
+        msg["Subject"], msg["From"], msg["To"] = subject, s["mail_from"], ", ".join(to)
+        msg.set_content("Отворете писмото в програма за поща, която показва HTML.")
+        msg.add_alternative(html, subtype="html")
         port = int(s.get("smtp_port") or 465)
         if s.get("smtp_security") == "starttls":
             with smtplib.SMTP(s["smtp_host"], port, timeout=30) as smtp:
@@ -159,8 +193,9 @@ def deliver(conn, to: list[str], subject: str, html: str, kind: str, period: str
                 if s.get("smtp_user"):
                     smtp.login(s["smtp_user"], s.get("smtp_password", ""))
                 smtp.send_message(msg)
-    except Exception as exc:  # network, login, refused recipient…
+    except Exception as exc:  # bad header, network, login, refused recipient…
         ok, error = False, str(exc)[:500]
+        log.warning("mail %s %s not sent: %s", kind, period, error)
     conn.execute("INSERT INTO mail_log (kind, period, recipients, ok, error) VALUES (?,?,?,?,?)",
                  (kind, period, ", ".join(to), 1 if ok else 0, error))
     conn.commit()
@@ -173,6 +208,8 @@ def due(conn, now: datetime) -> list[tuple[str, str]]:
         hour = int(settings(conn).get("send_hour") or 8)
     except ValueError:
         hour = 8
+    if not 0 <= hour <= 23:
+        hour = 8   # an impossible hour would mean „never“
     if now.hour < hour:
         return []
     todo = [("delays", now.strftime("%Y-%m-%d"))]
@@ -202,7 +239,7 @@ def start_scheduler(app, connect, interval=60) -> threading.Thread:
                             try:
                                 job(conn, datetime.now())
                             except Exception:  # one module's job never stops the reports
-                                pass
+                                log.exception("scheduled job %s failed", getattr(job, "__name__", job))
                         if configured(conn):
                             now = datetime.now()
                             for kind, period in due(conn, now):
@@ -214,7 +251,7 @@ def start_scheduler(app, connect, interval=60) -> threading.Thread:
                     finally:
                         conn.close()
             except Exception:  # never let the scheduler kill the program
-                pass
+                log.exception("mail scheduler run failed")
             time.sleep(interval)
     t = threading.Thread(target=loop, name="mail-reports", daemon=True)
     t.start()

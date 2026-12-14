@@ -12,7 +12,7 @@
 </div>
 <form class="filters" method="get" aria-label="Филтри на таблото">
   {% include '_dash_filters.html' %}
-  <label class="small">От <input name="from" value="{{ start|bgdate }}" size="10" placeholder="дд.мм.гггг" aria-label="От дата" data-help="from" title="Начало на периода за събитията и календара (дд.мм.гггг)"></label>
+  <label class="small">От <input name="from" value="{{ start|bgdate }}" size="10" placeholder="дд.мм.гггг" aria-label="От дата" data-help="from" title="Начало на периода за получените разрешения, събитията и календара (дд.мм.гггг)"></label>
   <label class="small">До <input name="to" value="{{ end|bgdate }}" size="10" placeholder="дд.мм.гггг" aria-label="До дата" data-help="to" title="Край на периода, включително (дд.мм.гггг)"></label>
   <input type="hidden" name="view" value="{{ view }}">{% if request.args.get('at') and not custom %}<input type="hidden" name="at" value="{{ request.args.get('at') }}">{% endif %}
   <button class="btn" data-help="apply" title="Прилага филтрите и периода">Покажи</button>
@@ -41,14 +41,14 @@
     <ul class="status-counts">{% for s, n in status_counts %}<li><a href="{{ url_for('schedule', **dict(keep_args, status=s)) }}" data-help="status-link" title="Отваря Справки (График) с този статус и същите филтри">{{ s }}</a> <b>{{ n }}</b></li>{% endfor %}</ul>
   </details>
   <details class="kpi {{ 'red' if permits.rows|selectattr('delay', 'eq', 'red')|list }}" data-sheet-details data-sheet-title="Получено разрешение в периода">
-    <summary data-help="kpi-permits" title="Разрешенията, получени в избрания период (по датата „Получено разрешение“), какъвто и да е статусът на работника сега. Кликнете за списъка.">
+    <summary data-help="kpi-permits" title="Разрешенията, получени в избрания период до днес (по датата „Получено разрешение“), какъвто и да е статусът на работника сега. Кликнете за списъка.">
       <b>{{ permits.rows|length }}</b><span>получено разрешение</span><small>получени в периода</small></summary>
     {% if permits.rows %}<table class="list small"><thead><tr><th>Работник</th><th>Работодател</th><th>Тип виза</th><th>Получено на</th><th class="num">Дни</th><th>Статус</th><th>Отговорник</th></tr></thead><tbody>
     {% for x in permits.rows %}<tr><td>{{ worker_link(x.r) }}</td><td>{{ x.r.employer or '' }}</td><td>{{ x.r.visa_type or '' }}</td><td><span class="tag {{ 'delay-' ~ x.delay if x.delay }}">{{ x.date|bgdate }}</span></td><td class="num">{{ x.days }}</td><td>{{ x.r.status }}</td><td>{{ x.r.assigned }}</td></tr>{% endfor %}
     </tbody></table>{% else %}<p class="empty">Няма получени разрешения в този период.</p>{% endif %}
   </details>
   <details class="kpi {{ 'red' if residence.red else '' }}" data-sheet-details data-sheet-title="Пребиваване изтича скоро">
-    <summary data-help="kpi-residence" title="Дни до „Срок на пребиваване“: червено 0–60, оранжево 61–90, жълто 91–120. Кликнете за списъците.">
+    <summary data-help="kpi-residence" title="Дни до „Срок на пребиваване“: червено 0–60, оранжево 61–90, жълто 91–120, без „Отказ“, „Уволнен“ и „Избягал“. Кликнете за списъците.">
       <b>{{ residence.red|length + residence.orange|length + residence.yellow|length }}</b><span>пребиваване изтича скоро</span>
       <small><span class="res-red">{{ residence.red|length }}</span> · <span class="res-orange">{{ residence.orange|length }}</span> · <span class="res-yellow">{{ residence.yellow|length }}</span> · изтекли {{ residence.expired|length }} · без дата {{ residence.none|length }}</small></summary>
     {% for key, label in [('red', 'Червено · 0–60 дни'), ('orange', 'Оранжево · 61–90 дни'), ('yellow', 'Жълто · 91–120 дни'), ('expired', 'Изтекъл срок')] %}

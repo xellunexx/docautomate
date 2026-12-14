@@ -150,16 +150,28 @@ def _day(value) -> date | None:
         return None
 
 
-def status_start(status: str, status_changed_at, created_at) -> date | None:
-    """Day the status was set in the program: creation for „Нов“, else the manual change."""
+# The last time a worker was MOVED into their current status (a status_history row with a previous status; the
+# row an import writes for the first status has old_status ''). Add it to a worker query as `status_entered_at`
+# (the alias of the candidate table is `ca`) so that a return to „Нов“ restarts the clock (battery D7-02).
+STATUS_ENTERED_SQL = ("(SELECT max(h.changed_at) FROM status_history h WHERE h.candidate_id=ca.id"
+                      " AND h.new_status=ca.status AND h.old_status<>'') AS status_entered_at")
+
+
+def status_start(status: str, status_changed_at, created_at, entered_at=None) -> date | None:
+    """Day the status was set in the program: creation for „Нов“ (for workers from Airtable, their creation
+    there), else the manual change. A worker moved BACK to „Нов“ (entered_at: the history row of that move)
+    counts from that move, not from creation."""
     if status == "Нов":
+        if _day(entered_at):
+            return _day(entered_at)
         return _day(created_at) or _day(status_changed_at)
     return _day(status_changed_at) or _day(created_at)
 
 
-def days_in_status(status, status_changed_at, created_at, today: date | None = None) -> int | None:
+def days_in_status(status, status_changed_at, created_at, today: date | None = None,
+                   entered_at=None) -> int | None:
     """Days since the status was set in the program (the „Без движение“ warning counts this)."""
-    start = status_start(status, status_changed_at, created_at)
+    start = status_start(status, status_changed_at, created_at, entered_at)
     if start is None:
         return None
     return ((today or date.today()) - start).days
@@ -199,7 +211,8 @@ def clock_start(row, today: date | None = None) -> tuple[date | None, str]:
     day = _day(_get(row, col)) if col else None
     if day and day <= (today or date.today()):
         return day, col
-    return status_start(row["status"], row["status_changed_at"], row["created_at"]), ""
+    return status_start(row["status"], row["status_changed_at"], row["created_at"],
+                        _get(row, "status_entered_at")), ""
 
 
 def delay(status: str, days: int | None) -> str:

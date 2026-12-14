@@ -18,7 +18,8 @@ EVENTS = (
 EVENT_LABEL = dict(EVENTS)
 
 BASE_SQL = ("SELECT ca.*, e.name AS employer, co.name AS citizenship,"
-            " coalesce(nullif(u.full_name, ''), u.username, 'Без отговорник') AS assigned"
+            " coalesce(nullif(u.full_name, ''), u.username, 'Без отговорник') AS assigned, "
+            + sched.STATUS_ENTERED_SQL +
             " FROM candidate ca LEFT JOIN employer e ON e.id=ca.employer_id"
             " LEFT JOIN country co ON co.id=ca.citizenship_id LEFT JOIN app_user u ON u.id=ca.assigned_user_id")
 
@@ -83,14 +84,18 @@ PERMIT_STATUS = "Получено разрешение"
 def permits(rows, start: date, end: date, today: date | None = None) -> dict:
     """Табло card „Получено разрешение“: the permits received inside [start, end] (both included) by the permit
     date, whatever the worker's status is now, earliest first, with days since the permit and the delay colour.
-    Client, 03.12.2026: the card used to list everyone still in that status, so a week's period showed October."""
+    Client, 03.12.2026: the card used to list everyone still in that status, so a week's period showed October.
+    Only permits already received count: a date after today is a plan or a typo, not a permit (D8-04). The colour
+    is the delay counted from the permit date, so only a worker still in „Получено разрешение“ has one; the delay
+    of a later status is in „забавяния“ (D8-05)."""
     today = today or date.today()
     out = []
     for r in rows:
         d = sched._day(r["permit_date"])
-        if not d or not start <= d <= end:
+        if not d or not start <= d <= min(end, today):
             continue
-        out.append({"r": r, "date": d, "days": (today - d).days, "delay": sched.addition_info(r, today)["delay"]})
+        colour = sched.addition_info(r, today)["delay"] if r["status"] == PERMIT_STATUS else ""
+        out.append({"r": r, "date": d, "days": (today - d).days, "delay": colour})
     out.sort(key=lambda x: (x["date"], x["r"]["ref_no"] or 0))
     return {"rows": out}
 
@@ -104,9 +109,12 @@ def by_status(rows) -> list[tuple[str, int]]:
 
 
 def residence(rows, today: date | None = None) -> dict:
-    """Each worker in exactly one group: red / orange / yellow, expired, no date (задание 08)."""
+    """Each worker in exactly one group: red / orange / yellow, expired, no date (задание 08). Workers whose
+    process has ended (Отказ, Уволнен, Избягал) are left out: nobody extends their residence (D8-03)."""
     groups = {"red": [], "orange": [], "yellow": [], "expired": [], "none": []}
     for r in rows:
+        if r["status"] in sched.EXTRA_STATUSES:
+            continue
         d = sched.residence_days(r["residence_until"], today)
         band = sched.residence_band(d)
         if band in groups:
@@ -161,12 +169,13 @@ def movement(rows, today: date | None = None) -> dict:
 
 
 def stage_times(rows) -> dict:
-    """Median calendar days filing → permit and interview → visa, over records with both dates in order."""
+    """Median calendar days filing → permit and interview → visa, over records with both dates in order. A whole
+    number of days: the middle of an even count is rounded half up (20.5 → 21)."""
     def med(a, b):
         days = []
         for r in rows:
             x, y = sched._day(r[a]), sched._day(r[b])
             if x and y and y >= x:
                 days.append((y - x).days)
-        return {"median": statistics.median(days) if days else None, "count": len(days)}
+        return {"median": int(statistics.median(days) + 0.5) if days else None, "count": len(days)}
     return {"permit": med("filed_date", "permit_date"), "visa": med("visa_interview_date", "visa_date")}

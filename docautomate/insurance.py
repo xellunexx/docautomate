@@ -135,6 +135,21 @@ def _today() -> date:
     return date.today()
 
 
+# what the insurer needs of every worker (the columns of the file), with the name shown when one is missing
+WORKER_NEEDS = (("name_lat", "име на латиница"), ("birth_date", "дата на раждане"),
+                ("passport_no", "номер на паспорт"), ("citizenship", "гражданство"))
+
+
+def worker_gaps(row) -> list[str]:
+    """What the insurer's file would leave blank for this worker (a birth date must also be a real date)."""
+    out = []
+    for key, label in WORKER_NEEDS:
+        value = str(row.get(key) or "").strip()
+        if not value or (key == "birth_date" and _as_date(value) is None):
+            out.append(label)
+    return out
+
+
 def pending(conn) -> list[dict]:
     """Workers to request insurance for, grouped by employer (by employer name). rows: an interview date today or
     later (start/end computed). missing: in „Интервю за виза“ with no interview date – shown with a warning, left
@@ -153,6 +168,7 @@ def pending(conn) -> list[dict]:
                               {"employer": employers.get(r["employer_id"]), "rows": [], "missing": []})
         if interview is not None:
             x["interview"], (x["start"], x["end"]) = interview, dates(interview)
+            x["gaps"] = worker_gaps(x)
             g["rows"].append(x)
         else:
             x["interview"] = x["start"] = x["end"] = None
@@ -207,6 +223,11 @@ def blockers(s: dict, group: dict) -> list[str]:
             out.append("в картата на работодателя липсва: " + ", ".join(miss))
     if not group.get("rows"):
         out.append("няма работници с дата на интервю")
+    # D8-01: the insurer cannot insure a blank person; the request waits until the worker's data is complete
+    gaps = [f"{r.get('name_lat') or 'работник без име'} (липсва: {', '.join(g)})"
+            for r in group.get("rows", []) if (g := worker_gaps(r))]
+    if gaps:
+        out.append("непълни данни за застрахователя: " + "; ".join(gaps))
     return out
 
 
