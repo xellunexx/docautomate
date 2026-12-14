@@ -28,6 +28,7 @@ import sqlite3
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 from pathlib import Path, PurePosixPath
 
@@ -60,13 +61,27 @@ def remote_argv(args, sub: str) -> list[str]:
 def _run(argv, stdin_bytes: bytes | None = None):
     # CREATE_NO_WINDOW: run from the scheduled task by pythonw, ssh must not open a console window at night
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    return subprocess.Popen(argv, stdin=subprocess.PIPE if stdin_bytes is not None else subprocess.DEVNULL,
+    proc = subprocess.Popen(argv, stdin=subprocess.PIPE if stdin_bytes is not None else subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=flags)
+    # Both pipes must always be drained, or ssh blocks on the full one and never exits while we wait for
+    # it (measured: the first real pull hung for hours). stderr is read all along by a thread; _finish
+    # reads whatever stdout still holds after the archive's end marker.
+    proc.err_chunks = []
+    proc.err_reader = threading.Thread(target=lambda: proc.err_chunks.extend(iter(lambda: proc.stderr.read(65536), b"")),
+                                       daemon=True)
+    proc.err_reader.start()
+    return proc
 
 
 def _finish(proc, what: str):
-    err = proc.stderr.read().decode("utf-8", "replace").strip()
+    try:
+        while proc.stdout.read(1024 * 1024):
+            pass
+    except (OSError, ValueError):  # already closed (killed after a broken stream)
+        pass
     code = proc.wait()
+    proc.err_reader.join()
+    err = b"".join(proc.err_chunks).decode("utf-8", "replace").strip()
     if code != 0:
         raise PullError(f"{what}: the server side failed (exit {code}): {err[-500:]}")
     return err
@@ -221,6 +236,28 @@ def pull_files(args, dest: Path) -> dict:
             "already_here": len(remote) - len(todo)}
 
 
+def _alive(pid: int) -> bool:
+    """Is process `pid` still running? (os.kill(pid, 0) would terminate it on Windows.)"""
+    if os.name == "nt":
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            return bool(k32.GetExitCodeProcess(h, ctypes.byref(code))) and code.value == 259  # STILL_ACTIVE
+        finally:
+            k32.CloseHandle(h)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Pull an off-server backup of Docautomate's data")
     ap.add_argument("--host", default=DEFAULT_HOST)
@@ -235,9 +272,16 @@ def main(argv=None) -> int:
     try:
         fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except FileExistsError:
-        if time.time() - lock.stat().st_mtime < 6 * 3600:
-            log(dest, "SKIP another pull is running (.running is less than 6 hours old)")
+        try:
+            holder = int(lock.read_text(encoding="ascii").strip() or 0)
+        except (OSError, ValueError):
+            holder = 0
+        # a run that was killed or crashed leaves its lock behind: only a living holder, within the task's
+        # 6-hour limit, keeps the next run out
+        if holder and _alive(holder) and time.time() - lock.stat().st_mtime < 6 * 3600:
+            log(dest, f"SKIP another pull is running (process {holder})")
             return 3
+        log(dest, f"lock of process {holder or '?'} is stale (process gone or older than 6 hours) - taken over")
         lock.unlink()
         fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     os.write(fd, str(os.getpid()).encode())

@@ -142,6 +142,61 @@ def test_a_failing_server_stops_the_run(tmp_path):
     assert "exit 3" in (dest / "offsite.log").read_text(encoding="utf-8")
 
 
+_CHATTY_SERVER = r'''
+import io, json, sys, tarfile
+sub = sys.argv[1]
+if sub == "manifest":
+    print(json.dumps({"p": "data/a.bin", "s": 3000, "m": 1700000000}))
+    sys.exit(0)
+asked = json.loads(sys.stdin.read())
+sys.stderr.write("note " * 60000)  # ~300 KB of messages before any data: more than any pipe holds
+sys.stderr.flush()
+buf = io.BytesIO()
+with tarfile.open(fileobj=buf, mode="w") as t:
+    for rel in asked:
+        info = tarfile.TarInfo(rel); info.size = 3000; info.mtime = 1700000000
+        t.addfile(info, io.BytesIO(b"z" * 3000))
+sys.stdout.buffer.write(buf.getvalue() + b"\0" * 300_000)  # what follows the end-of-archive marker
+sys.stdout.flush()
+'''
+
+
+def test_a_server_that_writes_a_lot_after_the_archive_or_to_stderr_does_not_hang_the_pull(tmp_path):
+    """Measured on the first real pull (2026-12-14): the PC stopped reading the archive at its end marker and
+    waited for the server's messages, while ssh still held the archive's trailing blocks - both sides waited
+    for ever. Both pipes must be drained whatever the server sends."""
+    import threading
+    fake = tmp_path / "chatty.py"
+    fake.write_text(_CHATTY_SERVER, encoding="utf-8")
+    args = pull.argparse.Namespace(remote_cmd=json.dumps([sys.executable, str(fake)]), host="")
+    out = {}
+    th = threading.Thread(target=lambda: out.update(r=pull.pull_files(args, tmp_path / "pc")), daemon=True)
+    th.start()
+    th.join(60)
+    assert not th.is_alive(), "pull_files hung on the server's pipes"
+    assert out["r"]["fetched"] == 1
+    assert (tmp_path / "pc/files/data/a.bin").read_bytes() == b"z" * 3000
+
+
+def test_a_lock_left_by_a_dead_run_is_taken_over_but_a_living_one_is_respected(site):
+    import subprocess
+    app, dest, argv = site
+    dest.mkdir(parents=True)
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    (dest / ".running").write_text(str(dead.pid), encoding="ascii")
+    assert pull.main(argv) == 0  # measured 2026-12-14: a killed run's lock blocked the next one for 6 hours
+    assert "stale" in (dest / "offsite.log").read_text(encoding="utf-8")
+    assert not (dest / ".running").exists()
+    living = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        (dest / ".running").write_text(str(living.pid), encoding="ascii")
+        assert pull.main(argv) == 3
+    finally:
+        living.kill()
+        living.wait()
+
+
 def test_old_database_copies_are_pruned_but_the_newest_are_kept(tmp_path):
     root = tmp_path / "db"
     root.mkdir()
