@@ -582,6 +582,10 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             return redirect(url_for("schedule", **request.args.to_dict()))
         d = get_db()
         stats = airtable_sync.pull(d, files=False)
+        if stats.get("busy"):
+            flash("Четенето от Airtable вече тече (автоматичното или друго ръчно). Опитайте отново след малко.",
+                  "error")
+            return redirect(url_for("schedule"))
         pushed = 0
         if airtable_sync.AIRTABLE_WRITES_ALLOWED:
             for (cid,) in d.execute("SELECT id FROM candidate").fetchall():
@@ -988,19 +992,33 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         folder = Path(dbm.data_dir()) / "generated" / g["folder"]
         target_dir = Path(dbm.data_dir()) / "attachments"
         target_dir.mkdir(parents=True, exist_ok=True)
-        attached = []
-        for n, f in enumerate(d.execute("SELECT * FROM generated_file WHERE generation_id=? ORDER BY id", (gen_id,)), 1):
-            name = f["pdf_name"] or f["docx_name"]          # the PDF to print; Word when there is no PDF
-            if not name:
-                continue
-            src = folder / name
-            stored = f"worker-{cid}-gen-{gen_id}-{n}{src.suffix.lower()}"
-            shutil.copy2(src, target_dir / stored)
-            aid = d.execute("INSERT INTO attachment (owner_type, owner_id, category, stored_name, original_name)"
-                            " VALUES ('worker', ?, 'visa_interview', ?, ?)", (cid, stored, src.name)).lastrowid
-            auth.log("create", "attachment", aid, _owner_label("worker", cid), "Документи интервю виза", "", src.name)
-            attached.append(src.name)
-        d.commit()
+        attached, copied = [], []
+        try:
+            for n, f in enumerate(d.execute("SELECT * FROM generated_file WHERE generation_id=? ORDER BY id",
+                                            (gen_id,)).fetchall(), 1):
+                name = f["pdf_name"] or f["docx_name"]          # the PDF to print; Word when there is no PDF
+                if not name:
+                    continue
+                src = folder / name
+                stored = f"worker-{cid}-gen-{gen_id}-{n}{src.suffix.lower()}"
+                shutil.copy2(src, target_dir / stored)
+                copied.append(target_dir / stored)
+                aid = d.execute("INSERT INTO attachment (owner_type, owner_id, category, stored_name, original_name)"
+                                " VALUES ('worker', ?, 'visa_interview', ?, ?)", (cid, stored, src.name)).lastrowid
+                auth.log("create", "attachment", aid, _owner_label("worker", cid), "Документи интервю виза", "",
+                         src.name)
+                attached.append(src.name)
+            d.commit()
+        except BaseException:
+            # the attachment rows are rolled back: the copies made so far must not stay behind untracked
+            try:
+                if d.in_transaction:
+                    d.rollback()
+            except Exception:  # noqa: BLE001 - the original error is the one to report
+                pass
+            for p in copied:
+                p.unlink(missing_ok=True)
+            raise
         if not attached:
             return False, "Нищо не е генерирано: " + "; ".join(errors)
         msg = f"Документите за интервю за виза са генерирани и прикачени в „Интервю виза“ ({len(attached)})."
@@ -1981,74 +1999,97 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                               " Invitation Letter е само за Индия и Непал)."], []
             return None, ["Няма избрани бланки за този вид случай (Бланки → отметнете вида случай)."], []
         ctx = build_context(d, case_id)
+        # Filling and converting can take minutes (LibreOffice): no write transaction may stay open meanwhile,
+        # or every other writer gets „database is locked“. A caller's pending edits are committed now (they
+        # were committed together with the generation before); the rows of this set are written at the end,
+        # in one short transaction.
+        if d.in_transaction:
+            d.commit()
         stamp = datetime.now()
-        rel = Path(str(case_id)) / f"{stamp:%Y-%m-%d_%H%M%S}"
-        folder = Path(dbm.data_dir()) / "generated" / rel
+        root = Path(dbm.data_dir()) / "generated"
         n = 1
-        while folder.exists():
-            n += 1
-            rel = Path(str(case_id)) / f"{stamp:%Y-%m-%d_%H%M%S}-{n}"
-            folder = Path(dbm.data_dir()) / "generated" / rel
-        (folder / "docx").mkdir(parents=True)
-        snapshot = {k: (list(v) if isinstance(v, list) else str(v) if not isinstance(v, bool) else v)
-                    for k, v in flatten(ctx).items()}
-        gen_id = d.execute("INSERT INTO generation (case_id, folder, snapshot) VALUES (?,?,?)",
-                           (case_id, rel.as_posix(), json.dumps(snapshot, ensure_ascii=False))).lastrowid
-        errors, made, used_names, skipped = [], [], set(), []
-        made_pdf = False
-        for t in tpls:
-            used = set(filter(None, (t["placeholders"] or "").split(",")))
-            if text_missing(used, missing_fields(ctx, used)):
-                skipped.append(t["name"])
-                d.execute("INSERT INTO generated_file (generation_id, template_name, error) VALUES (?,?,?)",
-                          (gen_id, t["name"], "не е генериран: няма текст (пише се при длъжността)"))
-                continue
-            base = f"{_safe_name(t['name'])} - {_safe_name(c['name_cyr'])}"
-            if base.lower() in used_names:  # two templates with the same (sanitised) name
-                base = f"{base} ({t['id']})"
-            used_names.add(base.lower())
-            if pdf_overlay.is_overlay_master(t["filename"]):
-                # a PDF overlay master: the form itself is filled; no Word file, no conversion
+        while True:
+            # the folder is reserved by creating it (mkdir is atomic): two generations in the same second
+            # cannot pick the same name
+            rel = Path(str(case_id)) / (f"{stamp:%Y-%m-%d_%H%M%S}" + (f"-{n}" if n > 1 else ""))
+            folder = root / rel
+            try:
+                folder.mkdir(parents=True)
+                break
+            except FileExistsError:
+                n += 1
+        try:
+            (folder / "docx").mkdir()
+            snapshot = {k: (list(v) if isinstance(v, list) else str(v) if not isinstance(v, bool) else v)
+                        for k, v in flatten(ctx).items()}
+            errors, made, used_names, skipped = [], [], set(), []
+            rows = []   # (template_name, pdf_name, docx_name, error), written after the files are made
+            made_pdf = False
+            for t in tpls:
+                used = set(filter(None, (t["placeholders"] or "").split(",")))
+                if text_missing(used, missing_fields(ctx, used)):
+                    skipped.append(t["name"])
+                    rows.append((t["name"], None, None, "не е генериран: няма текст (пише се при длъжността)"))
+                    continue
+                base = f"{_safe_name(t['name'])} - {_safe_name(c['name_cyr'])}"
+                if base.lower() in used_names:  # two templates with the same (sanitised) name
+                    base = f"{base} ({t['id']})"
+                used_names.add(base.lower())
+                if pdf_overlay.is_overlay_master(t["filename"]):
+                    # a PDF overlay master: the form itself is filled; no Word file, no conversion
+                    try:
+                        pdf, overflow = pdf_overlay.fill_template(_template_path(t), ctx, folder / f"{base}.pdf")
+                        warn = "; ".join(overflow)          # made, but text that does not fit is flagged
+                        rows.append((t["name"], pdf.name, "", warn))
+                        if warn:
+                            errors.append(f"{t['name']}: {warn}")
+                        made_pdf = True
+                    except Exception as exc:  # noqa: BLE001 - one bad template must not lose the others
+                        errors.append(f"{t['name']}: {exc}")
+                        rows.append((t["name"], None, None, str(exc)))
+                    continue
+                out = folder / "docx" / f"{base}.docx"
                 try:
-                    pdf, overflow = pdf_overlay.fill_template(_template_path(t), ctx, folder / f"{base}.pdf")
-                    warn = "; ".join(overflow)          # made, but text that does not fit is flagged
-                    d.execute("INSERT INTO generated_file (generation_id, template_name, pdf_name, docx_name, error)"
-                              " VALUES (?,?,?,?,?)", (gen_id, t["name"], pdf.name, "", warn))
-                    if warn:
-                        errors.append(f"{t['name']}: {warn}")
-                    made_pdf = True
-                except Exception as exc:  # noqa: BLE001 - one bad template must not lose the others
+                    render.fill_docx(_template_path(t), ctx, out)
+                    made.append((t, out))
+                except Exception as exc:
                     errors.append(f"{t['name']}: {exc}")
+                    rows.append((t["name"], None, None, str(exc)))
+            if not made and not made_pdf and not errors:
+                # every template was skipped: no file came out, so this is not a success
+                errors.append("няма генериран документ (всички бланки чакат текст при длъжността)")
+            pdfs = {}
+            if made:
+                try:
+                    pdfs = render.to_pdf([o for _, o in made], folder)  # may be partial
+                except Exception as exc:
+                    errors.append(f"PDF: {exc}")
+                missing = [t["name"] for t, o in made if o not in pdfs]
+                if pdfs and missing:
+                    errors.append("няма PDF за: " + ", ".join(missing))
+            for t, out in made:
+                pdf = pdfs.get(out)
+                rows.append((t["name"], pdf.name if pdf else "", f"docx/{out.name}", "" if pdf else "няма PDF"))
+            # one short write transaction: the set and its files together, or nothing
+            gen_id = d.execute("INSERT INTO generation (case_id, folder, snapshot) VALUES (?,?,?)",
+                               (case_id, rel.as_posix(), json.dumps(snapshot, ensure_ascii=False))).lastrowid
+            for name, pdf_name, docx_name, error in rows:
+                if pdf_name is None:
                     d.execute("INSERT INTO generated_file (generation_id, template_name, error) VALUES (?,?,?)",
-                              (gen_id, t["name"], str(exc)))
-                continue
-            out = folder / "docx" / f"{base}.docx"
+                              (gen_id, name, error))
+                else:
+                    d.execute("INSERT INTO generated_file (generation_id, template_name, pdf_name, docx_name, error)"
+                              " VALUES (?,?,?,?,?)", (gen_id, name, pdf_name, docx_name, error))
+            d.commit()
+        except BaseException:
+            # nothing was recorded: the files must not stay on disk outside the history (personal data)
             try:
-                render.fill_docx(_template_path(t), ctx, out)
-                made.append((t, out))
-            except Exception as exc:
-                errors.append(f"{t['name']}: {exc}")
-                d.execute("INSERT INTO generated_file (generation_id, template_name, error) VALUES (?,?,?)",
-                          (gen_id, t["name"], str(exc)))
-        if not made and not made_pdf and not errors:
-            # every template was skipped: no file came out, so this is not a success
-            errors.append("няма генериран документ (всички бланки чакат текст при длъжността)")
-        pdfs = {}
-        if made:
-            try:
-                pdfs = render.to_pdf([o for _, o in made], folder)  # may be partial
-            except Exception as exc:
-                errors.append(f"PDF: {exc}")
-            missing = [t["name"] for t, o in made if o not in pdfs]
-            if pdfs and missing:
-                errors.append("няма PDF за: " + ", ".join(missing))
-        for t, out in made:
-            pdf = pdfs.get(out)
-            d.execute("INSERT INTO generated_file (generation_id, template_name, pdf_name, docx_name, error)"
-                      " VALUES (?,?,?,?,?)",
-                      (gen_id, t["name"], pdf.name if pdf else "", f"docx/{out.name}",
-                       "" if pdf else "няма PDF"))
-        d.commit()
+                if d.in_transaction:
+                    d.rollback()
+            except Exception:  # noqa: BLE001 - the original error is the one to report
+                pass
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
         return gen_id, errors, skipped
 
     app.generate_case = generate_case  # used by tests

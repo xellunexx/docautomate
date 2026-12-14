@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import threading
 from pathlib import Path
 
@@ -239,7 +240,13 @@ def fill_template(template: Path, ctx: dict, out: Path) -> tuple[Path, list[str]
                         raise RuntimeError(f"PDF бланката: страница {i + 1} не може да се запише.")
                 out = Path(out)
                 out.parent.mkdir(parents=True, exist_ok=True)
-                doc.save(str(out))
+                # written under a temporary name and moved in place: a failed save leaves no partial PDF
+                tmp = out.with_name(out.name + ".part")
+                try:
+                    doc.save(str(tmp))
+                    os.replace(tmp, out)
+                finally:
+                    tmp.unlink(missing_ok=True)
             finally:
                 overlay.close()
         finally:

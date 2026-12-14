@@ -136,6 +136,19 @@ class ImportNeedsMapping(Exception):
 
 # ---------------------------------------------------------------- sources
 
+AIRTABLE_429_RETRIES = 4     # waits after HTTP 429 before a read gives up
+AIRTABLE_429_WAIT = 30       # seconds, Airtable's documented back-off when it sends no Retry-After
+AIRTABLE_429_MAX_WAIT = 120  # a longer Retry-After is capped
+
+
+def _retry_after(r) -> float:
+    try:
+        v = float((getattr(r, "headers", None) or {}).get("Retry-After", ""))
+    except (TypeError, ValueError):
+        return AIRTABLE_429_WAIT
+    return min(max(v, 1.0), AIRTABLE_429_MAX_WAIT)
+
+
 def fetch_airtable(token: str, base: str = DEFAULT_BASE, table: str = DEFAULT_TABLE,
                    session=None) -> list[dict]:
     """Read all records via the Airtable Web API (100 per page, 5 req/s limit)."""
@@ -145,11 +158,19 @@ def fetch_airtable(token: str, base: str = DEFAULT_BASE, table: str = DEFAULT_TA
     headers = {"Authorization": f"Bearer {token}"}
     params: dict = {"pageSize": 100, "cellFormat": "json"}
     out: list[dict] = []
+    limited = 0   # HTTP 429 answers in a row
     while True:
         r = s.get(url, headers=headers, params=params, timeout=60)
         if r.status_code == 429:
-            time.sleep(30)
+            # rate-limited: wait as Airtable asks (30 s by default), a bounded number of times, then give up
+            # (the caller logs it; the next read tries again) instead of retrying forever
+            limited += 1
+            if limited > AIRTABLE_429_RETRIES:
+                raise RuntimeError(f"Airtable ограничава заявките (HTTP 429) и след {AIRTABLE_429_RETRIES} опита"
+                                   " – четенето е прекъснато и ще се опита отново по-късно.")
+            time.sleep(_retry_after(r))
             continue
+        limited = 0
         if r.status_code in (401, 403):
             raise PermissionError("Airtable отказа достъп – проверете токена и правата му (data.records:read).")
         r.raise_for_status()
