@@ -226,10 +226,19 @@ def blockers(s: dict, group: dict) -> list[str]:
             out.append("в картата на работодателя липсва: " + ", ".join(miss))
     # D8-01 / REP-7: a worker the insurer cannot insure (a gap in the data) is in group["incomplete"], left out of
     # the file and the mail; the send stops only when no worker with complete data remains
-    if not group.get("rows"):
-        out.append("няма работник с пълни данни за застрахователя (попълнете липсващото в профила)"
-                   if group.get("incomplete") else "няма работници с дата на интервю")
+    if reason := rows_blocker(group):
+        out.append(reason)
     return out
+
+
+def rows_blocker(group: dict | None) -> str:
+    """Why there is nothing to put in the insurer's file, send or mark for this employer ('' = there is).
+    One reason for the page, the file, the send and the mark (REPORTS-4)."""
+    if group and group.get("rows"):
+        return ""
+    if group and group.get("incomplete"):
+        return "няма работник с пълни данни за застрахователя (попълнете липсващото в профила)"
+    return "няма работници с дата на интервю"
 
 
 # ------------------------------------------------------------------ file and mail
@@ -396,6 +405,7 @@ def register(app) -> None:
         groups = pending(d)
         for g in groups:
             g["blockers"] = blockers(s, g)
+            g["no_rows"] = rows_blocker(g)
             g["mail"] = mail_text(g["employer"], g["rows"]) if g["employer"] and g["rows"] else None
         log = d.execute("SELECT * FROM mail_log WHERE kind=? ORDER BY id DESC LIMIT 20", (KIND,)).fetchall()
         return render_template("insurance.html", groups=groups, changed=changed(d), s=s, log=log, fmt=fmt_date)
@@ -406,6 +416,10 @@ def register(app) -> None:
         g = group_for(get_db(), eid)
         if g is None:
             abort(404)
+        if reason := rows_blocker(g):       # REPORTS-4: never hand out a file without workers
+            flash(f"Няма Excel файл за {g['employer']['name'] if g['employer'] else 'този работодател'}: {reason}.",
+                  "error")
+            return redirect(url_for("insurance"))
         return send_file(io.BytesIO(build_xlsx(g["employer"], g["rows"])), mimetype=XLSX_MIME, as_attachment=True,
                          download_name=filename(g["employer"]))
 
@@ -435,8 +449,8 @@ def register(app) -> None:
         with employer_lock(eid):          # cannot race a send of the same employer
             d.commit()
             g = group_for(d, eid)
-            if not g or not g["rows"]:
-                flash("Няма работници с дата на интервю за отбелязване.", "error")
+            if reason := rows_blocker(g):
+                flash(f"Няма какво да се отбележи: {reason}.", "error")
                 return redirect(url_for("insurance"))
             _record(d, g["rows"], eid, "marked", _user_id(auth.current_user()))
             _audit(g["rows"], lambda r: f"отбелязана като изпратена ръчно: {_bg(r['start'])} – {_bg(r['end'])}")

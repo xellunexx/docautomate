@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from docautomate import db as dbm
 from docautomate import insurance as ins
 from docautomate import mailer, pipeline, reports
 from docautomate import schedule as sched
@@ -70,7 +71,8 @@ def test_rep_2_new_worker_on_a_reused_id_counts_from_its_own_creation(app):
                     " ('Бат Стар', 'Нов', '2025-01-01 08:00:00', '2025-02-01 09:00:00')").lastrowid
     c.execute("INSERT INTO status_history (candidate_id, old_status, new_status, changed_at) VALUES"
               " (?, 'Готови документи', 'Нов', '2025-02-01 09:00:00')", (old,))
-    c.execute("DELETE FROM candidate WHERE id=?", (old,))       # as worker_delete: the history stays
+    dbm.retire_status_history(c, old)                           # as worker_delete (REPORTS-1): tagged, kept
+    c.execute("DELETE FROM candidate WHERE id=?", (old,))
     new = c.execute("INSERT INTO candidate (name_cyr, status, created_at) VALUES"
                     " ('Бат Нов', 'Нов', '2026-12-13 08:00:00')").lastrowid
     c.commit()
@@ -83,7 +85,9 @@ def test_rep_2_new_worker_on_a_reused_id_counts_from_its_own_creation(app):
 
 
 def test_rep_2_status_start_ignores_a_return_before_creation():
-    assert sched.status_start("Нов", None, "2026-12-13 08:00:00", "2025-02-01 09:00:00") == date(2026, 12, 13)
+    # REPORTS-1: a deleted worker's rows never reach status_start (tagged in status_history), so the return row
+    # is trusted as given; no created_at comparison
+    assert sched.status_start("Нов", None, "2026-12-13 08:00:00", None) == date(2026, 12, 13)
     assert sched.status_start("Нов", None, "2026-01-01 08:00:00", "2026-12-13 09:00:00") == date(2026, 12, 13)
     assert sched.status_start("Нов", None, None, "2026-12-13 09:00:00") == date(2026, 12, 13)
 

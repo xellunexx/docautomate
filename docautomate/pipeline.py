@@ -11,7 +11,7 @@ tables are plain data, so a default is changed in one place.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 from . import schedule as sched
 
@@ -163,17 +163,6 @@ def next_status(status: str, visa_type: str, family: str = FAMILY_SC) -> str | N
     return path[i + 1] if i + 1 < len(path) else None
 
 
-def _any_day(value) -> date | None:
-    """A stored date in ISO or in Bulgarian dd.mm.yyyy form (REP-4: a future dd.mm.yyyy date is not proof)."""
-    d = sched._day(value)
-    if d is None and value:
-        try:
-            d = datetime.strptime(str(value).strip()[:10], "%d.%m.%Y").date()
-        except ValueError:
-            return None
-    return d
-
-
 def _filled(w, key) -> bool:
     return bool((w.get(key) or "").strip()) if isinstance(w.get(key), str) else w.get(key) is not None
 
@@ -204,10 +193,14 @@ def plan_step(w: dict, *, attachments: set, doc_plan: dict | None, position: dic
     def happened(key, label, hard=True, auto=False):
         """A date that proves a past event: filled in and not in the future (a planned date is not proof)."""
         link = f"#s-{key}" if key in sched.EDITABLE else "#schedule"
-        d = _any_day(w.get(key))
-        ok = _filled(w, key) and (d is None or d <= today)
-        miss = (f"Датата „{label}“ е в бъдещето – събитието още не е станало" if _filled(w, key)
-                else f"Не е попълнено: {label}")
+        d = sched._day(w.get(key))
+        ok = _filled(w, key) and d is not None and d <= today   # REPORTS-6: an unreadable date proves nothing
+        if not _filled(w, key):
+            miss = f"Не е попълнено: {label}"
+        elif d is None:
+            miss = f"Датата „{label}“ не може да се прочете – въведете я като дд.мм.гггг"
+        else:
+            miss = f"Датата „{label}“ е в бъдещето – събитието още не е станало"
         c.append(Check(ok, f"Попълнено: {label}", hard, link, miss=miss, auto=auto))
 
     def attach(cat, label, hard=False, auto=False):
