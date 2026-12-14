@@ -156,11 +156,11 @@ def test_four_byte_picture_has_a_lower_pixel_cap_than_a_one_byte_one(tmp_path, m
 
 
 def test_decode_cap_numbers():
-    """4 bytes a pixel (RGB, RGBA, CMYK, LA, I, F in Pillow): about 65 Mpx; 1 byte (L, 1, P): MAX_PIXELS."""
-    assert 60_000_000 <= mrz.MAX_DECODE_BYTES // 4 <= 66_000_000
+    """Bytes a pixel as Pillow keeps them; the cap itself counts every working copy since FILES-R4a
+    (test_bat3_files_round4): a 64 Mpx RGB picture opens, gray scans stop at MAX_PIXELS."""
     assert mrz._bytes_per_pixel("RGB") == 4 and mrz._bytes_per_pixel("L") == 1
     assert mrz._bytes_per_pixel("I;16") == 2 and mrz._bytes_per_pixel("CMYK") == 4
-    assert mrz.MAX_DECODE_BYTES < mrz.MAX_PIXELS * 4
+    assert mrz._decode_peak(10000, 10000, "L", mrz.MAX_WORK_SIDE) <= mrz.MAX_DECODE_BYTES
 
 
 if __name__ == "__main__":

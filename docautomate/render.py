@@ -44,12 +44,13 @@ MAX_OUTPUT = 20_000_000     # characters of one filled Word part (a real documen
 MAX_POWER = 10_000          # largest exponent of ** on numbers
 MAX_INT_BITS = 100_000      # largest whole number * and ** may make (~30 000 digits)
 MAX_LOOP = 100_000          # items all {% for %} loops of one fill may take together (a real template: hundreds)
-# The upload test fill runs in a child process: it is stopped after CHECK_TIMEOUT seconds, and on Linux it may
-# use at most CHECK_MEMORY bytes more than the child needs to start. This bounds what the limits above miss.
+# Every fill the app runs (the upload test fill and the generation fill) is done in a child process: it is
+# stopped after CHECK_TIMEOUT seconds, and on Linux it may use at most CHECK_MEMORY bytes more than the child
+# needs to start. This bounds what the limits above miss; the web process only waits (see _run_child).
 CHECK_TIMEOUT = 20
 CHECK_MEMORY = 1 << 30
-# Every fill (generation with the real data too, in the web process) is stopped after FILL_TIMEOUT seconds: the
-# sandbox looks at the clock at every loop step, call, operator, filter and output chunk. A real fill: < 1 s.
+# Inside the child, the sandbox also stops a fill after FILL_TIMEOUT seconds with a clear message: it looks at
+# the clock at every loop step, call, operator, filter and output chunk (not inside one C call). A real fill: < 1 s.
 FILL_TIMEOUT = 20
 # Words a template may not use: they make bytes, which no document needs ('x'.encode(), (5).to_bytes(n)).
 _REFUSED_ATTRS = frozenset({"encode", "to_bytes"})
@@ -436,8 +437,8 @@ class LimitedSandbox(SandboxedEnvironment):
 def _jinja_env() -> jinja2.Environment:
     # Sandboxed: an uploaded template cannot reach Python internals (no code execution). LimitedSandbox
     # bounds what one fill may build, how many loop steps and how long (FILL_TIMEOUT) it may take - generation
-    # with the real data included, which may reach branches the sample data never does; the upload test fill
-    # also runs in a child process with a time (and on Linux memory) limit, see _test_fill.
+    # with the real data included, which may reach branches the sample data never does. These are the first
+    # line; the bound is the child process every app fill runs in (time, and on Linux memory), see _run_child.
     # StrictUndefined: a misspelled tag fails loudly instead of printing nothing.
     return LimitedSandbox(undefined=jinja2.StrictUndefined, autoescape=True)
 
@@ -516,10 +517,14 @@ def check_template(path: Path, test_fill: bool = True) -> TemplateCheck:
     return res
 
 
-# The upload test fill, in a child process: a template that runs too long is stopped, and on Linux one that
-# asks for too much memory dies alone, whatever construct it uses; the web process only waits.
-_CHILD_CODE = ("import sys; sys.path.insert(0, sys.argv[3]); "
-               "from docautomate.render import _test_fill_child; _test_fill_child(sys.argv[1], sys.argv[2])")
+# Every fill outside the code's own tests runs in a child process: the upload test fill (sample data) and the
+# generation fill (the real data, which may reach branches the sample data never does). A fill that runs too
+# long is stopped (its whole process tree is killed), and on Linux one that asks for too much memory dies
+# alone, whatever construct it uses - one C-level filter call included, which the sandbox clock cannot cut
+# (sum(start=[]) is O(n^2)). The web process only waits. The job (template, context, output path) is pickled
+# by the parent into its own private temporary folder; the child is our own code.
+_CHILD_CODE = ("import sys; sys.path.insert(0, sys.argv[1]); "
+               "from docautomate.render import _child_main; _child_main(sys.argv[2], sys.argv[3])")
 _PKG_ROOT = Path(__file__).resolve().parent.parent
 _MSG_TIMEOUT = ("Пробното попълване на бланката продължи твърде дълго (над {:g} секунди) и беше спряно – вероятно "
                 "много дълъг цикъл в бланката. Поправете бланката в Word и я качете отново.")
@@ -531,6 +536,19 @@ _MSG_DIED = ("Пробното попълване на бланката спря
 # template is not to blame, so the user is sent to the administrator; the reason is logged as an error.
 _MSG_NOT_RUN = ("Пробното попълване на бланката не можа да се изпълни – проверката не работи. "
                 "Обадете се на администратора.")
+# The same four cases at generation (the real data).
+_GEN_TIMEOUT = ("Попълването на бланката продължи твърде дълго (над {:g} секунди) и беше спряно – вероятно "
+                "много дълъг цикъл в бланката. Поправете бланката в Word и я качете отново.")
+_GEN_MEMORY = ("Бланката иска твърде много памет при попълването – вероятно грешка в поле или цикъл на "
+               "бланката. Поправете бланката в Word и я качете отново.")
+_GEN_DIED = ("Попълването на бланката спря неочаквано – вероятно бланката иска твърде много памет. "
+             "Поправете бланката в Word и я качете отново.")
+_GEN_NOT_RUN = ("Попълването на бланката не можа да се изпълни – генерирането не работи. "
+                "Обадете се на администратора.")
+
+
+class FillError(RuntimeError):
+    """A generation fill (fill_docx_bounded) failed; the message is shown to the user as it is."""
 
 
 def _limit_child_memory() -> None:
@@ -553,52 +571,117 @@ def _limit_child_memory() -> None:
     resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
 
 
-def _test_fill_child(template: str, result: str) -> None:
-    """Runs in the child: fill the template with the sample data, write {"error": message or null}."""
+def _child_main(job_path: str, result: str) -> None:
+    """Runs in the child: fill the job's template with its context (None: the sample data) into its output
+    (None: a throw-away file), write {"error": null | {"kind": "template" | "memory" | "job", "text": ...}}."""
     _limit_child_memory()
+    import pickle
     try:
-        with tempfile.TemporaryDirectory() as tmp:
-            fill_docx(Path(template), sample_context(), Path(tmp) / "test.docx")
-        error = None
-    except MemoryError:
-        error = _MSG_MEMORY
-    except Exception as exc:  # noqa: BLE001 - every failure is reported to the user
-        error = f"Пробното попълване не успя: {exc}"
+        with open(job_path, "rb") as f:
+            job = pickle.load(f)
+    except Exception as exc:  # noqa: BLE001 - the job itself is broken: not the template's fault
+        error = {"kind": "job", "text": f"{type(exc).__name__}: {exc}"}
+    else:
+        try:
+            ctx = job["ctx"] if job["ctx"] is not None else sample_context()
+            if job["out"]:
+                fill_docx(Path(job["template"]), ctx, Path(job["out"]))
+            else:
+                with tempfile.TemporaryDirectory() as tmp:
+                    fill_docx(Path(job["template"]), ctx, Path(tmp) / "test.docx")
+            error = None
+        except MemoryError:
+            error = {"kind": "memory", "text": ""}
+        except Exception as exc:  # noqa: BLE001 - every failure is reported to the user
+            error = {"kind": "template", "text": str(exc)}
     Path(result).write_text(json.dumps({"error": error}), encoding="utf-8")
 
 
-def _test_fill(path: Path) -> str | None:
-    """Fill `path` with the sample data in a child process. Returns the error to show, or None."""
+def _run_child(tmp: Path, job: dict, what: str) -> tuple[str, str]:
+    """Run one fill job in a child process (CHECK_TIMEOUT, memory limit on Linux). Returns (outcome, text):
+    "ok", "template" (the fill's own error text), "memory" (MemoryError in the child), "timeout", "died"
+    (killed by a signal / memory ran out without a report), "not_run" (the child could not do the job)."""
+    import pickle
+    job_path, result = tmp / "job.pickle", tmp / "result.json"
+    try:
+        with open(job_path, "wb") as f:
+            pickle.dump(job, f, protocol=pickle.HIGHEST_PROTOCOL)
+    except Exception as exc:  # noqa: BLE001 - a context that cannot cross is our bug, not the template's
+        log.error("%s could not start: the job cannot be written: %s: %s", what, type(exc).__name__, exc)
+        return "not_run", ""
     kw: dict = {}
     if os.name == "nt":
         kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | getattr(subprocess, "CREATE_NO_WINDOW", 0)
     else:
         kw["start_new_session"] = True
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:   # a child that would not die
-        result = Path(tmp) / "result.json"
-        cmd = [sys.executable, "-I", "-c", _CHILD_CODE, str(Path(path).resolve()), str(result), str(_PKG_ROOT)]
-        with tempfile.TemporaryFile() as errf:
-            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=errf, stderr=errf, cwd=_PKG_ROOT, **kw)
-            try:
-                code = proc.wait(timeout=CHECK_TIMEOUT)
-            except subprocess.TimeoutExpired:
-                _kill_tree(proc)
-                return _MSG_TIMEOUT.format(CHECK_TIMEOUT)
-            except BaseException:
-                _kill_tree(proc)
-                raise
-            errf.seek(0)
-            err = errf.read()[-500:].decode("utf-8", "replace")
+    cmd = [sys.executable, "-I", "-c", _CHILD_CODE, str(_PKG_ROOT), str(job_path), str(result)]
+    with tempfile.TemporaryFile() as errf:
         try:
-            return json.loads(result.read_text(encoding="utf-8"))["error"]
-        except (OSError, ValueError, KeyError, TypeError):
-            # killed by a signal (the OOM killer, an abort when memory ran out) or a MemoryError the child
-            # could not report: the template asked for too much; anything else is the check itself failing
-            if code < 0 or "MemoryError" in err:
-                log.warning("template test fill ran out of memory (exit %s): %s", code, err)
-                return _MSG_DIED
-            log.error("template test fill could not run (exit %s): %s", code, err)
-            return _MSG_NOT_RUN
+            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=errf, stderr=errf, cwd=_PKG_ROOT, **kw)
+        except OSError as exc:
+            log.error("%s could not start: %s", what, exc)
+            return "not_run", ""
+        try:
+            code = proc.wait(timeout=CHECK_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            _kill_tree(proc)
+            log.warning("%s stopped after %g s", what, CHECK_TIMEOUT)
+            return "timeout", ""
+        except BaseException:
+            _kill_tree(proc)
+            raise
+        errf.seek(0)
+        err = errf.read()[-2000:].decode("utf-8", "replace")
+    try:
+        error = json.loads(result.read_text(encoding="utf-8"))["error"]
+    except (OSError, ValueError, KeyError, TypeError):
+        # killed by a signal (the OOM killer, an abort when memory ran out) or a MemoryError the child
+        # could not report: the template asked for too much; anything else is the fill itself failing
+        if code < 0 or "MemoryError" in err:
+            log.warning("%s ran out of memory (exit %s): %s", what, code, err)
+            return "died", ""
+        log.error("%s could not run (exit %s): %s", what, code, err)
+        return "not_run", ""
+    if error is None:
+        if err.strip():
+            log.info("%s wrote to stderr: %s", what, err)
+        return "ok", ""
+    if error.get("kind") == "memory":
+        log.warning("%s ran out of memory: %s", what, err)
+        return "memory", ""
+    if error.get("kind") == "job":
+        log.error("%s could not read its job: %s %s", what, error.get("text"), err)
+        return "not_run", ""
+    return "template", str(error.get("text") or "")
+
+
+def _test_fill(path: Path) -> str | None:
+    """Fill `path` with the sample data in a child process. Returns the error to show, or None."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:   # a child that would not die
+        job = {"template": str(Path(path).resolve()), "ctx": None, "out": None}
+        outcome, text = _run_child(Path(tmp), job, "template test fill")
+    return {"ok": None, "template": f"Пробното попълване не успя: {text}", "memory": _MSG_MEMORY,
+            "timeout": _MSG_TIMEOUT.format(CHECK_TIMEOUT), "died": _MSG_DIED,
+            "not_run": _MSG_NOT_RUN}[outcome]
+
+
+def fill_docx_bounded(template: Path, ctx: dict, out: Path) -> Path:
+    """Generation: fill `template` with `ctx` into `out` in a child process (the same bound as the upload
+    check). Raises FillError with the message to show; on any failure `out` is not written."""
+    out = Path(out)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        part = Path(tmp) / "out.docx"
+        job = {"template": str(Path(template).resolve()), "ctx": ctx, "out": str(part)}
+        outcome, text = _run_child(Path(tmp), job, f"generation fill of {Path(template).name}")
+        if outcome == "ok" and not part.is_file():
+            log.error("generation fill of %s reported success without a file", Path(template).name)
+            outcome = "not_run"
+        if outcome != "ok":
+            raise FillError({"template": text, "memory": _GEN_MEMORY, "timeout": _GEN_TIMEOUT.format(CHECK_TIMEOUT),
+                             "died": _GEN_DIED, "not_run": _GEN_NOT_RUN}[outcome])
+        out.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(part, out)
+    return out
 
 
 def _snippet(src: str, lineno: int | None) -> str:

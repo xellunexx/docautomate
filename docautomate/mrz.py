@@ -181,16 +181,20 @@ class MrzError(RuntimeError):
 # .png would otherwise reach Ghostscript). The JPEG reader also opens phone-camera MPO files.
 RASTER_FORMATS = ("JPEG", "PNG", "WEBP", "GIF", "BMP", "TIFF")
 # Pixels decoded from one picture, after JPEG's reduced-scale decoding: a small file can declare a huge
-# bitmap (a 160 KB PNG of 12000x12000 is 144 Mpx, ~580 MB of memory). Two hard caps of one decode (held only
-# until the picture is shrunk to the working size), separate from the working size (MAX_WORK_SIDE):
-# MAX_PIXELS, and MAX_DECODE_BYTES for the memory the decoded picture takes. Pillow keeps 1 byte a pixel for
-# 1/L/P, 2 for I;16 and 4 for every other mode (RGB included, measured), so a 64 Mpx RGB PNG/WEBP (a phone
-# photo size, 257 MB) still opens, a 4-byte picture stops at ~65 Mpx and a gray scan at MAX_PIXELS.
+# bitmap (a 160 KB PNG of 12000x12000 is 144 Mpx, ~580 MB of memory). Two hard caps of one decode, separate
+# from the working size (MAX_WORK_SIDE): MAX_PIXELS, and MAX_DECODE_BYTES for the memory every working copy
+# of the decode takes at its peak (_decode_peak): the decoded picture (Pillow keeps 1 byte a pixel for 1/L/P,
+# 2 for I;16 and 4 for every other mode, RGB included), the smoothing copy made before the shrink, and the
+# shrink's own intermediate and result. A 64 Mpx RGB PNG/WEBP (8000x8000: 448 MB counted, 459 MB peak
+# measured) still opens; RGBA (8 bytes a pixel with its RGB copy) stops at ~56 Mpx (7480x7480: 448 MB
+# counted, 458 MB measured; a 64 Mpx RGBA PNG took 716 MB before it was counted and is now refused).
 MAX_PIXELS = 100_000_000
-MAX_DECODE_BYTES = 260_000_000
-# 1-bit and palette pictures are turned into this mode before they are shrunk: Pillow shrinks '1' and 'P'
-# pixel by pixel (NEAREST), which drops thin strokes; 'L'/'RGB' are shrunk with smoothing.
-_SMOOTH_MODE = {"1": "L", "P": "RGB", "PA": "RGB"}
+MAX_DECODE_BYTES = 450_000_000
+# Pictures turned into this mode before they are shrunk: Pillow shrinks '1' and 'P' pixel by pixel (NEAREST),
+# which drops thin strokes; 'L'/'RGB' are shrunk with smoothing. RGBA/LA would be shrunk through a full-size
+# premultiplied copy (and the alpha is dropped at the end anyway), so they lose it first.
+_SMOOTH_MODE = {"1": "L", "P": "RGB", "PA": "RGB", "RGBA": "RGB", "LA": "L", "RGBa": "RGB", "La": "L"}
+_REDUCING_GAP = 2.0     # Image.thumbnail's default: it reduce()s by whole factors first when the gap allows
 # The longest side of any picture the reader works on (A4 at 300 dpi is 2480x3508): a scan, a PDF page or
 # the enlarged MRZ strip. Bounds every bitmap handed to OCR to MAX_WORK_SIDE² pixels.
 MAX_WORK_SIDE = 4000
@@ -204,6 +208,27 @@ def _bytes_per_pixel(mode: str) -> int:
     if mode.startswith("I;16"):
         return 2
     return 4
+
+
+def _decode_peak(w: int, h: int, mode: str, max_side: int) -> int:
+    """Bytes open_image holds at its peak for a w x h picture decoded in `mode`: the decoded picture and its
+    smoothing copy together, then that copy (or the decoded picture) with what thumbnail makes - the reduce()
+    copy when it reduces by a whole factor, the horizontal pass (new width x old height; Pillow resizes
+    horizontally first) and the result."""
+    decoded = w * h * _bytes_per_pixel(mode)
+    smooth = _SMOOTH_MODE.get(mode)
+    unit = _bytes_per_pixel(smooth or mode)
+    copy = w * h * unit if smooth else 0
+    shrink = 0
+    r = max(w, h) / max_side
+    if r > 1:
+        new_w, new_h = max(1, round(w / r)), max(1, round(h / r))
+        factor = int(r / _REDUCING_GAP)
+        if factor >= 2:
+            w, h = -(-w // factor), -(-h // factor)
+            shrink += w * h * unit
+        shrink += new_w * h * unit + new_w * new_h * unit
+    return max(decoded + copy, (copy if smooth else decoded) + shrink)
 
 
 def open_image(path: Path, max_side: int):
@@ -222,12 +247,15 @@ def open_image(path: Path, max_side: int):
                 im.draft("RGB", (max(1, int(w / r)), max(1, int(h / r))))
             w, h = im.size
             smooth = _SMOOTH_MODE.get(im.mode)
-            held = _bytes_per_pixel(im.mode) + (_bytes_per_pixel(smooth) if smooth else 0)
-            if w * h > MAX_PIXELS or w * h * held > MAX_DECODE_BYTES:
+            if w * h > MAX_PIXELS or _decode_peak(w, h, im.mode, max_side) > MAX_DECODE_BYTES:
                 raise MrzError(f"Изображението е твърде голямо ({w}x{h} точки). Качете го в по-малък размер.")
             # decode once and shrink in place (every format), so the RGB copy is working size
-            img = im.convert(smooth) if smooth else im
-            img.thumbnail((max_side, max_side))
+            if smooth:
+                img = im.convert(smooth)
+                im.close()                  # the decoded picture is not needed while the copy is shrunk
+            else:
+                img = im
+            img.thumbnail((max_side, max_side), reducing_gap=_REDUCING_GAP)
             img = img.convert("RGB")
     except MrzError:
         raise

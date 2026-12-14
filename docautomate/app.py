@@ -2158,7 +2158,9 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                     continue
                 out = folder / "docx" / f"{base}.docx"
                 try:
-                    render.fill_docx(_template_path(t), ctx, out)
+                    # in a child process with a time (and on Linux memory) limit: the real data may reach a
+                    # branch of an uploaded template that the upload check never filled
+                    render.fill_docx_bounded(_template_path(t), ctx, out)
                     made.append((t, out))
                 except Exception as exc:
                     errors.append(f"{t['name']}: {exc}")
