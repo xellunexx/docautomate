@@ -240,7 +240,9 @@ def contract(cid=None):
                 _changes(db, "a3_contract", cid, f"договор {new['number']} — {e['name']}", dict(row), new)
             if new["status"] != "draft":
                 _stop_previews(db, cid, new["status"])
-            if new["status"] == "terminated" and (row is None or row["status"] != "terminated"):
+            if new["status"] == "terminated":
+                # every save, not only the change into „Прекратен“ (battery M-2): a contract an older version left
+                # terminated with live links is cleaned up too; _stop_links touches only what is still open
                 _stop_links(db, cid)
             old_rates = {(r["position"], r["hour_type"]): r["rate"] for r in rates}
             fresh = {(r["position"], r["hour_type"]): r["rate"] for r in new_rates}

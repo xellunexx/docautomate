@@ -1,6 +1,6 @@
 {% extends 'lease_portal_base.html' %}
 {% block title %}Работници{% endblock %}
-{% block head %}{% if view == 'a' %}<link rel="stylesheet" href="{{ url_for('lease_portal.asset', name='lease-runway.css') }}">{% endif %}{% endblock %}
+{% block head %}{% if view == 'a' %}<link rel="stylesheet" href="{{ lp_asset('lease-runway.css') }}">{% endif %}{% endblock %}
 {% macro stars(v) %}{% if v %}★ {{ '%.1f'|format(v)|replace('.', ',') }}{% else %}★ –{% endif %}{% endmacro %}
 {% macro chip(c) %}<span class="lp-chip st-{{ c.status_key }}">{{ c.status_label }}</span>{% endmacro %}
 {% macro rating_num(v) %}{{ '%.1f'|format(v)|replace('.', ',') }}{% endmacro %}
@@ -166,7 +166,7 @@
     <tbody>{% for c in cards %}
       <tr><td>{% if c.reservable and not P.preview %}<input type="checkbox" name="worker" value="{{ c.id }}" data-help="b-pick" title="Отметнете, за да резервирате заедно с другите отметнати" aria-label="Избери {{ c.name }}">{% endif %}</td>
         <td><strong>{{ c.name }}</strong><br><span class="muted small">{{ c.profession or '—' }} · {{ c.country }}</span></td>
-        <td>{{ c.born }}</td><td>{{ chip(c) }}</td>
+        <td>{{ c.born }}</td><td>{{ chip(c) }}{% if not P.preview %}<br><span class="muted small">{{ c.avail }}</span>{% endif %}</td>
         <td>{% for h in c.previous[:3] %}{{ h.who }}{{ '; ' if not loop.last }}{% else %}<span class="muted">{{ 'Първо назначение' if c.first_in_bg else '—' }}</span>{% endfor %}</td>
         <td>{{ stars(c.rating) }}</td>
         <td><a class="btn small" href="{{ url_for('lease_portal.worker', cid=c.id) }}" data-help="w-profile" title="{{ 'Профилът: опит, езици и оценки' if P.preview else 'Пълният профил: опит, езици, оценки и резервация' }}">Профил</a></td></tr>
@@ -174,10 +174,10 @@
   </table></div>
   {% if P.preview %}</div>{% else %}
   <h2>Резервирай отметнатите</h2>
-  <p class="muted small">Удобно при заявка за цял екип: едни и същи начало, продължителност и работно време за всички отметнати.</p>
+  <p class="muted small">Удобно при заявка за цял екип: едни и същи начало, продължителност и работно време за всички отметнати. Работник, който още подготвя документите си, започва от деня на пристигане: изберете начало не по-рано от деня на пристигане (до името му – „Пристига ~“).</p>
   {% include '_lease_portal_reserve_fields.html' %}
   <button class="btn primary" data-help="b-reserve" title="Резервира всички отметнати работници наведнъж">Резервирай избраните</button>
 </form>{% endif %}
 {% endif %}
 {% endblock %}
-{% block scripts %}{% if view == 'a' %}<script src="{{ url_for('lease_portal.asset', name='lease-runway.js') }}"></script>{% endif %}{% endblock %}
+{% block scripts %}{% if view == 'a' %}<script src="{{ lp_asset('lease-runway.js') }}"></script>{% endif %}{% endblock %}

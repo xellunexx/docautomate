@@ -464,6 +464,36 @@ def init(conn) -> None:
     # columns added after the table first shipped (CREATE TABLE IF NOT EXISTS leaves an existing table as it was)
     if "closed_at" not in {r[1] for r in conn.execute("PRAGMA table_info(a3_link_preview)")}:
         conn.execute("ALTER TABLE a3_link_preview ADD COLUMN closed_at TEXT")
+    stop_left_open_links(conn)
+
+
+BACKFILL_WHO = "Система (обновяване)"
+
+
+def stop_left_open_links(conn) -> None:
+    """One-time cleanup at start-up for rows older versions left open (battery M-2), the same rules the contract
+    page now applies on every save: a terminated contract has no active link and no portal session (S2-03), and a
+    preview link of a contract that is no longer a draft is closed for good, stopped, without sessions (S2-06).
+    Idempotent: it touches only rows still open, so once they are closed it finds nothing and writes nothing."""
+    label = dict(CONTRACT_STATUSES)
+    rows = conn.execute(
+        "SELECT l.id, l.active, l.token_tail, e.name AS employer, c.status, (p.link_id IS NOT NULL) AS is_preview,"
+        " p.closed_at FROM a3_link l JOIN a3_contract c ON c.id=l.contract_id JOIN employer e ON e.id=l.employer_id"
+        " LEFT JOIN a3_link_preview p ON p.link_id=l.id"
+        " WHERE (c.status='terminated' AND (l.active=1 OR EXISTS (SELECT 1 FROM a3_portal_session s"
+        "        WHERE s.link_id=l.id)))"
+        "    OR (p.link_id IS NOT NULL AND c.status!='draft' AND (p.closed_at IS NULL OR l.active=1))").fetchall()
+    for r in rows:
+        if r["is_preview"] and r["status"] != "draft":
+            conn.execute("UPDATE a3_link_preview SET closed_at=coalesce(closed_at, datetime('now','localtime'))"
+                         " WHERE link_id=?", (r["id"],))
+        conn.execute("UPDATE a3_link SET active=0, updated_at=datetime('now','localtime') WHERE id=? AND active=1",
+                     (r["id"],))
+        conn.execute("DELETE FROM a3_portal_session WHERE link_id=?", (r["id"],))
+        why = ("договорът е прекратен" if r["status"] == "terminated"
+               else f"договорът вече е „{label[r['status']]}“ (линк за преглед)")
+        journal(conn, "update", "a3_link", r["id"], f"линк …{r['token_tail']} — {r['employer']}", "active",
+                "активен" if r["active"] else "спрян", f"спрян при обновяване: {why}", who=BACKFILL_WHO)
 
 
 # ---------------------------------------------------------------- settings

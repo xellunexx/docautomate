@@ -80,9 +80,9 @@
       <input type="hidden" name="back" value="{{ url_for('lease_portal.worker', cid=w.id) }}">
       {% include '_lease_portal_reserve_fields.html' %}
       <div class="lp-price"><span>Цена по договора</span><strong>{% if price is not none %}{{ fmt_eur(price) }} евро/час без ДДС{% else %}по договора{% endif %}</strong></div>
-      <button class="btn primary lp-full" data-help="p-reserve" title="Пази работника за вас, докато резервацията бъде потвърдена">Резервирай</button>
+      <button class="btn primary lp-full" data-help="p-reserve" title="Пази работника за вас няколко работни дни, докато резервацията бъде потвърдена">Резервирай</button>
     </form>
-    <p class="muted small">{% if w.preliminary %}Работникът още подготвя документите си. Резервацията се потвърждава като назначение от деня на пристигане.{% else %}Работникът се пази за вас {{ hold_days }} {{ hold_days|count_word('работен ден','работни дни') }}. {{ P.brand }} потвърждава резервацията и тя става назначение.{% endif %}</p>
+    <p class="muted small">Работникът се пази за вас {{ hold_days }} {{ hold_days|count_word('работен ден','работни дни') }}. {% if w.preliminary %}Той още подготвя документите си: {{ P.brand }} потвърждава резервацията като назначение от деня на пристигане.{% else %}{{ P.brand }} потвърждава резервацията и тя става назначение.{% endif %}</p>
     {% else %}
     <h2>Не може да се резервира сега</h2>
     <p>{{ w.status_label }}.</p>
