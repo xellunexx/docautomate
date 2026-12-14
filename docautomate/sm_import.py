@@ -336,7 +336,8 @@ def _find_matching_candidates(conn: sqlite3.Connection, passport_norm: str,
     return []
 
 
-_DATE_PARTS = re.compile(r"(\d{1,2})[/.](\d{1,2})[/.](\d{2,4})")
+# the d/m/y form importer.to_iso reads, trailing dot / time / text included, so no value it reads escapes the check
+_DATE_PARTS = re.compile(r"(\d{1,2})[/.](\d{1,2})[/.](\d{2,4})\.?(?:\s.*)?")
 
 
 def date_order(values: list[str], date_format: str | None = None) -> bool:
@@ -349,7 +350,7 @@ def date_order(values: list[str], date_format: str | None = None) -> bool:
         return date_format == "dmy"
     ambiguous = []
     for v in values:
-        m = _DATE_PARTS.fullmatch((v or "").strip().rstrip("."))
+        m = _DATE_PARTS.fullmatch(str(v or "").strip())
         if not m:
             continue
         a, b = int(m.group(1)), int(m.group(2))

@@ -164,8 +164,8 @@ def parse_date(value) -> str | None:
             d = _dt.datetime.strptime(s, fmt).date()
         except ValueError:
             continue
-        if d.year < 1900:
-            break
+        if d.year < 1900:   # in the right form, but a typo such as „0202“: say what is wrong
+            raise ValueError(f"Невалидна дата: {value!r} – годината не може да е преди 1900")
         return d.isoformat()
     if re.fullmatch(r"\d{1,2}[./-]\d{1,2}[./-]\d{2}", s):
         raise ValueError(f"Невалидна дата: {value!r} – годината трябва да е с 4 цифри (дд.мм.гггг)")

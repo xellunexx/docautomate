@@ -952,7 +952,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
 
         def country(i):
             return d.execute("SELECT * FROM country WHERE id=?", (i,)).fetchone() if i else None
-        case = case or {**CASE_DEFAULTS, "contract_months": CONTRACT_MONTHS.get(w["visa_type"], 36)}
+        case = case or case_pipeline.case_defaults(w["visa_type"])
         ctx = assemble(dict(w), dict(emp), dict(pos) if pos else {}, case, dict(ct),
                        country(w["citizenship_id"]), country(w["birth_country_id"]), agency=agency_settings(d))
         ctx["housing_workers"] = housing_workers(d, w)
@@ -977,8 +977,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                       " WHERE id=?", (w["employer_id"], w["position_id"], case_id))
             d.commit()
             return case_id
-        return _insert("case", {**CASE_DEFAULTS, "contract_months": CONTRACT_MONTHS.get(w["visa_type"], 36),
-                                "candidate_id": cid, "employer_id": w["employer_id"],
+        return _insert("case", {**case_pipeline.case_defaults(w["visa_type"]), "candidate_id": cid, "employer_id": w["employer_id"],
                                 "position_id": w["position_id"], "case_type_id": plan["case_type"]["id"]})
 
     def _generate_for_worker(cid):
@@ -1774,6 +1773,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             w = d.execute("SELECT employer_id, position_id, visa_type FROM candidate WHERE id=?",
                           (values["candidate_id"] or 0,)).fetchone()
             if w:  # the worker profile already knows the employer, position and visa type
+                values.update(case_pipeline.case_defaults(w["visa_type"]))   # the visa type's contract terms
                 values["employer_id"] = values["employer_id"] or w["employer_id"]
                 if values["employer_id"] == w["employer_id"]:
                     values["position_id"] = w["position_id"]
