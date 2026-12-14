@@ -174,7 +174,7 @@ def _rate_rows(form) -> tuple[list[dict], list[str]]:
             errors.append(f"Ставки, ред {i}: попълнете и длъжност, и ставка")
             continue
         try:
-            amount = lease_db.money(v)
+            amount = lease_db.parse_money(v)
         except ValueError:
             errors.append(f"Ставки, ред {i}: „{v}“ не е сума")
             continue
@@ -213,9 +213,9 @@ def contract(cid=None):
         except ValueError:
             errors.append("Дата на подписване: очаква се дд.мм.гггг")
         term = f.get("payment_term_days", "").strip()
-        if term and not term.isdigit():
-            errors.append("Срок на плащане: цял брой дни")
-        new["payment_term_days"] = int(term) if term.isdigit() else None
+        new["payment_term_days"] = lease_db.parse_int(term, 4)          # battery S2-05: '²' or 10^30 gave HTTP 500
+        if term and new["payment_term_days"] is None:
+            errors.append("Срок на плащане: цял брой дни (до 9999)")
         if not new["number"]:
             errors.append("Номер на договора: задължително поле")
         if new["status"] == "signed" and not new.get("signed_date"):
@@ -240,6 +240,8 @@ def contract(cid=None):
                 _changes(db, "a3_contract", cid, f"договор {new['number']} — {e['name']}", dict(row), new)
             if new["status"] != "draft":
                 _stop_previews(db, cid, new["status"])
+            if new["status"] == "terminated" and (row is None or row["status"] != "terminated"):
+                _stop_links(db, cid)
             old_rates = {(r["position"], r["hour_type"]): r["rate"] for r in rates}
             fresh = {(r["position"], r["hour_type"]): r["rate"] for r in new_rates}
             if old_rates != fresh:
@@ -424,13 +426,26 @@ def link_new(cid):
 
 def _stop_previews(db, cid: int, status: str) -> None:
     """A contract that is no longer a draft stops its preview links at once and ends their sessions, so a preview
-    never turns into a full link, even if the contract goes back to draft (docs/leasing.md §10)."""
+    never turns into a full link, even if the contract goes back to draft (docs/leasing.md §10). The stop is for
+    good: the preview is marked closed and cannot be resumed or renewed (battery S2-06)."""
     label = dict(lease_db.CONTRACT_STATUSES)[status]
+    db.execute("UPDATE a3_link_preview SET closed_at=datetime('now','localtime') WHERE closed_at IS NULL AND link_id IN"
+               " (SELECT id FROM a3_link WHERE contract_id=?)", (cid,))
     for r in db.execute(LINK_SQL + " WHERE l.contract_id=? AND l.active=1 AND p.link_id IS NOT NULL", (cid,)).fetchall():
         db.execute("UPDATE a3_link SET active=0, updated_at=datetime('now','localtime') WHERE id=?", (r["id"],))
         db.execute("DELETE FROM a3_portal_session WHERE link_id=?", (r["id"],))
         lease_db.journal(db, "update", "a3_link", r["id"], f"линк …{r['token_tail']} — {r['employer']}", "active",
                          "активен", f"спрян: договорът вече е „{label}“ (линк за преглед)")
+
+
+def _stop_links(db, cid: int) -> None:
+    """A terminated contract stops every link of it at once and ends their sessions (battery S2-03): signing the
+    contract again later does not revive an old link or an open session; staff resume or renew a link on purpose."""
+    for r in db.execute(LINK_SQL + " WHERE l.contract_id=? AND l.active=1", (cid,)).fetchall():
+        db.execute("UPDATE a3_link SET active=0, updated_at=datetime('now','localtime') WHERE id=?", (r["id"],))
+        lease_db.journal(db, "update", "a3_link", r["id"], f"линк …{r['token_tail']} — {r['employer']}", "active",
+                         "активен", "спрян: договорът е прекратен")
+    db.execute("DELETE FROM a3_portal_session WHERE link_id IN (SELECT id FROM a3_link WHERE contract_id=?)", (cid,))
 
 
 def _sha(token: str) -> str:
@@ -473,8 +488,8 @@ def link(lid):
         new_profs = {p for p in f.getlist("profession") if p.strip()}
         new_picked = set()
         for raw in f.getlist("worker"):
-            if raw.isdigit() and int(raw) in sts:
-                new_picked.add(int(raw))
+            if lease_db.parse_int(raw) in sts:
+                new_picked.add(lease_db.parse_int(raw))
         if vis == "professions" and not new_profs:
             errors.append("Изберете поне една професия или друг начин")
         if vis == "picked" and not new_picked:
@@ -524,8 +539,13 @@ def _refs(sts, ids) -> str:
 @bp.post("/links/<int:lid>/<action>")
 def link_action(lid, action):
     db = get_db()
-    row = _one("SELECT l.*, e.name AS employer FROM a3_link l JOIN employer e ON e.id=l.employer_id WHERE l.id=?", lid)
+    row = _one("SELECT l.*, e.name AS employer, p.closed_at AS preview_closed FROM a3_link l"
+               " JOIN employer e ON e.id=l.employer_id LEFT JOIN a3_link_preview p ON p.link_id=l.id WHERE l.id=?", lid)
     label = f"линк …{row['token_tail']} — {row['employer']}"
+    if action in ("resume", "renew") and row["preview_closed"]:
+        # battery S2-06: a preview stopped because its contract was signed stays stopped
+        flash("Линкът за преглед е спрян завинаги: договорът му вече не е чернова. Направете нов линк.", "error")
+        return redirect(url_for(".link", lid=lid))
     if action == "suspend":
         db.execute("UPDATE a3_link SET active=0, updated_at=datetime('now','localtime') WHERE id=?", (lid,))
         db.execute("DELETE FROM a3_portal_session WHERE link_id=?", (lid,))   # ends every open session at once
@@ -707,7 +727,7 @@ def reservations():
 
 def _employer_of_record(db, w) -> int | None:
     configured = lease_db.setting(db, "employer_of_record_id")
-    if configured.isdigit() and db.execute("SELECT 1 FROM employer WHERE id=?", (int(configured),)).fetchone():
+    if lease_db.parse_int(configured) is not None and db.execute("SELECT 1 FROM employer WHERE id=?", (int(configured),)).fetchone():
         return int(configured)
     return w.base_employer_id
 
@@ -745,7 +765,7 @@ def reservation(rid):
             errors.append("Начало и край: очаква се дд.мм.гггг")
         pay = bill = None
         try:
-            pay, bill = lease_db.money(values["pay_rate"]), lease_db.money(values["bill_rate"])
+            pay, bill = lease_db.parse_money(values["pay_rate"]), lease_db.parse_money(values["bill_rate"])
         except ValueError:
             errors.append("Ставките трябва да са числа, напр. 3,20")
         if pay is None or bill is None:
@@ -805,7 +825,7 @@ def settings():
                 continue
             raw = f.get(key, "").strip()
             if kind == "int":
-                if not raw.isdigit():
+                if lease_db.parse_int(raw, 10) is None:     # battery S2-05: '²' passed isdigit() and broke int()
                     errors.append(f"{label}: цяло число")
                     continue
                 if key in lease_db.SETTING_BOUNDS and not (
@@ -814,17 +834,17 @@ def settings():
                     continue
             elif kind == "money" and raw:
                 try:
-                    if lease_db.money(raw) is None or lease_db.money(raw) < 0:
+                    if lease_db.parse_money(raw) is None or lease_db.parse_money(raw) < 0:
                         raise ValueError
-                    raw = str(lease_db.money(raw))
+                    raw = str(lease_db.parse_money(raw))
                 except ValueError:
                     errors.append(f"{label}: число, напр. 3,20")
                     continue
             elif kind == "percent" and raw:
                 try:
-                    if lease_db.money(raw) is None or not (0 <= lease_db.money(raw) < 100):
+                    if lease_db.parse_money(raw) is None or not (0 <= lease_db.parse_money(raw) < 100):
                         raise ValueError
-                    raw = str(lease_db.money(raw))
+                    raw = str(lease_db.parse_money(raw))
                 except ValueError:
                     errors.append(f"{label}: процент от 0 до 100, напр. 13,78")
                     continue
@@ -839,8 +859,8 @@ def settings():
                     except ValueError:
                         errors.append(f"{label}: „{line}“ не е дата (дд.мм.гггг)")
                 raw = "\n".join(sorted(set(days)))
-            elif kind == "employer" and raw and not (raw.isdigit() and db.execute(
-                    "SELECT 1 FROM employer WHERE id=?", (int(raw),)).fetchone()):
+            elif kind == "employer" and raw and not (lease_db.parse_int(raw) is not None and db.execute(
+                    "SELECT 1 FROM employer WHERE id=?", (lease_db.parse_int(raw),)).fetchone()):
                 errors.append(f"{label}: невалиден избор")
                 continue
             new[key] = raw
@@ -1112,7 +1132,7 @@ def _hour_types_from(form, current: list, errors: list) -> list:
             if k == "regular" and part == "pay":
                 raw = "1"                       # the regular rate itself; lease_calc requires 1
             try:
-                v = lease_db.money(raw)
+                v = lease_db.parse_money(raw)
                 if v is not None and v <= 0:
                     raise ValueError
             except ValueError:
@@ -1182,7 +1202,7 @@ def deductions():
         if cid not in known:
             errors.append("Работник: изберете от списъка")
         try:
-            amount = lease_db.money(f.get("amount"))
+            amount = lease_db.parse_money(f.get("amount"), places=2)
         except ValueError:
             amount = None
         if amount is None or amount <= 0:
@@ -1298,7 +1318,7 @@ def deduction_edit(what, rid):
         if kind not in kinds:
             errors.append("Вид: невалиден избор")
         try:
-            amount = lease_db.money(f.get("amount"))
+            amount = lease_db.parse_money(f.get("amount"), places=2)
         except ValueError:
             amount = None
         if amount is None or amount <= 0:

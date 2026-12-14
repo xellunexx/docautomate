@@ -6,6 +6,7 @@ partial unique index (one pending reservation per worker) refuses the second ins
 """
 from __future__ import annotations
 
+import functools
 import sqlite3
 import uuid
 from datetime import date, timedelta
@@ -30,6 +31,25 @@ def begin(conn) -> None:
     if conn.in_transaction:
         conn.commit()
     conn.execute("BEGIN IMMEDIATE")
+
+
+def one_writer(step):
+    """Review #5: the step reads, checks and writes as one writer (BEGIN IMMEDIATE, `begin`), so two requests at the
+    same moment cannot both pass a check that only one of them may pass. Refused (an error text, or a tuple whose
+    second item is one) or failed: its transaction is rolled back here, so nothing half-done stays and the database
+    is never left locked. Done: the caller commits."""
+    @functools.wraps(step)
+    def run(conn, *args, **kwargs):
+        begin(conn)
+        try:
+            out = step(conn, *args, **kwargs)
+        except Exception:
+            conn.rollback()
+            raise
+        if (out[1] if isinstance(out, tuple) else out):
+            conn.rollback()
+        return out
+    return run
 
 
 def expire_old(conn, today: date) -> None:
@@ -62,6 +82,9 @@ def check_period(st: lease_workers.WorkerState, start: date, end: date) -> str:
         return "не може да се резервира"
     if status.free_from and start < status.free_from:
         return f"е {lease_status.word('free', st.w.gender).lower()} от {lease_status.bg(status.free_from)}"
+    if status.preliminary and status.arrival and start < status.arrival:
+        # battery S6-04: a preliminary reservation runs from the day of arrival, never before it
+        return f"пристига ~{lease_status.bg(status.arrival)} – началото не може да е преди пристигането"
     clash = lease_status.period_conflict(status, start, end)
     if clash:
         s, e = clash
@@ -175,6 +198,27 @@ def overlapping(conn, cid: int, start: date, end: date | None, exclude_id: int |
     return None
 
 
+def pending_reservation(conn, cid: int, start: date, end: date | None, today: date, exclude_id: int | None = None):
+    """A pending, unexpired reservation of the worker whose reserved period intersects [start, end] (end None =
+    open), with the employer's name; or None. A new or longer assignment must not silently take a worker an
+    employer is still holding (battery S4-06)."""
+    for r in conn.execute("SELECT r.*, e.name AS employer FROM a3_reservation r JOIN employer e ON e.id=r.employer_id"
+                          " WHERE r.candidate_id=? AND r.status='pending' AND r.hold_until>=?",
+                          (cid, today.isoformat())):
+        if exclude_id is not None and r["id"] == exclude_id:
+            continue
+        s, e = period_of(r)
+        if (end is None or s <= end) and e >= start:
+            return r
+    return None
+
+
+def reservation_text(r) -> str:
+    s, e = period_of(r)
+    return (f"Работникът е резервиран от {r['employer']} за {lease_status.bg(s)} – {lease_status.bg(e)} (резервация "
+            f"№ {r['id']}, чака потвърждение). Първо потвърдете или откажете резервацията.")
+
+
 def overlap_text(clash) -> str:
     return (f"Работникът вече има назначение от {lease_status.bg(clash['start'])}"
             + (f" до {lease_status.bg(clash['end'])}" if clash["end"] else " без крайна дата")
@@ -190,6 +234,8 @@ def confirm(conn, rid: int, *, employer_of_record_id: int, position: str, site: 
     begin(conn)
     try:
         row, err = _pending(conn, rid, today)
+        if not err:
+            err = _confirm_refusal(conn, row, start, today)
         if err:
             conn.rollback()
             return None, err
@@ -218,6 +264,32 @@ def confirm(conn, rid: int, *, employer_of_record_id: int, position: str, site: 
     except Exception:
         conn.rollback()
         raise
+
+
+def _confirm_refusal(conn, row, start: date, today: date) -> str:
+    """Why a pending reservation cannot become an assignment starting on `start`, or '' (read inside the lock):
+
+    - its contract is no longer signed (battery S2-02: the same rule the portal applies to links);
+    - the worker is inactive now, or still preparing documents and arrives after `start` (S4-05, S6-04);
+    - the start is before the reserved period (S2-04, S4-05): an assignment never begins before what the employer
+      reserved, so it cannot reach back into months whose hours or invoices are settled."""
+    if row["contract_id"]:
+        c = conn.execute("SELECT number, status FROM a3_contract WHERE id=?", (row["contract_id"],)).fetchone()
+        if c is None or c["status"] != "signed":
+            label = dict(lease_db.CONTRACT_STATUSES).get(c["status"], c["status"]) if c else "изтрит"
+            return (f"Договорът на резервацията ({c['number'] if c else '—'}) вече не е подписан, а е „{label}“ – "
+                    "резервацията не може да се потвърди")
+    st = lease_workers.state(conn, row["candidate_id"], today, with_holds=False)
+    if st is None or st.status.key == "inactive":
+        return "Работникът вече е неактивен – резервацията не може да се потвърди"
+    if st.status.preliminary and st.status.arrival and start < st.status.arrival:
+        return (f"Работникът пристига ~{lease_status.bg(st.status.arrival)} – назначението не може да започне преди "
+                "пристигането")
+    reserved_start, _reserved_end = period_of(row)
+    if start < reserved_start:
+        return (f"Началото е преди резервирания период (от {lease_status.bg(reserved_start)}) – назначението започва "
+                "най-рано от началото на резервацията")
+    return ""
 
 
 def period_of(row) -> tuple[date, date]:
