@@ -636,7 +636,9 @@ def init_db(conn: sqlite3.Connection) -> None:
     conn.execute("INSERT OR IGNORE INTO sync_deleted (airtable_id, label) SELECT airtable_id, '(изтрит по-рано)'"
                  " FROM sync_state WHERE candidate_id NOT IN (SELECT id FROM candidate)")
     conn.execute("DELETE FROM sync_state WHERE candidate_id NOT IN (SELECT id FROM candidate)")
-    # REPORTS-1: history of workers deleted before deleted_at existed (or by any path that skipped the tag)
+    # REPORTS-1: history of workers deleted before deleted_at existed (or by any path that skipped the tag).
+    # The real delete time of those workers is not known, so their rows get the time of this start (the backfill
+    # time) as deleted_at, not the day the worker was deleted.
     retire_status_history(conn)
     for iso3, name, official, ru_gen, ru_instr, aliases in COUNTRIES:
         conn.execute(
@@ -691,7 +693,8 @@ def retire_status_history(conn: sqlite3.Connection, candidate_id: int | None = N
     """Tag status_history rows of a deleted worker (REPORTS-1). The rows stay as a record, but SQLite gives the
     next new worker the same id (candidate.id has no AUTOINCREMENT), so every reader of a worker's history skips
     tagged rows. With candidate_id: that worker, called by the delete before the row goes. Without: every row
-    whose worker no longer exists (the start-up migration; idempotent)."""
+    whose worker no longer exists (the start-up migration; idempotent); deleted_at is then the backfill time,
+    not the real delete time, which is not known."""
     if candidate_id is None:
         conn.execute("UPDATE status_history SET deleted_at=datetime('now','localtime')"
                      " WHERE deleted_at IS NULL AND candidate_id NOT IN (SELECT id FROM candidate)")

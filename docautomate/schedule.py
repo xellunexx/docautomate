@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
+from .grammar import parse_date
+
 # The 11 statuses of the задание, in order.
 STATUSES = (
     "Нов", "Изпратен легализация", "Готови документи", "Подаден Миграция", "Подаден АЗ",
@@ -140,8 +142,11 @@ RESIDENCE_BANDS = (("red", 0, 60), ("orange", 61, 90), ("yellow", 91, 120))
 
 
 def _day(value) -> date | None:
-    """A stored date as a day: ISO (with or without time) or Bulgarian dd.mm.yyyy, the one date reader of the
-    program (REPORTS-6). None when empty or unreadable."""
+    """A stored date as a day, for Справки and the process (pipeline). Reads an ISO timestamp (with or without
+    time) and every form grammar.parse_date accepts at input (dd.mm.yyyy, dd/mm/yyyy, dd-mm-yyyy, yyyy-mm-dd,
+    a trailing dot), also with a time after the day. It reuses parse_date, so the two cannot drift apart, but
+    never raises: a value parse_date refuses is None here. Other date readers still exist (reports.parse_day,
+    the insurance reader). None when empty or unreadable."""
     if not value:
         return None
     if isinstance(value, datetime):
@@ -153,10 +158,12 @@ def _day(value) -> date | None:
         return datetime.fromisoformat(text[:19]).date()
     except ValueError:
         pass
+    head = text.split()[0] if text else ""   # the day; a time after a space is not part of it
     try:
-        return datetime.strptime(text[:10].strip(), "%d.%m.%Y").date()
+        iso = parse_date(head)
     except ValueError:
         return None
+    return date.fromisoformat(iso) if iso else None
 
 
 # The last time a worker was MOVED into their current status (a status_history row with a previous status; the

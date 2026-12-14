@@ -131,8 +131,30 @@ def test_reports_6_day_reads_bulgarian_dates_and_any_day_is_gone():
     assert sched._day("01.12.2026") == date(2026, 12, 1)
     assert sched._day("1.12.2026") == date(2026, 12, 1)
     assert sched._day("2026-12-01 08:00:00") == date(2026, 12, 1)
-    assert sched._day("15/01/2027") is None and sched._day("31.02.2026") is None
+    assert sched._day("31.02.2026") is None and sched._day("не е дата") is None
     assert not hasattr(pipeline, "_any_day")
+
+
+def test_rev_reports_b_day_reads_every_form_the_input_parser_accepts():
+    # the date reader of Справки / pipeline reads every form grammar.parse_date accepts at input, never raising
+    from docautomate import grammar
+    for text in ("01.12.2026", "1.12.2026", "01/12/2026", "01-12-2026", "2026-12-01", "2026-12-01.",
+                 "01.12.2026."):
+        assert grammar.parse_date(text) == "2026-12-01"
+        assert sched._day(text) == date(2026, 12, 1), text
+    # a stored time after the day does not hide the day, in either form
+    assert sched._day("1.12.2026 10:00") == date(2026, 12, 1)
+    assert sched._day("2026-12-01T10:00:00") == date(2026, 12, 1)
+    # what parse_date refuses with an error is None here, not an exception
+    for bad in ("01.12.26", "01.12.0202", "2026-13-01", "01.12.2026xyz"):
+        assert sched._day(bad) is None, bad
+
+
+def test_rev_reports_a_xlsx_help_says_when_the_button_is_grey():
+    from docautomate import help as hp
+    text = next(c["text"] for c in hp.for_user("insurance", True)["controls"] if c["key"] == "ins-xlsx")
+    assert "Работи винаги" not in text
+    assert "Сив е" in text and "пълни данни" in text
 
 
 def test_reports_6_past_bulgarian_interview_date_lets_the_process_run():
@@ -148,6 +170,6 @@ def test_reports_6_delay_clock_reads_a_bulgarian_permit_date():
 
 
 def test_reports_6_an_unreadable_date_is_not_proof():
-    step = _step("Преминал интервю", visa_date="15/01/2027")
+    step = _step("Преминал интервю", visa_date="15.01.27")
     assert step.blocked
     assert any("прочете" in ch.miss for ch in step.checks if not ch.ok)
