@@ -59,7 +59,8 @@ CREATE TABLE IF NOT EXISTS app_session (
 );
 CREATE INDEX IF NOT EXISTS ix_app_session_user ON app_session(user_id);
 
--- Failed sign-ins, per user name (kind 'user') and per visitor address (kind 'ip'): after too many, a wait.
+-- Sign-in attempts, per user name at one visitor address (kind 'user', key 'name|address') and per visitor address
+-- (kind 'ip'): after too many, a wait. Attempts are counted before the password check; a good sign-in removes both.
 CREATE TABLE IF NOT EXISTS login_throttle (
     kind TEXT NOT NULL,
     key TEXT NOT NULL,
@@ -70,13 +71,14 @@ CREATE TABLE IF NOT EXISTS login_throttle (
 );
 """
 
-# Sign-in throttling: after USER_FAILS failures for one name, or IP_FAILS from one address, each further failure
-# makes the wait longer: LOCK_BASE seconds, doubled per failure, at most LOCK_MAX. Failures are forgotten after
-# FORGET_AFTER seconds without a new one. A good sign-in clears the name's counter (never the address's: one
-# known account must not reset the count for guessing others).
+# Sign-in throttling: after USER_FAILS attempts at one name from one address, or IP_FAILS from one address (any
+# names, against spraying), each further attempt makes the wait longer: LOCK_BASE seconds, doubled per attempt, at
+# most LOCK_MAX. The name lock is per address, so a stranger guessing a name locks only their own address, never the
+# owner signing in elsewhere. Attempts are forgotten after FORGET_AFTER seconds without a new one. A good sign-in
+# clears both counters it touched, so colleagues' typos behind one office address do not add up to a lock-out.
 USER_FAILS, IP_FAILS = 5, 20
 LOCK_BASE, LOCK_MAX, FORGET_AFTER = 30, 15 * 60, 60 * 60
-SESSION_MAX_DAYS = 30  # a sign-in older than this ends even if the browser kept using it
+SESSION_MAX_DAYS = 30  # a sign-in older than this ends even if the browser kept using it (checked in _load_user)
 
 ENTITY_LABELS = {"candidate": "Работник", "employer": "Работодател", "position": "Длъжност", "case": "Случай",
                  "attachment": "Прикачен файл", "a2_employment_history": "Предишна работа",
@@ -155,11 +157,12 @@ def _end_other_sessions(d, uid: int) -> None:
 
 
 def _throttle_keys(name: str) -> list[tuple[str, str]]:
-    return [("user", name.lower()[:128]), ("ip", portal.visitor_ip()[:64])]
+    ip = portal.visitor_ip()[:64]
+    return [("user", f"{name.lower()[:128]}|{ip}"), ("ip", ip)]
 
 
-def _wait_seconds(d, keys) -> int:
-    now, wait = _now(), 0.0
+def _wait_seconds(d, keys, now: float) -> int:
+    wait = 0.0
     for kind, key in keys:
         row = d.execute("SELECT locked_until FROM login_throttle WHERE kind=? AND key=?", (kind, key)).fetchone()
         if row:
@@ -174,10 +177,17 @@ def _begin_write(d) -> None:
     d.execute("BEGIN IMMEDIATE")
 
 
-def _record_failure(d, keys) -> None:
+def _reserve_attempt(d, keys) -> int:
+    """Before the password check: the seconds still to wait, or 0 after counting this attempt as a failure.
+    Check and count happen in one write transaction, so requests arriving together cannot all pass the check before
+    any of them is counted. A good sign-in removes the counts afterwards (login())."""
     now = _now()
-    _begin_write(d)  # two failures at once both count
+    _begin_write(d)
     try:
+        wait = _wait_seconds(d, keys, now)
+        if wait:
+            d.commit()
+            return wait
         for kind, key in keys:
             limit = USER_FAILS if kind == "user" else IP_FAILS
             row = d.execute("SELECT failures, last_at FROM login_throttle WHERE kind=? AND key=?", (kind, key)).fetchone()
@@ -187,6 +197,7 @@ def _record_failure(d, keys) -> None:
                       " ON CONFLICT(kind, key) DO UPDATE SET failures=excluded.failures, last_at=excluded.last_at,"
                       " locked_until=excluded.locked_until", (kind, key, n, now, locked))
         d.commit()
+        return 0
     except BaseException:
         d.rollback()
         raise
@@ -291,7 +302,9 @@ def register(app):
             if sid:  # the signed cookie alone is not enough: the sign-in must still be on record (app_session)
                 g.user = get_db().execute(
                     "SELECT u.* FROM app_user u JOIN app_session s ON s.user_id=u.id"
-                    " WHERE u.id=? AND u.is_active=1 AND s.sid_hash=?", (uid, _sid_hash(sid))).fetchone()
+                    " WHERE u.id=? AND u.is_active=1 AND s.sid_hash=?"
+                    " AND s.created_at >= datetime('now','localtime',?)",
+                    (uid, _sid_hash(sid), f"-{SESSION_MAX_DAYS} days")).fetchone()
             if g.user is None:
                 session.clear()
         if request.endpoint in PUBLIC_ENDPOINTS or request.endpoint is None or \
@@ -346,7 +359,7 @@ def register(app):
         if request.method == "POST":
             name = request.form.get("username", "").strip()
             keys = _throttle_keys(name)
-            wait = _wait_seconds(d, keys)
+            wait = _reserve_attempt(d, keys)
             if wait:
                 current_app.logger.warning("login refused (throttled %ss) user=%r ip=%s", wait, name, keys[1][1])
                 return render_template("login.html", error=(
@@ -356,10 +369,10 @@ def register(app):
             # always one password check, also for an unknown or stopped name: the answer time tells nothing
             ok = check_password_hash(u["password_hash"] if u else _dummy_hash(), request.form.get("password", ""))
             if u and u["is_active"] and ok:
-                d.execute("DELETE FROM login_throttle WHERE kind='user' AND key=?", (keys[0][1],))
+                for kind, key in keys:  # this attempt was counted in advance; a good sign-in clears both counters
+                    d.execute("DELETE FROM login_throttle WHERE kind=? AND key=?", (kind, key))
                 _start_session(d, u["id"])
                 return redirect(safe_next(request.args.get("next")) or url_for("home"))
-            _record_failure(d, keys)
             current_app.logger.warning("login failed user=%r ip=%s", name, keys[1][1])
             error = "Грешно име или парола, или потребителят е спрян."
         return render_template("login.html", error=error)

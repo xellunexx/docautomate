@@ -48,7 +48,7 @@ def test_repeated_wrong_passwords_lock_the_account_for_a_while(app, monkeypatch)
     now[0] += auth.LOCK_BASE + 1
     assert _login(c, "boss", "parola-123").status_code == 302  # the wait is over
     conn = connect(Path(app.config["DATABASE"]))
-    assert conn.execute("SELECT count(*) FROM login_throttle WHERE kind='user' AND key='boss'").fetchone()[0] == 0
+    assert conn.execute("SELECT count(*) FROM login_throttle WHERE kind='user' AND key LIKE 'boss|%'").fetchone()[0] == 0
     conn.close()
 
 
