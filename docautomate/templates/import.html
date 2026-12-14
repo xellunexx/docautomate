@@ -8,6 +8,11 @@
   <ol class="help"><li>В Airtable отворете таблицата Candidates → Grid view → меню „…“ → <b>Download CSV</b>.</li><li>Изберете файла тук.</li></ol>
   <form method="post" enctype="multipart/form-data" class="inline-form">
     <input type="file" name="file" accept=".csv" required aria-label="CSV файл" data-help="file" title="CSV файл, изтеглен от Airtable">
+    <select name="date_format" aria-label="Ред на датите" data-help="date-format" title="Как са записани датите във файла. Ако не може да се познае, импортът спира, докато не изберете">
+      <option value="">Датите: познай от файла</option>
+      <option value="dmy" {{ 'selected' if date_format == 'dmy' }}>ден/месец/година</option>
+      <option value="mdy" {{ 'selected' if date_format == 'mdy' }}>месец/ден/година</option>
+    </select>
     <button class="btn primary" data-help="run" title="Добавя новите работници, допълва празните полета на съществуващите и създава липсващите работодатели, длъжности и случаи. При грешка не записва нищо.">Импортирай работниците</button>
   </form>
 </section>

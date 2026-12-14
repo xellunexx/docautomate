@@ -441,11 +441,16 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         key = norm_passport(passport_no)
         if not key:
             return None
-        for r in get_db().execute("SELECT id, ref_no, name_cyr, name_lat, passport_no FROM candidate"
+        for r in get_db().execute("SELECT id, ref_no, name_cyr, name_lat, passport_no, citizenship_id FROM candidate"
                                   " WHERE id<>? ORDER BY id", (cid or 0,)):
             if norm_passport(r["passport_no"]) == key:
                 return r
         return None
+
+    def _same_person_passport(dup, citizenship_id) -> bool:
+        """A passport number is unique only within the country that issued it: the same number is surely the same
+        passport when the citizenship matches, or when one side has none to tell them apart (RECORDS-6)."""
+        return not dup["citizenship_id"] or not citizenship_id or dup["citizenship_id"] == citizenship_id
 
     @app.route("/candidates/new", methods=["GET", "POST"])
     @app.route("/candidates/<int:cid>", methods=["GET", "POST"])
@@ -453,9 +458,18 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         d = get_db()
         row = _one("SELECT * FROM candidate WHERE id=?", cid) if cid else None
         values = dict(row) if row else {"employer_id": request.args.get("employer_id", type=int)}
-        errors, dup = {}, None
+        errors, dup, dup_confirm = {}, None, False
         if request.method == "POST":
+            write_lock = False
             try:
+                if not row:
+                    # check and insert of a new worker are one step: BEGIN IMMEDIATE takes the write lock before
+                    # the duplicate check, so a second submit of the same worker (double click, two people) waits
+                    # and then sees the first one (RECORDS-8). Released by the commit of _insert or the rollback.
+                    if d.in_transaction:
+                        d.commit()
+                    d.execute("BEGIN IMMEDIATE")
+                    write_lock = True
                 data, errs = {}, {}
                 try:
                     data = forms.parse_form(forms.CANDIDATE, request.form)
@@ -469,14 +483,35 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 # other record so a person can resolve it.
                 from .sm_import import norm_passport
                 kept = row is not None and norm_passport(row["passport_no"]) == norm_passport(data.get("passport_no"))
+                other_country = dup is not None and not _same_person_passport(dup, data.get("citizenship_id"))
                 if dup and kept:
                     flash(f"Внимание: работник № {dup['ref_no'] or ''} има същия номер на паспорт – вероятно е "
                           "същият човек, записан два пъти.", "warn")
+                elif dup and other_country and request.form.get("passport_dup_ok"):
+                    # another country's passport with the same number, confirmed by the person: saved, flagged
+                    flash(f"Внимание: работник № {dup['ref_no'] or ''} от друга държава има същия номер на "
+                          "паспорт. Записано след потвърждение, че е друг човек.", "warn")
+                elif dup and other_country and "passport_no" not in errs:
+                    dup_confirm = True
+                    errs["passport_no"] = (f"Номер на паспорт: работник № {dup['ref_no'] or ''} "
+                                           f"{dup['name_cyr'] or dup['name_lat'] or ''}".rstrip()
+                                           + " от друга държава има същия номер. Ако е друг човек, отметнете "
+                                           "„Друг човек със същия номер“ до бутона и запишете отново.")
                 elif dup and "passport_no" not in errs:
                     errs["passport_no"] = (f"Номер на паспорт: вече има работник с този паспорт – "
                                            f"№ {dup['ref_no'] or ''} {dup['name_cyr'] or dup['name_lat'] or ''}".rstrip()
                                            + ". Отворете него, вместо да създавате втори запис.")
                 data.update(_worker_links(request.form, errs, row))
+                if write_lock and not d.in_transaction and not errs:
+                    # _worker_links saved a new position, and its commit ended the lock: take it again and look
+                    # once more – a worker with this passport saved meanwhile refuses this one
+                    d.execute("BEGIN IMMEDIATE")
+                    late = _same_passport(data.get("passport_no"), cid)
+                    if late and (dup is None or late["id"] != dup["id"]):
+                        errs["passport_no"] = (f"Номер на паспорт: вече има работник с този паспорт – "
+                                               f"№ {late['ref_no'] or ''} "
+                                               f"{late['name_cyr'] or late['name_lat'] or ''}".rstrip()
+                                               + ". Отворете него, вместо да създавате втори запис.")
                 if errs:
                     raise forms.FormError(errs)
                 if row:
@@ -495,11 +530,15 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             except forms.FormError as exc:
                 errors = exc.errors
                 values = {**values, **request.form.to_dict()}
+            finally:
+                if write_lock and d.in_transaction:   # refused (or failed) before the insert: free the write lock
+                    d.rollback()
         cases = d.execute(
             'SELECT c.*, e.name AS employer, ct.name AS ctype FROM "case" c JOIN employer e ON e.id=c.employer_id'
             " JOIN case_type ct ON ct.id=c.case_type_id WHERE c.candidate_id=? ORDER BY c.created_at DESC",
             (cid or 0,)).fetchall()
         return render_template("candidate.html", row=row, values=values, errors=errors, dup=dup,
+                               dup_confirm=dup_confirm,
                                fields=forms.CANDIDATE, countries=_countries(), cases=cases,
                                ocr=mrz.ocr_available(), attach_groups=dbm.WORKER_ATTACHMENTS,
                                files=_attachments("worker", cid) if cid else {}, **_worker_choices(),
@@ -1724,6 +1763,15 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         return render_template("cases.html", rows=get_db().execute(sql, args).fetchall(), q=q)
 
     CASE_LINKS = ("candidate_id", "employer_id", "position_id", "case_type_id")
+    # the numeric contract terms check_case rules on (the salary is a text the person types, checked on the form)
+    CASE_TERM_FIELDS = ("contract_months", "probation_months", "notice_months", "leave_days", "extra_leave_days")
+    # the terms a new case gets from its case type when the form still holds the generic ones (RECORDS-3)
+    TYPE_TERM_FIELDS = ("contract_months", "probation_months", "notice_months")
+
+    def _type_terms(ct) -> dict:
+        """The contract terms of a case type: case_defaults of its visa type, restricted to TYPE_TERM_FIELDS."""
+        terms = case_pipeline.case_defaults(case_pipeline.visa_type_for(ct))
+        return {k: terms[k] for k in TYPE_TERM_FIELDS}
 
     def _case_warnings(links, ct, data) -> list[str]:
         """What a person should look at after saving a case, without stopping the save: the worker's profile says
@@ -1834,8 +1882,19 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                             raise forms.FormError({"Вид случай": (
                                 f"Вид случай: случаят е на етап „{prog['status']}“, а във вида „{new_ct['name']}“ "
                                 "такъв етап няма. Видът не е сменен – отворете нов случай от този вид.")})
-                data.update(links)
                 msg = "Случаят е записан."
+                generic = {k: CASE_DEFAULTS[k] for k in TYPE_TERM_FIELDS}
+                if not row and not copy_id and {k: data.get(k) for k in TYPE_TERM_FIELDS} == generic:
+                    # the form was not changed from the generic 36/6/3, but the chosen case type has its own terms
+                    # (a „3 месеца“ case = 3-month contract, 1 month probation): the type decides, as on every
+                    # other path that opens a case (case_pipeline.case_defaults)
+                    typed = _type_terms(new_ct)
+                    if typed != generic:
+                        data.update(typed)
+                        msg += (f" Условията са според вида случай: договор {typed['contract_months']} мес., "
+                                f"изпитателен срок {typed['probation_months']} мес., предизвестие "
+                                f"{typed['notice_months']} мес.")
+                data.update(links)
                 warnings = _case_warnings(links, new_ct, data)
                 if row:
                     _update("case", case_id, data)
@@ -1867,6 +1926,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             employers=d.execute("SELECT id, name FROM employer ORDER BY name").fetchall(),
             positions=d.execute("SELECT id, employer_id, title, nkpd FROM position ORDER BY title").fetchall(),
             case_types=d.execute("SELECT * FROM case_type ORDER BY sort_order, name").fetchall(),
+            type_terms=_type_terms, generic_terms={k: CASE_DEFAULTS[k] for k in TYPE_TERM_FIELDS},
         )
 
     def _case_tpls(case_id):
@@ -2100,6 +2160,14 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         d = get_db()
         c = _one('SELECT c.*, ca.name_cyr FROM "case" c JOIN candidate ca ON ca.id=c.candidate_id WHERE c.id=?',
                  case_id)
+        # the contract terms are checked again here, with the rules of the case form (forms.check_case): a case
+        # saved before a rule existed (e.g. 6 months probation on a 3-month contract) must not print an unlawful
+        # contract. Nothing is generated until the case is corrected.
+        term_errors = forms.check_case({k: c[k] for k in CASE_TERM_FIELDS})
+        if term_errors:
+            return None, [f"Случай № {case_id} ({c['name_cyr'] or ''}): документите не са генерирани – "
+                          + "; ".join(term_errors.values()) + ". Поправете условията с „Редактирай случая“ "
+                          "и генерирайте отново."], []
         tpls = _templates_for_case_type(c["case_type_id"], _case_iso3(case_id), stage=stage)
         if not tpls:
             if stage == "interview":
@@ -2405,6 +2473,9 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
     def import_page():
         from . import importer
         summary = None
+        date_format = request.form.get("date_format", "") if request.method == "POST" else ""
+        if date_format not in importer.DATE_FORMATS:
+            date_format = ""
         if request.method == "POST":
             upload = request.files.get("file")
             if not upload or not upload.filename.lower().endswith(".csv"):
@@ -2415,12 +2486,12 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                     upload.save(p)
                     try:
                         records = importer.read_csv(p)
-                        stats = importer.import_records(get_db(), records)
+                        stats = importer.import_records(get_db(), records, date_format=date_format or None)
                         summary = f"Прочетени записи: {len(records)}\n" + stats.summary()
                     except (UnicodeDecodeError, Exception) as exc:  # bad encoding / not a CSV
                         get_db().rollback()
                         flash(f"Импортът не успя, нищо не е записано: {exc}", "error")
-        return render_template("import.html", summary=summary)
+        return render_template("import.html", summary=summary, date_format=date_format)
 
 
 def _iso_to_bg(iso):

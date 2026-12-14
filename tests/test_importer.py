@@ -111,8 +111,9 @@ def test_country_alias_case_insensitive(tmp_path):
 def test_latin_only_record_not_duplicated(tmp_path):
     rows = [["", "Example Person", "01.02.1990", "", "", "", "", "", "", "", "", ""]]
     conn = _db(tmp_path)
-    importer.import_records(conn, importer.read_csv(_csv(tmp_path, rows)))
-    importer.import_records(conn, importer.read_csv(_csv(tmp_path, rows)))
+    # 01.02.1990 alone does not show the order of the dates: it is given (battery 3, RECORDS-4)
+    importer.import_records(conn, importer.read_csv(_csv(tmp_path, rows)), date_format="dmy")
+    importer.import_records(conn, importer.read_csv(_csv(tmp_path, rows)), date_format="dmy")
     assert conn.execute("SELECT count(*) FROM candidate").fetchone()[0] == 1
 
 

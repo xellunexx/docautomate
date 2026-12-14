@@ -205,6 +205,47 @@ def _detect_day_first(values: list[str]) -> bool:
     return True  # Bulgarian default
 
 
+class AmbiguousDates(ValueError):
+    """No value of the batch shows whether its dates are day/month or month/day, and some could be read both
+    ways: the import stops before any write instead of guessing (battery 3, RECORDS-4)."""
+
+    def __init__(self, sample: str):
+        self.sample = sample
+        super().__init__(
+            "Датите в източника могат да се прочетат и като ден/месец, и като месец/ден (напр. "
+            f"„{sample}“), а нито една не показва реда. Нищо не е записано. Посочете реда на датите "
+            "(ден/месец/година или месец/ден/година) и пуснете импорта отново.")
+
+
+DATE_FORMATS = ("dmy", "mdy")
+# the d/m/y form importer.to_iso reads, trailing dot / time / text included, so no value it reads escapes the check
+_DATE_PARTS = re.compile(r"(\d{1,2})[/.](\d{1,2})[/.](\d{2,4})\.?(?:\s.*)?")
+
+
+def date_order(values: list[str], date_format: str | None = None) -> bool:
+    """True = day first. The one rule for every importer (this one and sm_import): an explicit date format
+    (dmy / mdy) wins; otherwise a value with a part > 12 decides; when none decides and some value could be read
+    both ways (e.g. 3/4/1990), AmbiguousDates is raised instead of guessing. Values that are all unambiguous
+    (5/5/2026) or not d/m/y at all (ISO, empty) read day first."""
+    if date_format:
+        if date_format not in DATE_FORMATS:
+            raise ValueError("Редът на датите е dmy (ден/месец/година) или mdy (месец/ден/година).")
+        return date_format == "dmy"
+    ambiguous = []
+    for v in values:
+        m = _DATE_PARTS.fullmatch(str(v or "").strip())
+        if not m:
+            continue
+        a, b = int(m.group(1)), int(m.group(2))
+        if a > 12 or b > 12:
+            return _detect_day_first(values)
+        if a != b:
+            ambiguous.append(str(v).strip())
+    if ambiguous:
+        raise AmbiguousDates(ambiguous[0])
+    return True
+
+
 def to_iso(value, day_first: bool = True) -> str | None:
     if not value:
         return None
@@ -372,9 +413,12 @@ def _history(conn, action, entity, entity_id, label, field="", new=""):
 
 
 def import_records(conn: sqlite3.Connection, records: list[dict], day_first: bool | None = None,
-                   mapping: dict | None = None, dry_run: bool = False, cases: bool = True) -> ImportStats:
-    """cases=False: fill the profile and Справки only; a case is made later, when documents are generated."""
-    from . import auth
+                   mapping: dict | None = None, dry_run: bool = False, cases: bool = True,
+                   date_format: str | None = None) -> ImportStats:
+    """cases=False: fill the profile and Справки only; a case is made later, when documents are generated.
+    date_format (dmy / mdy) or day_first fixes the order of the dates; without them date_order decides and
+    refuses a batch it cannot decide (AmbiguousDates, before any write)."""
+    from . import auth, case_pipeline
     from .db import VISA_TYPES, find_country
     from .schedule import ALL_STATUSES
 
@@ -384,8 +428,9 @@ def import_records(conn: sqlite3.Connection, records: list[dict], day_first: boo
     records = [r for r, _ in canon]
     extras = [x for _, x in canon]
     if day_first is None:
-        day_first = _detect_day_first([_text(r.get(F_DOB)) for r in records] +
-                                      [_text(r.get(c)) for r in records for c in SCHEDULE_DATES])
+        day_first = date_order([_text(r.get(F_DOB)) for r in records] +
+                               [_text(r.get(c)) for r in records for c in SCHEDULE_DATES] +
+                               [_text(r.get(F_REGDATE)) for r in records], date_format)
     emp_names = {_text(r.get(F_EMPLOYER)) for r in records} - {""}
     emp_ids, suggestions = _resolve_employers(conn, emp_names, mapping or {})
     decided = (mapping or {}).get("employers", {})   # the operator's explicit choices are kept as they are
@@ -528,12 +573,17 @@ def import_records(conn: sqlite3.Connection, records: list[dict], day_first: boo
                                (cid, emp_id, ctype)).fetchone()
         if dup:
             continue
+        # the contract terms every other path starts a case with: per the case type's visa (a „3 месеца“ case is
+        # a 3-month contract with 1 month probation, not 36/6) – case_pipeline.case_defaults
+        ct_row = conn.execute("SELECT * FROM case_type WHERE id=?", (ctype,)).fetchone() if ctype else None
+        terms = case_pipeline.case_defaults(case_pipeline.visa_type_for(ct_row))
         conn.execute(
             'INSERT INTO "case" (candidate_id, employer_id, position_id, case_type_id, status, reg_no, reg_date,'
             ' contract_months, probation_months, leave_days, extra_leave_days, notice_months, working_time, airtable_id)'
             " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (cid, emp_id, pos_id, ctype, status, _text(rec.get(F_REGNO)),
-             to_iso(_text(rec.get(F_REGDATE)), day_first), 36, 6, 20, 0, 3,
+             to_iso(_text(rec.get(F_REGDATE)), day_first), terms["contract_months"], terms["probation_months"],
+             terms["leave_days"], terms["extra_leave_days"], terms["notice_months"],
              "пълно работно време", rec_id),
         )
         stats.cases_new += 1
@@ -558,6 +608,9 @@ def main(argv=None) -> int:
     p.add_argument("--dry-run", action="store_true", help="проба: показва какво ще стане, без да записва")
     p.add_argument("--profile-only", action="store_true",
                    help="без стари „случаи“: само профил и Справки (случай се прави при генериране)")
+    p.add_argument("--date-format", choices=DATE_FORMATS, default=None,
+                   help="редът на датите в CSV: dmy (ден/месец/година) или mdy (месец/ден/година); без него "
+                        "се познава от данните, а ако не може – импортът спира")
     p.add_argument("--map", type=Path, default=None,
                    help='JSON: {"employers": {"Име от Airtable": <id на работодател> или "new"}}')
     args = p.parse_args(argv)
@@ -578,7 +631,10 @@ def main(argv=None) -> int:
     mapping = json.loads(args.map.read_text(encoding="utf-8")) if args.map else None
     try:
         stats = import_records(conn, records, mapping=mapping, dry_run=args.dry_run,
-                               cases=not args.profile_only)
+                               cases=not args.profile_only, date_format=args.date_format)
+    except AmbiguousDates as exc:
+        print(f"{exc} (--date-format dmy или --date-format mdy)", file=sys.stderr)
+        return 4
     except ImportNeedsMapping as exc:
         print(exc, file=sys.stderr)
         example = {"employers": {k: v[0][0] for k, v in exc.suggestions.items()}}

@@ -71,7 +71,7 @@
         <label for="f-ctype">Вид случай <span class="req">*</span></label>
         <select id="f-ctype" name="case_type_id" required data-help="ctype" title="Определя кои бланки се генерират. Задължително">
           {% if not values.case_type_id %}<option value="">— изберете —</option>{% endif %}
-          {% for t in case_types %}<option value="{{ t.id }}" {{ 'selected' if values.case_type_id|string == t.id|string }}>{{ t.name }}</option>{% endfor %}
+          {% for t in case_types %}<option value="{{ t.id }}" {{ 'selected' if values.case_type_id|string == t.id|string }}{% if not row and not copy_id %} data-terms="{{ type_terms(t)|tojson|forceescape }}"{% endif %}>{{ t.name }}</option>{% endfor %}
         </select>
         {% if errors.get('Вид случай') %}<p class="err">{{ errors['Вид случай'] }}</p>{% else %}<p class="help">Определя кои бланки се генерират (кои бланки има всеки вид – в меню Бланки).</p>{% endif %}
       </div>
@@ -99,6 +99,24 @@
   // the lists hold only what applies (filterOptions, static/selectfilter.js): Safari ignores <option hidden>
   function filter() { filterOptions(pos, function (o) { return o.dataset.employer === emp.value; }); }
   if (emp && pos) { emp.addEventListener('change', filter); filter(); }
+  // a new case: choosing the case type fills the contract term, probation and notice of that type (a „3 месеца“
+  // case = 3 months, 1 month probation), but only where the field still holds the value filled in automatically
+  const ctype = document.getElementById('f-ctype');
+  if (ctype) {
+    const keys = ['contract_months', 'probation_months', 'notice_months'];
+    // the values on the page as it opened were filled in automatically (after a refused save: only the generic ones)
+    const auto = {{ generic_terms|tojson }};
+    {% if not errors %}keys.forEach(function (k) { const el = document.getElementById('f-' + k); if (el) auto[k] = el.value; });{% endif %}
+    ctype.addEventListener('change', function () {
+      const o = ctype.options[ctype.selectedIndex];
+      if (!o || !o.dataset.terms) return;
+      const terms = JSON.parse(o.dataset.terms);
+      keys.forEach(function (k) {
+        const el = document.getElementById('f-' + k);
+        if (el && auto[k] !== null && String(el.value) === String(auto[k])) { el.value = terms[k]; auto[k] = terms[k]; }
+      });
+    });
+  }
   // quick search in the candidate list
   const search = document.getElementById('cand-search'), sel = document.getElementById('f-candidate');
   if (search && sel) search.addEventListener('input', () => {

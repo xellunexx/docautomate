@@ -102,7 +102,8 @@ class EmployerSpec:
         egn = re.sub(r"\s+", "", self.rep_egn.strip())
         if re.fullmatch(r"\d{10}", egn):
             if not egn_valid(egn):
-                out.append("Работодател: ЕГН на управителя не е валидно (дата или контролна цифра)")
+                if not lnch_valid(egn):   # a foreign manager's ЛНЧ is a valid number too (no date, no gender)
+                    out.append("Работодател: ЕГН/ЛНЧ на управителя не е валидно (дата или контролна цифра)")
             elif self.rep_gender and egn_gender(egn) != self.rep_gender:
                 out.append("Работодател: полът на управителя не съвпада с ЕГН")
         return out
@@ -154,6 +155,15 @@ def egn_valid(egn: str) -> bool:
         return False
     r = sum(int(d) * w for d, w in zip(egn, (2, 4, 8, 5, 10, 9, 7, 3, 6))) % 11
     return (0 if r == 10 else r) == int(egn[9])
+
+
+def lnch_valid(lnch: str) -> bool:
+    """ЛНЧ (личен номер на чужденец): 10 digits, check digit with weights 21,19,17,13,11,9,7,3,1 (mod 10, 10 -> 0).
+    It codes no birth date or gender."""
+    if not re.fullmatch(r"\d{10}", lnch or ""):
+        return False
+    r = sum(int(d) * w for d, w in zip(lnch, (21, 19, 17, 13, 11, 9, 7, 3, 1))) % 10
+    return (0 if r == 10 else r) == int(lnch[9])
 
 
 def egn_gender(egn: str) -> str:
@@ -336,34 +346,18 @@ def _find_matching_candidates(conn: sqlite3.Connection, passport_norm: str,
     return []
 
 
-# the d/m/y form importer.to_iso reads, trailing dot / time / text included, so no value it reads escapes the check
-_DATE_PARTS = re.compile(r"(\d{1,2})[/.](\d{1,2})[/.](\d{2,4})\.?(?:\s.*)?")
-
-
 def date_order(values: list[str], date_format: str | None = None) -> bool:
-    """True = day first. An explicit --date-format (dmy / mdy) wins. Otherwise a value with a part > 12 decides;
-    when none decides and some value could be read both ways (e.g. 3/4/1990), the batch is refused instead of
-    guessed."""
-    if date_format:
-        if date_format not in ("dmy", "mdy"):
-            raise BatchImportError("--date-format е dmy (ден/месец/година) или mdy (месец/ден/година).")
-        return date_format == "dmy"
-    ambiguous = []
-    for v in values:
-        m = _DATE_PARTS.fullmatch(str(v or "").strip())
-        if not m:
-            continue
-        a, b = int(m.group(1)), int(m.group(2))
-        if a > 12 or b > 12:
-            return importer._detect_day_first(values)
-        if a != b:
-            ambiguous.append(v.strip())
-    if ambiguous:
+    """True = day first: the shared rule importer.date_order (an explicit --date-format wins; a value with a part
+    > 12 decides; a batch none decides is refused instead of guessed), with this CLI's wording."""
+    try:
+        return importer.date_order(values, date_format)
+    except importer.AmbiguousDates as exc:
         raise BatchImportError(
             "Датите в източника могат да се прочетат и като ден/месец, и като месец/ден (напр. "
-            f"„{ambiguous[0]}“), а нито една не показва реда. Нищо не е записано. Пуснете отново с "
-            "--date-format dmy или --date-format mdy според експорта.")
-    return True
+            f"„{exc.sample}“), а нито една не показва реда. Нищо не е записано. Пуснете отново с "
+            "--date-format dmy или --date-format mdy според експорта.") from None
+    except ValueError:
+        raise BatchImportError("--date-format е dmy (ден/месец/година) или mdy (месец/ден/година).") from None
 
 
 def _single_position(conn: sqlite3.Connection, employer_id: int, position_id: int | None, stats) -> int | None:
