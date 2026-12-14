@@ -20,6 +20,7 @@ lifting it needs a code change approved by the operator.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import queue
 import sqlite3
@@ -28,9 +29,16 @@ import time
 
 from . import importer
 
+log = logging.getLogger(__name__)
+
 AIRTABLE_WRITES_ALLOWED = False   # see module docstring: read-only until the operator lifts it in code
 PULL_INTERVAL = 300          # seconds between background pulls
 _PUSH_DELAY = 0.25           # stay well under the 5 req/s Airtable limit
+_QUEUE_WAIT = 5              # seconds the background loop waits for a push before looking at the pull clock
+_ERROR_BACKOFF = 30          # seconds the background loop rests after a failed round before the next one
+# One Airtable read at a time in this process: the background read and the manual button (or two presses)
+# would otherwise merge the same records side by side and report false errors.
+_pull_lock = threading.Lock()
 
 # Airtable field -> local candidate column for the simple two-way fields.
 TEXT_FIELDS = {
@@ -410,34 +418,73 @@ class _NullStats:
     employers_new = positions_new = 0
 
 
+def _rollback(conn):
+    try:
+        conn.rollback()
+    except Exception:  # noqa: BLE001 - nothing more can be undone; the caller reports the original error
+        pass
+
+
+def _log_error(conn, cid, aid, message) -> bool:
+    """An error line for the banner, committed at once. Best effort: the database itself may be what fails
+    (e.g. „database is locked“), and then the line goes to the service log instead of being lost silently."""
+    try:
+        _log(conn, "error", cid, aid, message=message)
+        conn.commit()
+        return True
+    except Exception as exc:  # noqa: BLE001
+        _rollback(conn)
+        log.error("Airtable sync: %s (not written to sync_log: %s)", message, exc)
+        return False
+
+
 def pull(conn, files=True) -> dict:
     """One full Airtable -> app merge. Returns small stats. files=True (the 5-minute background read) also
     copies the files added in Airtable since the last read: workers' attachment cells and the employers'
-    request files (airtable_files; read only, each file once)."""
+    request files (airtable_files; read only, each file once).
+    Only one read runs at a time in the process: when another is running this returns at once with
+    stats["busy"] = True and reads nothing."""
     stats = {"applied": 0, "conflicts": 0, "created": 0, "errors": 0}
+    if not _pull_lock.acquire(blocking=False):
+        stats["busy"] = True
+        return stats
+    try:
+        _pull(conn, files, stats)
+    finally:
+        _pull_lock.release()
+    return stats
+
+
+def _pull(conn, files, stats):
     try:
         load_employer_aliases(conn)
     except Exception as exc:  # noqa: BLE001 – a broken map file must not stop the read; logged
-        _log(conn, "error", None, None, message=f"import-map.json: {exc}")
+        _log_error(conn, None, None, f"import-map.json: {exc}")   # committed now: no record rollback loses it
     try:
         records = importer.fetch_airtable(_token(), importer.DEFAULT_BASE, importer.DEFAULT_TABLE)
     except Exception as exc:  # noqa: BLE001 – logged, banner shows it
-        _log(conn, "error", None, None, message=f"Airtable четене: {exc}")
-        conn.commit()
+        _log_error(conn, None, None, f"Airtable четене: {exc}")
         stats["errors"] += 1
-        return stats
+        return
     for rec in records:
+        one = dict.fromkeys(("applied", "conflicts", "created"), 0)
         try:
-            _pull_record(conn, rec, stats)
-            conn.commit()   # one record = one transaction: worker, lookups, extras and snapshot together
-        except Exception as exc:  # noqa: BLE001
-            conn.rollback()
-            _log(conn, "error", None, rec.get("_id"), message=f"pull запис: {exc}")
+            if conn.in_transaction:
+                conn.commit()
+            # one record = one write transaction, taken BEFORE the record is read: worker, lookups, extras and
+            # snapshot together, and a person's edit cannot land between the read and the write (it waits)
+            conn.execute("BEGIN IMMEDIATE")
+            _pull_record(conn, rec, one)
             conn.commit()
+        except Exception as exc:  # noqa: BLE001
+            _rollback(conn)
+            _log_error(conn, None, rec.get("_id"), f"pull запис: {exc}")
             stats["errors"] += 1
+            continue
+        for k, v in one.items():   # counted only once the record's work is committed
+            stats[k] += v
     if files:
         _pull_files(conn, records, stats)
-    return stats
 
 
 def _pull_files(conn, records, stats):
@@ -454,9 +501,8 @@ def _pull_files(conn, records, stats):
             _log(conn, "error", None, None, message=f"файл от Airtable: {e}")
         conn.commit()
     except Exception as exc:  # noqa: BLE001 – logged, the banner shows it
-        conn.rollback()
-        _log(conn, "error", None, None, message=f"файлове от Airtable: {exc}")
-        conn.commit()
+        _rollback(conn)
+        _log_error(conn, None, None, f"файлове от Airtable: {exc}")
         stats["errors"] += 1
 
 
@@ -537,32 +583,59 @@ def last_sync(conn):
 
 
 def _worker(app):
-    """Background loop: drain the push queue, then pull every PULL_INTERVAL seconds."""
-    from .db import connect
-    from pathlib import Path
-    last_pull = 0.0
+    """Background loop: drain the push queue, then pull every PULL_INTERVAL seconds. A failed round (e.g.
+    „database is locked“ while another writer holds the database) is logged and the loop goes on: the
+    thread must never die silently while the banner still says the sync is on."""
+    state = {"last_pull": 0.0}
     while True:
         try:
-            cid = _queue.get(timeout=5)
-        except queue.Empty:
-            cid = None
-        conn = connect(Path(app.config["DATABASE"]))
-        try:
-            batch = set()
-            while cid is not None:
-                batch.add(cid)
-                try:
-                    cid = _queue.get_nowait()
-                except queue.Empty:
-                    cid = None
-            for b in batch:
-                push_record(conn, b)
-                time.sleep(_PUSH_DELAY)
-            if time.time() - last_pull >= PULL_INTERVAL:
+            _worker_round(app, state)
+        except Exception as exc:  # noqa: BLE001 - the loop must outlive any single failure
+            log.exception("Airtable sync round failed; next try in %s s", _ERROR_BACKOFF)
+            _record_failure(app, exc)
+            time.sleep(_ERROR_BACKOFF)
+
+
+def _worker_round(app, state):
+    from .db import connect
+    from pathlib import Path
+    try:
+        cid = _queue.get(timeout=_QUEUE_WAIT)
+    except queue.Empty:
+        cid = None
+    conn = connect(Path(app.config["DATABASE"]))
+    try:
+        batch = set()
+        while cid is not None:
+            batch.add(cid)
+            try:
+                cid = _queue.get_nowait()
+            except queue.Empty:
+                cid = None
+        for b in batch:
+            push_record(conn, b)
+            time.sleep(_PUSH_DELAY)
+        if time.time() - state["last_pull"] >= PULL_INTERVAL:
+            try:
                 pull(conn)
-                last_pull = time.time()
-        finally:
-            conn.close()
+            finally:
+                state["last_pull"] = time.time()   # a failed read is retried at the next interval
+    finally:
+        conn.close()
+
+
+def _record_failure(app, exc):
+    """Write the failed round to sync_log with a fresh connection, so the banner can show it."""
+    from .db import connect
+    from pathlib import Path
+    try:
+        conn = connect(Path(app.config["DATABASE"]))
+    except Exception:  # noqa: BLE001 - already in the service log
+        return
+    try:
+        _log_error(conn, None, None, f"Фоновото четене от Airtable спря с грешка и ще опита отново: {exc}")
+    finally:
+        conn.close()
 
 
 def start(app):

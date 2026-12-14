@@ -258,6 +258,81 @@ def to_pdf(docx_files: list[Path], outdir: Path) -> dict[Path, Path]:
     return result
 
 
+SOFFICE_TIMEOUT = 300   # seconds for one LibreOffice run (all files of a set); then its whole process tree is killed
+
+
+def pdf_is_readable(pdf: Path) -> bool:
+    """A complete PDF: opens and has at least one page (pdfium when installed, else header and end marker)."""
+    try:
+        if pdf.stat().st_size == 0:
+            return False
+        with open(pdf, "rb") as fh:
+            if fh.read(5) != b"%PDF-":
+                return False
+            fh.seek(max(0, pdf.stat().st_size - 2048))
+            tail = fh.read()
+    except OSError:
+        return False
+    try:
+        import pypdfium2 as pdfium
+    except ImportError:          # optional dependency: the end-of-file marker is the best check left
+        return b"%%EOF" in tail
+    try:
+        with PDFIUM_LOCK:
+            doc = pdfium.PdfDocument(str(pdf))
+            try:
+                return len(doc) > 0
+            finally:
+                doc.close()
+    except Exception:  # noqa: BLE001 - pdfium could not open it: not a usable document
+        return False
+
+
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """Kill the converter and every process it started (soffice -> oosplash -> soffice.bin)."""
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=False)
+        else:
+            import signal
+            os.killpg(proc.pid, signal.SIGKILL)   # its own session: the group id is the launcher's pid
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.warning("could not kill the converter's process tree: %s", exc)
+    try:
+        proc.kill()
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        log.warning("converter process %s did not exit after kill", proc.pid)
+
+
+def _run_converter(cmd: list[str], timeout: float) -> tuple[int, str]:
+    """Run the converter in its own process group / session. Output goes to a file, not a pipe, so a
+    grandchild that keeps the handle cannot make this wait. On timeout the whole tree is killed and
+    RuntimeError is raised. Returns (exit code, the end of its error output)."""
+    kw: dict = {}
+    if os.name == "nt":
+        kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    else:
+        kw["start_new_session"] = True
+    with tempfile.TemporaryFile() as errf:
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=errf, stderr=errf, **kw)
+        try:
+            code = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _kill_tree(proc)
+            raise RuntimeError(f"LibreOffice не завърши за {timeout:g} s и беше спрян.") from None
+        except BaseException:
+            _kill_tree(proc)
+            raise
+        errf.seek(0)
+        err = errf.read()[-500:].decode("utf-8", "replace")
+    return code, err
+
+
 def _convert(docx_files: list[Path], outdir: Path) -> dict[Path, Path]:
     """Convert .docx files to PDF. Returns {docx: pdf} for every file that converted (may be partial;
     the caller reports the missing ones). Raises PdfConverterMissing, or RuntimeError if nothing converted."""
@@ -265,16 +340,31 @@ def _convert(docx_files: list[Path], outdir: Path) -> dict[Path, Path]:
     soffice = find_soffice()
     result: dict[Path, Path] = {}
     if soffice:
-        with tempfile.TemporaryDirectory() as profile:
+        # LibreOffice writes into a scratch folder; a PDF reaches outdir only after it opens as a whole PDF,
+        # so a file left half-written by a crashed or killed converter is never taken for a document
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile, \
+                tempfile.TemporaryDirectory(dir=outdir, prefix=".convert-", ignore_cleanup_errors=True) as scratch:
             cmd = [soffice, f"-env:UserInstallation={Path(profile).as_uri()}", "--headless",
-                   "--convert-to", "pdf", "--outdir", str(outdir), *map(str, docx_files)]
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
-        for f in docx_files:
-            pdf = outdir / (f.stem + ".pdf")
-            if pdf.exists():
+                   "--convert-to", "pdf", "--outdir", scratch, *map(str, docx_files)]
+            code, err = _run_converter(cmd, SOFFICE_TIMEOUT)
+            bad = []
+            for f in docx_files:
+                made = Path(scratch) / (f.stem + ".pdf")
+                if not made.exists():
+                    continue
+                if not pdf_is_readable(made):
+                    bad.append(made.name)
+                    continue
+                pdf = outdir / made.name
+                os.replace(made, pdf)
                 result[f] = pdf
+        if code != 0:
+            log.warning("LibreOffice exited with code %s (%d of %d PDF converted): %s",
+                        code, len(result), len(docx_files), err)
+        if bad:
+            log.warning("LibreOffice left unreadable PDFs (discarded): %s", ", ".join(bad))
         if not result:
-            raise RuntimeError(f"LibreOffice не създаде нито един PDF. {proc.stderr[-500:]}")
+            raise RuntimeError(f"LibreOffice не създаде нито един PDF (код {code}). {err}")
         return result
     if __import__("os").environ.get("DOCAUTOMATE_NO_PDF_COM") != "1" and _word_available():
         import pythoncom

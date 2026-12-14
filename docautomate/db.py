@@ -519,6 +519,14 @@ def _visa_type_for(case_type_name: str, residence_period: str, is_extension: int
     return ""
 
 
+# Added columns whose first appearance runs a one-time data backfill in _migrate (see the blocks at its end).
+_BACKFILLED = {("candidate", "status_changed_at"), ("candidate", "employer_id")}
+
+
+def _pending_mark(table: str, column: str) -> str:
+    return f"backfill pending:{table}.{column}"
+
+
 def _migrate(conn: sqlite3.Connection) -> None:
     """Bring databases created by older versions up to the current schema."""
     cols = {r[1] for r in conn.execute("PRAGMA table_info(doc_template)")}
@@ -530,13 +538,24 @@ def _migrate(conn: sqlite3.Connection) -> None:
     conn.executescript(STAGE1_SCHEMA)
     conn.executescript(STAGE2_SCHEMA)
     conn.executescript(A2_SCHEMA)
-    added = set()
     for table, columns in _ADDED_COLUMNS.items():
         have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
         for name, decl in columns:
             if name not in have:
+                if (table, name) not in _BACKFILLED:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+                    continue
+                # The new column is committed at once, but the one-time backfill it gates runs further down and
+                # is committed only at the end of init_db. A "backfill pending" mark is committed together with
+                # the column, so a start that fails in between runs the backfill on the next start.
+                if conn.in_transaction:
+                    conn.commit()
+                conn.execute("BEGIN")
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
-                added.add((table, name))
+                conn.execute("INSERT OR IGNORE INTO applied_step (name) VALUES (?)", (_pending_mark(table, name),))
+                conn.commit()
+    added = {tc for tc in _BACKFILLED
+             if conn.execute("SELECT 1 FROM applied_step WHERE name=?", (_pending_mark(*tc),)).fetchone()}
     # records merged before linked_at existed: the moment they were linked (the "new worker" / "linked" line
     # of the sync log), else the first read ever (every older record was merged in it)
     conn.execute(
@@ -572,6 +591,7 @@ END;
         conn.execute(f"UPDATE candidate SET status='Нов' WHERE status NOT IN ({marks})", ALL_STATUSES)
         conn.execute("UPDATE candidate SET status_changed_at=CASE WHEN status='Нов' THEN created_at"
                      " ELSE updated_at END")
+        conn.execute("DELETE FROM applied_step WHERE name=?", (_pending_mark("candidate", "status_changed_at"),))
 
     if ("candidate", "employer_id") in added:
         # Before, employer, position and case type lived only on the case. Copy them from each
@@ -591,6 +611,7 @@ END;
         conn.execute(
             "UPDATE candidate SET workplace_address=coalesce((SELECT trim(p.workplace) FROM position p"
             " WHERE p.id=candidate.position_id), '') WHERE position_id IS NOT NULL AND workplace_address=''")
+        conn.execute("DELETE FROM applied_step WHERE name=?", (_pending_mark("candidate", "employer_id"),))
 
 
 # Default consulting-agency contact details (Заявление: contact phone and email).
