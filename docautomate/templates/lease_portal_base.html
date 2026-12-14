@@ -8,6 +8,7 @@
 <title>{% block title %}{{ P.brand if P else brand }}{% endblock %} · {{ P.brand if P else brand }}</title>
 <link rel="stylesheet" href="{{ url_for('lease_portal.asset', name='style.css') }}">
 <link rel="stylesheet" href="{{ url_for('lease_portal.asset', name='lease.css') }}">
+{% block head %}{% endblock %}
 </head>
 <body class="lease-portal">
 {% set the_brand = P.brand if P else brand %}
@@ -38,5 +39,6 @@
 </main>
 <script id="help-data" type="application/json">{{ dict(help_data, layout=portal_help_layout, hint=(P.verified if P else false))|tojson }}</script>
 <script src="{{ url_for('lease_portal.asset', name='help.js') }}"></script>
+{% block scripts %}{% endblock %}
 </body>
 </html>

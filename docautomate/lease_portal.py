@@ -30,7 +30,7 @@ bp = Blueprint("lease_portal", __name__, url_prefix=LEASE_PREFIX)
 COOKIE = LEASE_COOKIE          # the main instance passes only this cookie through (portal.py)
 COOKIE_PATH = LEASE_PREFIX     # the browser sends it only to portal pages: staff pages never even see it
 STATIC = Path(__file__).resolve().parent / "static"
-STATIC_FILES = {"style.css", "lease.css", "help.js"}
+STATIC_FILES = {"style.css", "lease.css", "help.js", "lease-runway.css", "lease-runway.js"}
 OPEN_ENDPOINTS = {"lease_portal.enter", "lease_portal.asset"}
 UNVERIFIED_OK = {"lease_portal.code", "lease_portal.code_send", "lease_portal.logout"}
 CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; "
@@ -423,32 +423,100 @@ def home():
         f_by = lease_status.d(request.args.get("by", "")) if request.args.get("by") else None
     except ValueError:
         f_by = None
-    shown = []
-    for c in cards:
-        if q and q not in c["name"].lower() and q not in c["profession"].lower():
-            continue
-        if f_prof and c["profession"] != f_prof:
-            continue
-        if f_status == "soon" and not c["soon"]:
-            continue
-        if f_status == "working" and c["status_key"] not in ("working", "planned"):
-            continue
-        if f_status and f_status not in ("soon", "working") and c["status_key"] != f_status:
-            continue
-        if f_by and (not c["reservable"] or c["free_from"] is None or c["free_from"] > f_by):
-            continue
-        if f_rated and not (c["rating"] and c["rating"] >= 4):
-            continue
-        shown.append(c)
+    shown = [c for c in cards if _matches(c, q, f_prof, f_status, f_by, f_rated)]
     order = {"free": 0, "preparing": 1, "planned": 2, "working": 3, "reserved": 4}
     shown.sort(key=lambda c: (order.get(c["status_key"], 9), c["free_from"] or date.max, c["name"]))
+    for c in shown:
+        c["reserve_label"], c["avail"] = _reserve_label(c), _availability(c)
+    # the runway's time scale (view a): each stop is the `by` filter, counted with the other filters as they are
+    stops = [dict(key=k, label=label, by=by, count=sum(1 for c in cards if _matches(c, q, f_prof, f_status, by, f_rated)))
+             for k, label, by in _when_stops(today)]
+    stop_on = next((s["key"] for s in stops if s["by"] == f_by), None)
+    filtered = bool(q or f_prof or f_status or f_by or f_rated)
+    hold_days = lease_db.int_setting(db, "hold_working_days")
+    runway = None
+    if view == "a":
+        prices = {p: _price(db, p) for p in {c["profession"] for c in shown if c["profession"]}}
+        runway = {"cards": [_runway_card(c) for c in shown], "partial": filtered, "total": len(cards),
+                  "preview": bool(g.portal["is_preview"]), "hold_days": hold_days,
+                  "prices": {p: lease_db.fmt_eur(v) for p, v in prices.items() if v is not None},
+                  "stops": [{"key": s["key"], "by": s["by"].isoformat() if s["by"] else ""} for s in stops]}
     return render_template(
         "lease_portal_workers.html", cards=shown, counts=counts, professions=professions, view=view, q=q,
         f_status=f_status, f_prof=f_prof, f_by=f_by, f_rated=f_rated, soon_days=soon_days, today=today,
         status_filters=[(k, v.format(n=lease_ops.count_phrase(soon_days, "ден", "дни")))
-                        for k, v in STATUS_FILTERS], total=len(cards),
-        hold_days=lease_db.int_setting(db, "hold_working_days"), durations=lease_reserve.DURATIONS,
+                        for k, v in STATUS_FILTERS], total=len(cards), stops=stops, stop_on=stop_on,
+        filtered=filtered, runway=runway,
+        hold_days=hold_days, durations=lease_reserve.DURATIONS,
         duration_label=lease_reserve.duration_label, active="workers", start=today + timedelta(days=1))
+
+
+def _matches(c, q, f_prof, f_status, f_by, f_rated) -> bool:
+    """The catalogue filter. lease-runway.js repeats it rule for rule to filter without a reload."""
+    if q and q not in c["name"].lower() and q not in c["profession"].lower():
+        return False
+    if f_prof and c["profession"] != f_prof:
+        return False
+    if f_status == "soon" and not c["soon"]:
+        return False
+    if f_status == "working" and c["status_key"] not in ("working", "planned"):
+        return False
+    if f_status and f_status not in ("soon", "working") and c["status_key"] != f_status:
+        return False
+    if f_by and (not c["reservable"] or c["free_from"] is None or c["free_from"] > f_by):
+        return False
+    if f_rated and not (c["rating"] and c["rating"] >= 4):
+        return False
+    return True
+
+
+def _when_stops(today: date) -> list:
+    """„Кога ви трябва работник?“: now, within 7 days, by the end of this month, any time (no `by`)."""
+    month_end = (today.replace(day=28) + timedelta(days=4))
+    month_end -= timedelta(days=month_end.day)
+    return [("now", "Сега", today), ("week", "До 7 дни", today + timedelta(days=7)),
+            ("month", "Този месец", month_end), ("later", "По-късно", None)]
+
+
+def _reserve_label(c) -> str:
+    """The card's reserve button text (both views)."""
+    if not c["reservable"]:
+        return "Зает"
+    if c["preliminary"]:
+        return "Предварителна резервация"
+    if c["status_key"] == "working" and c["free_from"]:
+        return f"Резервирай от {c['free_from']:%d.%m}"
+    return "Резервирай"
+
+
+def _availability(c) -> str:
+    """One short, gender-neutral line under the status: when the worker can start."""
+    if c["status_key"] == "preparing":
+        return f"Пристига ~{c['arrival']:%d.%m}" if c["arrival"] else "Подготвя документите"
+    if not c["reservable"] or c["free_from"] is None:
+        return "Не може да се резервира сега"
+    if c["status_key"] in ("free", "planned"):
+        return "Може да започне веднага"
+    return f"Може да започне от {c['free_from']:%d.%m}"
+
+
+RUNWAY_PREVIOUS = ("who", "position", "period", "stars", "comment", "hours")
+
+
+def _runway_card(c) -> dict:
+    """What the runway's script may read about a shown card: an allow-list (never the assignment id or the rater)."""
+    return {
+        "id": c["id"], "name": c["name"], "initials": c["initials"], "born": c["born"],
+        "profession": c["profession"], "country": c["country"], "status_key": c["status_key"],
+        "status_label": c["status_label"], "reservable": bool(c["reservable"]), "preliminary": bool(c["preliminary"]),
+        "free_from": c["free_from"].isoformat() if c["free_from"] else "", "soon": bool(c["soon"]),
+        "rating": round(c["rating"], 2) if c["rating"] else None, "employers_rated": c["employers_rated"],
+        "docs_valid_to": c["docs_valid_to"], "experience": c["experience"], "languages": c["languages"],
+        "in_bg_since": c["in_bg_since"], "arrival": c["arrival"].strftime("%d.%m.%Y") if c["arrival"] else "",
+        "reserve_label": c["reserve_label"], "avail": c["avail"],
+        "photo": url_for(".photo", cid=c["id"]) if c["photo"] else "", "url": url_for(".worker", cid=c["id"]),
+        "previous": [{k: h.get(k) for k in RUNWAY_PREVIOUS} for h in c["previous"]],
+    }
 
 
 @bp.get("/rabotnik/<int:cid>")

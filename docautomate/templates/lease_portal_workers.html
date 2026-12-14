@@ -1,17 +1,141 @@
 {% extends 'lease_portal_base.html' %}
 {% block title %}Работници{% endblock %}
+{% block head %}{% if view == 'a' %}<link rel="stylesheet" href="{{ url_for('lease_portal.asset', name='lease-runway.css') }}">{% endif %}{% endblock %}
 {% macro stars(v) %}{% if v %}★ {{ '%.1f'|format(v)|replace('.', ',') }}{% else %}★ –{% endif %}{% endmacro %}
 {% macro chip(c) %}<span class="lp-chip st-{{ c.status_key }}">{{ c.status_label }}</span>{% endmacro %}
+{% macro rating_num(v) %}{{ '%.1f'|format(v)|replace('.', ',') }}{% endmacro %}
+{% macro icon(name) %}{% if name == 'prev' %}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg>{% elif name == 'next' %}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 5.5 16 12l-6.5 6.5"/></svg>{% elif name == 'plus' %}<svg class="i-plus" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg><svg class="i-chk" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>{% elif name == 'x' %}<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>{% elif name == 'search' %}<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg>{% endif %}{% endmacro %}
 {% block body %}
+{% set lead %}{% if P.preview %}Разгледайте работниците: какво работят, кога са свободни и как са ги оценили работодателите в България.{% else %}Изберете работник и го резервирайте. Резервацията държи работника за вас {{ hold_days }} {{ hold_days|count_word('работен ден','работни дни') }}, докато {{ P.brand }} я потвърди.{% endif %}{% endset %}
+{% if view == 'a' %}
+<div class="lp-rw" data-rw>
+  <div class="lp-rw-top">
+    <div class="lp-rw-title">
+      <h1>{{ 'Работниците, които предлагаме' if P.preview else 'Свободни работници за вас' }}</h1>
+      <p class="lp-lead">{{ lead }}</p>
+    </div>
+    <div class="lp-counters">
+      <div class="lp-counter"><strong>{{ counts.free }}</strong><span>свободни сега</span></div>
+      <div class="lp-counter"><strong>{{ counts.soon }}</strong><span>свободни до {{ soon_days }} {{ soon_days|count_word('ден','дни') }}</span></div>
+    </div>
+    <div class="lp-views" role="group" aria-label="Изглед">
+      <a href="{{ url_for('lease_portal.home', view='a', q=q or None, status=f_status or None, prof=f_prof or None) }}" class="btn small primary" data-help="view-a" title="Работниците един по един, на подиум">Карти</a>
+      <a href="{{ url_for('lease_portal.home', view='b', q=q or None, status=f_status or None, prof=f_prof or None) }}" class="btn small" data-help="view-b" title="Компактна таблица; може да отметнете няколко работника и да ги резервирате наведнъж">Таблица</a>
+    </div>
+  </div>
+
+  <form method="get" action="{{ url_for('lease_portal.home') }}" class="lp-rw-ctl" data-rw-filters role="search">
+    <input type="hidden" name="view" value="a">
+    <input type="hidden" name="prof" value="{{ f_prof }}" data-rw-prof-input>
+    <p class="lp-rw-eye">Кога ви трябва работник?</p>
+    {% set stop_i = (stops|map(attribute='key')|list).index(stop_on) if stop_on else 3 %}
+    <nav class="lp-rw-scale{{ ' is-custom' if not stop_on }}" aria-label="Кога ви трябва работник" data-rw-scale style="--i:{{ stop_i }}">
+      <span class="lp-rw-axis" aria-hidden="true"><i></i></span><span class="lp-rw-mk" aria-hidden="true"></span>
+      {% for s in stops %}<a class="lp-rw-stop" href="{{ url_for('lease_portal.home', q=q or None, status=f_status or None, prof=f_prof or None, rated=('4' if f_rated else None), by=(s.by.isoformat() if s.by else None)) }}" data-rw-stop="{{ s.key }}" data-by="{{ s.by.isoformat() if s.by else '' }}" aria-current="{{ 'true' if stop_on == s.key else 'false' }}" data-help="f-when" title="{{ 'Всички работници, без ограничение по дата' if not s.by else 'Работниците, които могат да започнат до ' ~ s.by.strftime('%d.%m.%Y') }}"><span class="lab">{{ s.label }}</span><span class="tk" aria-hidden="true"></span><span class="cnt" data-rw-stop-count>{{ s.count }}</span></a>{% endfor %}
+    </nav>
+    <label class="lp-rw-date"><span>Да започне до</span><input type="date" name="by" value="{{ f_by.isoformat() if f_by else '' }}" data-rw-by data-help="f-by" title="Работниците, които могат да започнат до тази дата"></label>
+    <div class="lp-rw-row">
+      <label class="lp-rw-search">{{ icon('search') }}<span class="lp-rw-vh">Търсене</span><input type="search" name="q" value="{{ q }}" placeholder="Име или професия" autocomplete="off" data-rw-q data-help="f-search" title="Търси по име или професия"></label>
+      <label class="lp-rw-status"><span class="lp-rw-vh">Статус</span><select name="status" data-rw-status data-help="f-status" title="Само работниците с този статус">
+        {% for k, v in status_filters %}<option value="{{ k }}" {{ 'selected' if f_status == k }}>{{ v }}</option>{% endfor %}</select></label>
+      <label class="lp-rw-rated"><input type="checkbox" name="rated" value="4" {{ 'checked' if f_rated }} data-rw-rated data-help="f-rated" title="Само работници със средна оценка 4 или повече"> само с оценка 4+</label>
+      {% if professions %}<div class="lp-rw-profs" role="group" aria-label="Професия">
+        <a href="{{ url_for('lease_portal.home', q=q or None, status=f_status or None, by=(f_by.isoformat() if f_by else None), rated=('4' if f_rated else None)) }}" data-rw-prof="" aria-current="{{ 'true' if not f_prof else 'false' }}" data-help="f-prof" title="Всички професии">Всички</a>
+        {% for p in professions %}<a href="{{ url_for('lease_portal.home', q=q or None, status=f_status or None, prof=p, by=(f_by.isoformat() if f_by else None), rated=('4' if f_rated else None)) }}" data-rw-prof="{{ p }}" aria-current="{{ 'true' if f_prof == p else 'false' }}" data-help="f-prof" title="Само {{ p }}">{{ p }}</a>{% endfor %}
+      </div>{% endif %}
+      <button class="btn small lp-rw-apply" data-help="f-apply" title="Прилага търсенето и филтрите">Покажи</button>
+      <p class="lp-rw-count" aria-live="polite">Показани <b data-rw-shown>{{ cards|length }}</b> от {{ total }}</p>
+    </div>
+  </form>
+
+  <section class="lp-rw-stage{{ ' is-empty' if not cards }}" data-rw-stage aria-label="Работници">
+    <div class="lp-rw-echo" aria-hidden="true" data-rw-echo>{{ cards[0].name if cards else '' }}</div>
+    <button type="button" class="lp-rw-nav" data-rw-nav="prev" data-help="rw-prev" title="Предишен работник" aria-label="Предишен работник">{{ icon('prev') }}</button>
+    <div class="lp-rw-track" data-rw-track tabindex="0" role="region" aria-roledescription="лента" aria-label="Работниците един до друг; стрелките наляво и надясно ги сменят">
+      {% for c in cards %}
+      <article class="lp-worker lp-rw-cell{{ ' is-active' if loop.first }}{{ ' free' if c.status_key == 'free' }}{{ ' off' if not c.reservable }}" data-rw-cell data-id="{{ c.id }}">
+        <div class="lp-rw-face">
+          <div class="lp-rw-headrow">
+            {% if c.photo %}<img class="lp-rw-mono" src="{{ url_for('lease_portal.photo', cid=c.id) }}" alt="">{% else %}<span class="lp-rw-mono" aria-hidden="true">{{ c.initials }}</span>{% endif %}
+            <div class="lp-rw-meta">
+              <span class="lp-rw-geo">{{ c.country }}{% if c.born %}{{ ' · ' if c.country }}{{ c.born }}{% endif %}</span>
+              <span class="lp-rw-rate">{% if c.rating %}<b>{{ rating_num(c.rating) }}</b><span>от {{ c.employers_rated }} работодател{{ 'и' if c.employers_rated != 1 }}</span>{% else %}<span>още без оценка</span>{% endif %}</span>
+            </div>
+          </div>
+          <h2 class="lp-rw-nm">{{ c.name }}</h2>
+          <p class="lp-rw-pf">{{ c.profession or '—' }}</p>
+          <p class="lp-rw-av"><span class="lp-rw-dot" aria-hidden="true"></span><span>{{ c.status_label }}</span></p>
+          <p class="lp-rw-sl">{{ c.avail }}</p>
+          <div class="lp-rw-extra"><div class="lp-rw-extra-in">
+            <ul class="lp-rw-prev" aria-label="Работил в България">
+              {% for h in c.previous[:3] %}<li><span class="w">{{ h.who }}</span><span class="p">{{ h.period }}</span><span class="s">{{ (h.stars ~ '/5') if h.stars else '—' }}</span></li>
+              {% else %}<li class="first">Първо назначение в България</li>{% endfor %}
+            </ul>
+            {% if not P.preview %}{% if c.reservable %}<a class="btn primary lp-rw-cta" href="{{ url_for('lease_portal.worker', cid=c.id) }}#reserve" data-rw-reserve data-help="w-reserve" title="Отваря формуляра за резервация на този работник">{{ c.reserve_label }}</a>
+            {% else %}<span class="lp-rw-cta off" aria-disabled="true">Зает</span>{% endif %}{% endif %}
+          </div></div>
+          <div class="lp-rw-acts">
+            <a class="btn lp-rw-peek" href="{{ url_for('lease_portal.worker', cid=c.id) }}" data-rw-peek data-help="w-profile" title="{{ 'Профилът: опит, езици и оценки' if P.preview else 'Досието: опит, езици, оценки и резервация' }}">Профил</a>
+            {% if c.reservable and not P.preview %}<button type="button" class="btn lp-rw-team" data-rw-team aria-pressed="false" data-help="w-team" title="Добавя работника в избрания екип; екипът се резервира наведнъж" hidden>{{ icon('plus') }}<span class="tl">Добави в екипа</span></button>{% endif %}
+          </div>
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+    <button type="button" class="lp-rw-nav" data-rw-nav="next" data-help="rw-next" title="Следващ работник" aria-label="Следващ работник">{{ icon('next') }}</button>
+    <div class="lp-rw-ruler" aria-hidden="true"><span class="lp-rw-floor"></span><span class="lp-rw-ticks" data-rw-ticks></span><span class="lp-rw-pos" data-rw-pos>{% if cards %}01 / {{ '%02d'|format(cards|length) }}{% endif %}</span></div>
+    <div class="lp-rw-empty" data-rw-empty{{ ' hidden' if cards }}><p>Няма работници по тези условия.</p><a href="{{ url_for('lease_portal.home') }}" data-rw-reset>Покажи всички работници</a></div>
+  </section>
+  <p class="lp-rw-foot">Паспорт, адрес и телефон на работника не се показват на работодателя.</p>
+
+  <div class="lp-rw-scrim" data-rw-scrim hidden></div>
+  <aside class="lp-rw-drawer" data-rw-drawer data-open="false" role="dialog" aria-modal="true" aria-labelledby="rw-d-name" tabindex="-1">
+    <div class="lp-rw-dh">
+      <div class="t"><p class="ey" data-d-geo></p><h2 id="rw-d-name" data-d-name></h2><p class="sub" data-d-prof></p></div>
+      <button type="button" class="lp-rw-x" data-rw-close data-help="d-close" title="Затваря досието" aria-label="Затвори досието">{{ icon('x') }}</button>
+    </div>
+    <div class="lp-rw-db" data-d-body></div>
+    <div class="lp-rw-df">
+      {% if not P.preview %}<button type="button" class="btn primary" data-d-reserve data-help="d-reserve" title="Отваря формуляра за резервация на този работник">Резервирай</button>
+      <button type="button" class="btn lp-rw-team" data-d-team aria-pressed="false" data-help="w-team" title="Добавя работника в избрания екип; екипът се резервира наведнъж">{{ icon('plus') }}<span class="tl">Добави в екипа</span></button>{% endif %}
+      <a class="btn" href="#" data-d-full data-help="d-full" title="Пълният профил: снимка, видео, автобиография">Пълен профил</a>
+    </div>
+  </aside>
+
+  {% if not P.preview %}
+  <form method="post" action="{{ url_for('lease_portal.reserve') }}" class="lp-rw-panel" data-rw-form data-open="false" role="dialog" aria-modal="true" aria-labelledby="rw-f-title" tabindex="-1">
+    <input type="hidden" name="csrf" value="{{ P.csrf }}">
+    <input type="hidden" name="back" value="{{ request.full_path }}">
+    <span data-f-workers></span>
+    <div class="lp-rw-dh">
+      <div class="t"><p class="ey">Резервация</p><h2 id="rw-f-title" data-f-title>Резервирай</h2><p class="sub" data-f-sub></p></div>
+      <button type="button" class="lp-rw-x" data-rw-fclose data-help="rw-close" title="Затваря, без да резервира" aria-label="Затвори формуляра">{{ icon('x') }}</button>
+    </div>
+    <div class="lp-rw-db">
+      <ul class="lp-rw-mem" data-f-members></ul>
+      {% include '_lease_portal_reserve_fields.html' %}
+      <p class="lp-rw-hint">Резервацията пази работниците за вас {{ hold_days }} {{ hold_days|count_word('работен ден','работни дни') }}, докато {{ P.brand }} я потвърди. Работник, който още подготвя документите си, се резервира предварително: от деня на пристигане.</p>
+      <button class="btn primary lp-rw-submit" data-f-submit data-help="b-reserve" title="Резервира избраните работници с тези условия">Резервирай</button>
+    </div>
+  </form>
+  <div class="lp-rw-tray" data-rw-tray hidden>
+    <span class="minis" data-t-minis aria-hidden="true"></span>
+    <span class="tl" data-t-label></span>
+    <button type="button" class="btn link" data-t-clear data-help="t-clear" title="Маха всички от избрания екип">Изчисти</button>
+    <button type="button" class="btn primary" data-t-reserve data-help="t-reserve" title="Резервира целия екип наведнъж, с едни и същи условия">Резервирай екипа</button>
+  </div>
+  {% endif %}
+  <script id="lp-rw-data" type="application/json">{{ runway|tojson }}</script>
+</div>
+{% else %}
 <div class="lp-head">
   <div>
     <h1>{{ 'Работниците, които предлагаме' if P.preview else 'Свободни работници за вас' }}</h1>
-    {% if P.preview %}<p class="lp-lead">Разгледайте работниците: какво работят, кога са свободни и как са ги оценили работодателите в България.</p>
-    {% else %}<p class="lp-lead">Изберете работник и го резервирайте. Резервацията държи работника за вас {{ hold_days }} {{ hold_days|count_word('работен ден','работни дни') }}, докато {{ P.brand }} я потвърди.</p>{% endif %}
+    <p class="lp-lead">{{ lead }}</p>
   </div>
   <div class="lp-views" role="group" aria-label="Изглед">
-    <a href="{{ url_for('lease_portal.home', view='a', q=q or None, status=f_status or None, prof=f_prof or None) }}" class="btn small {{ 'primary' if view == 'a' }}" data-help="view-a" title="Работниците като карти">Карти</a>
-    <a href="{{ url_for('lease_portal.home', view='b', q=q or None, status=f_status or None, prof=f_prof or None) }}" class="btn small {{ 'primary' if view == 'b' }}" data-help="view-b" title="Компактна таблица; може да отметнете няколко работника и да ги резервирате наведнъж">Таблица</a>
+    <a href="{{ url_for('lease_portal.home', view='a', q=q or None, status=f_status or None, prof=f_prof or None) }}" class="btn small" data-help="view-a" title="Работниците един по един, на подиум">Карти</a>
+    <a href="{{ url_for('lease_portal.home', view='b', q=q or None, status=f_status or None, prof=f_prof or None) }}" class="btn small primary" data-help="view-b" title="Компактна таблица; може да отметнете няколко работника и да ги резервирате наведнъж">Таблица</a>
   </div>
 </div>
 <div class="lp-counters">
@@ -24,7 +148,7 @@
   <div><label for="status">Статус</label><select id="status" name="status" data-help="f-status" title="Само работниците с този статус">
     {% for k, v in status_filters %}<option value="{{ k }}" {{ 'selected' if f_status == k }}>{{ v }}</option>{% endfor %}</select></div>
   <div><label for="by">Свободен от</label><input type="date" id="by" name="by" value="{{ f_by.isoformat() if f_by else '' }}" data-help="f-by" title="Работниците, които може да започнат до тази дата"></div>
-  {% if view == 'b' %}<label class="check lp-rated"><input type="checkbox" name="rated" value="4" {{ 'checked' if f_rated }} data-help="f-rated" title="Само работници със средна оценка 4 или повече"> само с оценка 4+</label>{% endif %}
+  <label class="check lp-rated"><input type="checkbox" name="rated" value="4" {{ 'checked' if f_rated }} data-help="f-rated" title="Само работници със средна оценка 4 или повече"> само с оценка 4+</label>
   <button class="btn" data-help="f-apply" title="Прилага търсенето и филтрите">Покажи</button>
   {% if professions %}<div class="lp-prof">
     <a href="{{ url_for('lease_portal.home', view=view, q=q or None, status=f_status or None) }}" class="lp-pill {{ 'on' if not f_prof }}">Всички</a>
@@ -32,30 +156,6 @@
   </div>{% endif %}
 </form>
 {% if not cards %}<p class="lp-card muted">Няма работници по тези условия.</p>{% endif %}
-{% if view == 'a' %}
-<div class="lp-grid">
-{% for c in cards %}
-  <article class="lp-card lp-worker">
-    <div class="lp-w-head">
-      {% if c.photo %}<img class="lp-avatar" src="{{ url_for('lease_portal.photo', cid=c.id) }}" alt="">{% else %}<span class="lp-avatar">{{ c.initials }}</span>{% endif %}
-      <div><h2>{{ c.name }}</h2><p class="muted">{{ c.profession or '—' }}{% if c.born %} · {{ c.born }}{% endif %}</p></div>
-    </div>
-    <p>{{ chip(c) }} <span class="muted">{{ c.country }}</span></p>
-    <div class="lp-prev">
-      <div class="lp-prev-h"><span>Работил в България</span><span>{{ stars(c.rating) }}</span></div>
-      {% for h in c.previous[:3] %}<div class="lp-prev-row"><span>{{ h.who }} · {{ h.period }}</span><span class="lp-score">{{ (h.stars ~ '/5') if h.stars else '—' }}</span></div>
-      {% else %}<div class="lp-prev-row muted">Първо назначение в България</div>{% endfor %}
-    </div>
-    <div class="lp-actions">
-      <a class="btn" href="{{ url_for('lease_portal.worker', cid=c.id) }}" data-help="w-profile" title="{{ 'Профилът: опит, езици и оценки' if P.preview else 'Пълният профил: опит, езици, оценки и резервация' }}">Профил</a>
-      {% if P.preview %}
-      {% elif c.reservable %}<a class="btn primary" href="{{ url_for('lease_portal.worker', cid=c.id) }}#reserve" data-help="w-reserve" title="Отваря профила с формуляра за резервация">{% if c.preliminary %}Предварителна резервация{% elif c.status_key == 'working' and c.free_from %}Резервирай от {{ c.free_from.strftime('%d.%m') }}{% else %}Резервирай{% endif %}</a>
-      {% else %}<span class="btn disabled" aria-disabled="true">Зает</span>{% endif %}
-    </div>
-  </article>
-{% endfor %}
-</div>
-{% else %}
 {% if P.preview %}<div class="lp-card">{% else %}
 <form method="post" action="{{ url_for('lease_portal.reserve') }}" class="lp-card">
   <input type="hidden" name="csrf" value="{{ P.csrf }}">
@@ -79,3 +179,4 @@
 </form>{% endif %}
 {% endif %}
 {% endblock %}
+{% block scripts %}{% if view == 'a' %}<script src="{{ url_for('lease_portal.asset', name='lease-runway.js') }}"></script>{% endif %}{% endblock %}

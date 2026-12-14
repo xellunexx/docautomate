@@ -1,0 +1,524 @@
+/* The employer portal's „Работници“ page, view „Карти“: the runway.
+ *
+ * The server renders the whole page (cards, filters as a GET form, links to the profile). This script only adds:
+ * the podium physics (perspective neighbours, drag with momentum, keys), instant filtering, the „Избран екип“
+ * tray, the side dossier and one reservation panel (the same POST /rezervacia as the profile page).
+ * The filter repeats lease_portal._matches() rule for rule. When the page arrived already filtered (`partial`),
+ * the script cannot widen it, so a filter change submits the form as before.
+ * No inline script (the portal's CSP is script-src 'self'); data comes from <script type="application/json">.
+ */
+(function () {
+  "use strict";
+  var root = document.querySelector("[data-rw]");
+  var dataEl = document.getElementById("lp-rw-data");
+  if (!root || !dataEl) return;
+  document.documentElement.classList.add("lp-js");
+
+  var D = JSON.parse(dataEl.textContent || "{}");
+  var cards = {};
+  (D.cards || []).forEach(function (c) { cards[c.id] = c; });
+  var RM = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  function $(s, el) { return (el || root).querySelector(s); }
+  function $$(s, el) { return Array.prototype.slice.call((el || root).querySelectorAll(s)); }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = text;
+    return e;
+  }
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+  function rating(v) { return v ? v.toFixed(1).replace(".", ",") : ""; }
+
+  var stage = $("[data-rw-stage]"), track = $("[data-rw-track]"), echo = $("[data-rw-echo]");
+  var form = $("[data-rw-filters]"), ticksEl = $("[data-rw-ticks]"), posEl = $("[data-rw-pos]");
+  var cells = $$("[data-rw-cell]", track);
+  var active = cells.length ? +cells[0].getAttribute("data-id") : null;
+
+  /* ------------------------------------------------------------------ geometry */
+  function shown() { return cells.filter(function (c) { return !c.hidden; }); }
+  function centreOf(c) { return c.offsetLeft + c.offsetWidth / 2; }
+  function nearest() {
+    var mid = track.scrollLeft + track.clientWidth / 2, best = null, bd = Infinity;
+    shown().forEach(function (c) { var d = Math.abs(centreOf(c) - mid); if (d < bd) { bd = d; best = c; } });
+    return best;
+  }
+  function go(cell, instant) {
+    if (!cell) return;
+    track.scrollTo({ left: centreOf(cell) - track.clientWidth / 2, behavior: instant || RM ? "auto" : "smooth" });
+  }
+  function step(dir) {
+    var list = shown(), i = list.findIndex(function (c) { return +c.getAttribute("data-id") === active; });
+    var next = list[Math.max(0, Math.min(list.length - 1, (i < 0 ? 0 : i) + dir))];
+    go(next);
+    return next;
+  }
+
+  var raf = 0;
+  function paint() {
+    raf = 0;
+    var list = shown(), mid = track.scrollLeft + track.clientWidth / 2;
+    var unit = (list[0] ? list[0].offsetWidth : 480) + parseFloat(getComputedStyle(track).columnGap || 28);
+    list.forEach(function (c) {
+      var d = (centreOf(c) - mid) / unit, a = Math.min(Math.abs(d), 2.2);
+      if (RM) { c.style.transform = ""; c.style.opacity = ""; return; }
+      c.style.transform = "perspective(1400px) rotateY(" + (-Math.max(-1.6, Math.min(1.6, d)) * 11).toFixed(2) +
+        "deg) scale(" + (1 - Math.min(a, 1.4) * 0.1).toFixed(3) + ")";
+      c.style.opacity = (1 - Math.min(a, 1.8) * 0.28).toFixed(3);
+    });
+    var n = nearest();
+    if (n && +n.getAttribute("data-id") !== active) setActive(n);
+    else if (n) syncRuler();
+  }
+  function schedule() { if (!raf) raf = requestAnimationFrame(paint); }
+
+  function setActive(cell) {
+    active = +cell.getAttribute("data-id");
+    cells.forEach(function (c) { c.classList.toggle("is-active", c === cell); });
+    var name = cards[active] ? cards[active].name : "";
+    if (echo && echo.textContent !== name) {
+      if (RM) echo.textContent = name;
+      else {
+        echo.classList.add("out");
+        clearTimeout(setActive.t);
+        setActive.t = setTimeout(function () { echo.textContent = name; echo.classList.remove("out"); }, 160);
+      }
+    }
+    syncRuler();
+    if (typeof fitSoon === "function") fitSoon();
+  }
+
+  function buildRuler() {
+    if (!ticksEl) return;
+    ticksEl.textContent = "";
+    var list = shown();
+    ticksEl.style.setProperty("--n", list.length);
+    list.forEach(function (c) {
+      var t = el("i");
+      t.setAttribute("data-id", c.getAttribute("data-id"));
+      t.addEventListener("click", function () { go(c); });
+      ticksEl.appendChild(t);
+    });
+    syncRuler();
+  }
+  function syncRuler() {
+    var list = shown(), i = list.findIndex(function (c) { return +c.getAttribute("data-id") === active; });
+    if (ticksEl) $$("i", ticksEl).forEach(function (t, k) {
+      t.classList.toggle("is-active", k === i);
+      t.classList.toggle("is-near", Math.abs(k - i) === 1);
+    });
+    if (posEl) posEl.textContent = list.length ? pad2(i + 1) + " / " + pad2(list.length) : "";
+    var prev = $('[data-rw-nav="prev"]'), next = $('[data-rw-nav="next"]');
+    if (prev) prev.setAttribute("aria-disabled", String(i <= 0));
+    if (next) next.setAttribute("aria-disabled", String(i >= list.length - 1));
+  }
+
+  /* the stage fills the rest of the first screen, never less than the active card needs */
+  var fitT = 0;
+  function fit() {
+    if (!stage || !cells.length) return;
+    var a = cells.filter(function (c) { return c.classList.contains("is-active") && !c.hidden; })[0];
+    var rulerH = parseFloat(getComputedStyle(stage).getPropertyValue("--rulerH")) || 46;
+    var need = (a ? a.offsetHeight : 0) + rulerH + 24;
+    var avail = window.innerHeight - (stage.getBoundingClientRect().top + window.scrollY) - 8;
+    var h = Math.max(need, Math.min(690, Math.max(avail, 460)));
+    var cur = parseFloat(stage.style.getPropertyValue("--stageH")) || 0;
+    if (Math.abs(h - cur) > 2) stage.style.setProperty("--stageH", Math.round(h) + "px");
+  }
+  function fitSoon() { clearTimeout(fitT); fitT = setTimeout(function () { fit(); schedule(); }, 360); }
+
+  track.addEventListener("scroll", schedule, { passive: true });
+  window.addEventListener("resize", function () { fit(); schedule(); });
+  $$("[data-rw-nav]").forEach(function (b) {
+    b.addEventListener("click", function () { step(b.getAttribute("data-rw-nav") === "next" ? 1 : -1); });
+  });
+
+  /* keys: arrows move, Enter opens the dossier, Esc closes the top layer */
+  track.addEventListener("keydown", function (e) {
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      e.preventDefault(); step(e.key === "ArrowRight" ? 1 : -1);
+    } else if (e.key === "Enter" && e.target === track && active !== null) {
+      e.preventDefault(); openDossier(active);
+    }
+  });
+
+  /* mouse drag with momentum; touch and trackpads use the native scroll */
+  var drag = null, glideRaf = 0, suppressClick = false;
+  function stopGlide() { cancelAnimationFrame(glideRaf); glideRaf = 0; }
+  track.addEventListener("pointerdown", function (e) {
+    if (e.pointerType !== "mouse" || e.button !== 0) return;
+    stopGlide();
+    drag = { x: e.clientX, s: track.scrollLeft, moved: false, lx: e.clientX, lt: performance.now(), v: 0, id: e.pointerId };
+  });
+  track.addEventListener("pointermove", function (e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    var dx = e.clientX - drag.x;
+    if (!drag.moved && Math.abs(dx) > 6) {
+      drag.moved = true; track.classList.add("dragging");
+      try { track.setPointerCapture(e.pointerId); } catch (err) { /* capture is optional */ }
+    }
+    if (!drag.moved) return;
+    var now = performance.now(), dt = Math.max(1, now - drag.lt);
+    drag.v = 0.8 * ((drag.lx - e.clientX) / dt) + 0.2 * drag.v;
+    drag.lx = e.clientX; drag.lt = now;
+    track.scrollLeft = drag.s - dx;
+  });
+  function endDrag(e) {
+    if (!drag || (e && e.pointerId !== drag.id)) return;
+    var d = drag; drag = null;
+    if (!d.moved) return;
+    suppressClick = true;
+    setTimeout(function () { suppressClick = false; }, 0);
+    var v = d.v * 16;
+    if (RM || Math.abs(v) < 1) { track.classList.remove("dragging"); go(nearest()); return; }
+    (function glide() {
+      track.scrollLeft += v; v *= 0.92;
+      if (Math.abs(v) > 0.6) glideRaf = requestAnimationFrame(glide);
+      else { track.classList.remove("dragging"); go(nearest()); }
+    })();
+  }
+  track.addEventListener("pointerup", endDrag);
+  track.addEventListener("pointercancel", endDrag);
+
+  /* a click on a neighbour brings it to the centre instead of following its links */
+  track.addEventListener("click", function (e) {
+    if (suppressClick) { e.preventDefault(); e.stopPropagation(); return; }
+    var cell = e.target.closest("[data-rw-cell]");
+    if (!cell) return;
+    if (+cell.getAttribute("data-id") !== active) { e.preventDefault(); go(cell); return; }
+    var id = active;
+    if (e.target.closest("[data-rw-peek]")) { e.preventDefault(); openDossier(id); }
+    else if (e.target.closest("[data-rw-reserve]")) { e.preventDefault(); openForm([id]); }
+    else if (e.target.closest("[data-rw-team]")) { e.preventDefault(); toggleTeam(id); }
+  }, true);
+
+  /* ------------------------------------------------------------------ filters */
+  var F = {
+    q: $("[data-rw-q]"), status: $("[data-rw-status]"), by: $("[data-rw-by]"), rated: $("[data-rw-rated]"),
+    prof: $("[data-rw-prof-input]")
+  };
+  function state() {
+    return { q: (F.q ? F.q.value : "").trim().toLowerCase(), prof: F.prof ? F.prof.value : "",
+             status: F.status ? F.status.value : "", by: F.by ? F.by.value : "", rated: !!(F.rated && F.rated.checked) };
+  }
+  /* lease_portal._matches(), rule for rule */
+  function matches(c, f, by) {
+    if (f.q && c.name.toLowerCase().indexOf(f.q) < 0 && c.profession.toLowerCase().indexOf(f.q) < 0) return false;
+    if (f.prof && c.profession !== f.prof) return false;
+    if (f.status === "soon" && !c.soon) return false;
+    if (f.status === "working" && c.status_key !== "working" && c.status_key !== "planned") return false;
+    if (f.status && f.status !== "soon" && f.status !== "working" && c.status_key !== f.status) return false;
+    if (by && (!c.reservable || !c.free_from || c.free_from > by)) return false;
+    if (f.rated && !(c.rating && c.rating >= 4)) return false;
+    return true;
+  }
+  function apply() {
+    var f = state();
+    if (D.partial) { form.submit(); return; }
+    var before = {};
+    shown().forEach(function (c) { before[c.getAttribute("data-id")] = true; });
+    var n = 0;
+    cells.forEach(function (c) {
+      var ok = matches(cards[c.getAttribute("data-id")], f, f.by);
+      c.hidden = !ok;
+      if (ok) {
+        n++;
+        if (!before[c.getAttribute("data-id")] && !RM) {
+          c.classList.remove("entering"); void c.offsetWidth; c.classList.add("entering");
+        }
+      }
+    });
+    var shownEl = $("[data-rw-shown]");
+    if (shownEl) shownEl.textContent = n;
+    stage.classList.toggle("is-empty", n === 0);
+    $("[data-rw-empty]").hidden = n !== 0;
+    (D.stops || []).forEach(function (s) {
+      var a = $('[data-rw-stop="' + s.key + '"]');
+      if (!a) return;
+      var cnt = 0;
+      Object.keys(cards).forEach(function (id) { if (matches(cards[id], f, s.by)) cnt++; });
+      a.querySelector("[data-rw-stop-count]").textContent = cnt;
+    });
+    markStop(f.by);
+    $$("[data-rw-prof]").forEach(function (a) { a.setAttribute("aria-current", String(a.getAttribute("data-rw-prof") === f.prof)); });
+    buildRuler();
+    var first = shown()[0];
+    var keep = cells.filter(function (c) { return !c.hidden && +c.getAttribute("data-id") === active; })[0];
+    if (keep || first) { setActive(keep || first); go(keep || first, true); }
+    schedule();
+    syncUrl(f);
+  }
+  function markStop(by) {
+    var scale = $("[data-rw-scale]"), idx = -1;
+    (D.stops || []).forEach(function (s, i) { if (idx < 0 && s.by === by) idx = i; });
+    if (scale) {
+      scale.classList.toggle("is-custom", idx < 0);
+      if (idx >= 0) scale.style.setProperty("--i", idx);
+    }
+    $$("[data-rw-stop]").forEach(function (a, i) { a.setAttribute("aria-current", String(i === idx)); });
+  }
+  function syncUrl(f) {
+    var p = new URLSearchParams();
+    if (f.q) p.set("q", f.q);
+    if (f.status) p.set("status", f.status);
+    if (f.prof) p.set("prof", f.prof);
+    if (f.by) p.set("by", f.by);
+    if (f.rated) p.set("rated", "4");
+    var url = location.pathname + (p.toString() ? "?" + p.toString() : "");
+    try { history.replaceState(null, "", url); } catch (err) { /* a sandboxed frame may refuse */ }
+    var back = document.querySelector('[data-rw-form] input[name="back"]');
+    if (back) back.value = url;
+  }
+  if (form) {
+    form.addEventListener("submit", function (e) { if (!D.partial) { e.preventDefault(); apply(); } });
+    if (F.q) {
+      var qt = 0;
+      F.q.addEventListener("input", function () { if (D.partial) return; clearTimeout(qt); qt = setTimeout(apply, 120); });
+    }
+    [F.status, F.by, F.rated].forEach(function (x) { if (x) x.addEventListener("change", apply); });
+    $$("[data-rw-stop]").forEach(function (a) {
+      a.addEventListener("click", function (e) {
+        if (D.partial) return;
+        e.preventDefault(); F.by.value = a.getAttribute("data-by"); apply();
+      });
+    });
+    $$("[data-rw-prof]").forEach(function (a) {
+      a.addEventListener("click", function (e) {
+        if (D.partial) return;
+        e.preventDefault(); F.prof.value = a.getAttribute("data-rw-prof"); apply();
+      });
+    });
+  }
+  var reset = $("[data-rw-reset]");
+  if (reset) reset.addEventListener("click", function (e) {
+    if (D.partial) return;
+    e.preventDefault();
+    if (F.q) F.q.value = "";
+    if (F.status) F.status.value = "";
+    if (F.by) F.by.value = "";
+    if (F.rated) F.rated.checked = false;
+    if (F.prof) F.prof.value = "";
+    apply();
+  });
+
+  /* ------------------------------------------------------------------ team */
+  var TEAM_KEY = "lp-rw-team:" + location.pathname;
+  var team = [];
+  try { team = JSON.parse(sessionStorage.getItem(TEAM_KEY) || "[]"); } catch (err) { team = []; }
+  if (!Array.isArray(team)) team = [];
+  var tray = $("[data-rw-tray]");
+  function inTeam(id) { return team.some(function (m) { return m.id === id; }); }
+  function toggleTeam(id) {
+    var c = cards[id];
+    if (!c || !c.reservable || D.preview) return;
+    if (inTeam(id)) team = team.filter(function (m) { return m.id !== id; });
+    else team.push({ id: c.id, name: c.name, initials: c.initials, profession: c.profession, free_from: c.free_from });
+    saveTeam();
+  }
+  function saveTeam() {
+    try { sessionStorage.setItem(TEAM_KEY, JSON.stringify(team)); } catch (err) { /* private mode */ }
+    renderTeam();
+  }
+  function renderTeam() {
+    cells.forEach(function (c) {
+      var on = inTeam(+c.getAttribute("data-id"));
+      c.classList.toggle("in-team", on);
+      var b = c.querySelector("[data-rw-team]");
+      if (b) {
+        b.hidden = false;
+        b.setAttribute("aria-pressed", String(on));
+        b.querySelector(".tl").textContent = on ? "Махни от екипа" : "Добави в екипа";
+      }
+    });
+    var db = document.querySelector("[data-d-team]");
+    if (db && openId !== null) setTeamBtn(db, inTeam(openId));
+    if (!tray) return;
+    tray.hidden = team.length === 0;
+    document.body.classList.toggle("lp-rw-has-tray", team.length > 0);
+    var minis = $("[data-t-minis]", tray);
+    minis.textContent = "";
+    team.slice(0, 4).forEach(function (m) { minis.appendChild(el("span", "", m.initials)); });
+    if (team.length > 4) minis.appendChild(el("span", "more", "+" + (team.length - 4)));
+    $("[data-t-label]", tray).textContent = "Избран екип · " + team.length;
+  }
+  function setTeamBtn(b, on) {
+    b.setAttribute("aria-pressed", String(on));
+    b.querySelector(".tl").textContent = on ? "Махни от екипа" : "Добави в екипа";
+  }
+  if (tray) {
+    $("[data-t-clear]", tray).addEventListener("click", function () { team = []; saveTeam(); });
+    $("[data-t-reserve]", tray).addEventListener("click", function () {
+      openForm(team.map(function (m) { return m.id; }));
+    });
+  }
+
+  /* ------------------------------------------------------------------ layers: dossier and form */
+  var scrim = $("[data-rw-scrim]"), drawer = $("[data-rw-drawer]"), panel = $("[data-rw-form]");
+  var openId = null, returnFocus = null;
+  function layerOpen(x) { return x && x.getAttribute("data-open") === "true"; }
+  function showScrim() { if (scrim) scrim.hidden = !(layerOpen(drawer) || layerOpen(panel)); }
+  function open(x) {
+    if (!layerOpen(drawer) && !layerOpen(panel)) returnFocus = document.activeElement;
+    x.setAttribute("data-open", "true");
+    showScrim();
+    setTimeout(function () { var f = x.querySelector("[data-rw-close], [data-rw-fclose]"); (f || x).focus(); }, 30);
+  }
+  function close(x) {
+    if (!layerOpen(x)) return;
+    x.setAttribute("data-open", "false");
+    if (x === drawer) openId = null;
+    showScrim();
+    if (!layerOpen(drawer) && !layerOpen(panel) && returnFocus && returnFocus.focus) returnFocus.focus();
+  }
+
+  function fact(dl, label, value, wide) {
+    if (!value) return;
+    var d = el("div", wide ? "wide" : "");
+    d.appendChild(el("dt", "", label));
+    d.appendChild(el("dd", "", value));
+    dl.appendChild(d);
+  }
+  function openDossier(id) {
+    var c = cards[id];
+    if (!c || !drawer) return;
+    openId = id;
+    $("[data-d-geo]", drawer).textContent = [c.country, c.born].filter(Boolean).join(" · ");
+    $("[data-d-name]", drawer).textContent = c.name;
+    $("[data-d-prof]", drawer).textContent = c.profession || "—";
+    var body = $("[data-d-body]", drawer);
+    body.textContent = "";
+    var st = el("p", "lp-rw-stline" + (c.reservable ? "" : " off") + (c.status_key === "free" ? " free" : ""));
+    st.appendChild(el("span", "lp-rw-dot"));
+    st.appendChild(el("span", "", c.status_label));
+    body.appendChild(st);
+    body.appendChild(el("p", "lp-rw-stsub", c.avail));
+    var s1 = el("div", "lp-rw-sec"), dl = el("dl", "lp-rw-facts");
+    s1.appendChild(el("h3", "", "Данни"));
+    fact(dl, "Опит", c.experience, true);
+    fact(dl, "Езици", c.languages, true);
+    fact(dl, c.status_key === "preparing" ? "Пристига" : "В България от",
+         c.status_key === "preparing" ? (c.arrival ? "~" + c.arrival : "датата предстои") : c.in_bg_since);
+    fact(dl, "Документи до", c.docs_valid_to);
+    fact(dl, "Оценка", c.rating ? rating(c.rating) + " · от " + c.employers_rated + " работодател" + (c.employers_rated === 1 ? "" : "и") : "още без оценка");
+    s1.appendChild(dl);
+    var price = D.prices && D.prices[c.profession];
+    if (price) {
+      var pr = el("div", "lp-rw-price");
+      pr.appendChild(el("span", "", D.preview ? "Цена по оферта" : "Цена по договора"));
+      pr.appendChild(el("b", "", price + " евро/час без ДДС"));
+      s1.appendChild(pr);
+    }
+    body.appendChild(s1);
+    var s2 = el("div", "lp-rw-sec");
+    s2.appendChild(el("h3", "", "Работил в България"));
+    if (c.previous && c.previous.length) {
+      var ul = el("ul", "lp-rw-tl");
+      c.previous.forEach(function (h) {
+        var li = el("li");
+        li.appendChild(el("div", "per", [h.period, h.hours ? h.hours + " ч." : ""].filter(Boolean).join(" · ")));
+        var ti = el("div", "ti", h.who);
+        if (h.position) ti.appendChild(el("span", "", " · " + h.position));
+        li.appendChild(ti);
+        if (h.stars || h.comment) {
+          var cm = el("div", "cm");
+          if (h.stars) cm.appendChild(el("b", "", h.stars + "/5"));
+          if (h.comment) cm.appendChild(document.createTextNode("„" + h.comment + "“"));
+          li.appendChild(cm);
+        }
+        ul.appendChild(li);
+      });
+      s2.appendChild(ul);
+    } else s2.appendChild(el("p", "lp-rw-none", "Първо назначение в България."));
+    body.appendChild(s2);
+    body.scrollTop = 0;
+    var full = $("[data-d-full]", drawer);
+    if (full) full.href = c.url;
+    var rb = $("[data-d-reserve]", drawer), tb = $("[data-d-team]", drawer);
+    if (rb) { rb.hidden = !c.reservable; rb.textContent = c.reserve_label; }
+    if (tb) { tb.hidden = !c.reservable; setTeamBtn(tb, inTeam(id)); }
+    open(drawer);
+  }
+  if (drawer) {
+    $("[data-rw-close]", drawer).addEventListener("click", function () { close(drawer); });
+    var drb = $("[data-d-reserve]", drawer), dtb = $("[data-d-team]", drawer);
+    if (drb) drb.addEventListener("click", function () { if (openId !== null) openForm([openId]); });
+    if (dtb) dtb.addEventListener("click", function () { if (openId !== null) toggleTeam(openId); });
+  }
+
+  /* one reservation form for one worker or the whole team: one `worker` input per person */
+  var formIds = [];
+  function openForm(ids) {
+    if (!panel || D.preview) return;
+    formIds = ids.filter(function (id, i) { return ids.indexOf(id) === i; });
+    if (!formIds.length) return;
+    var holder = $("[data-f-workers]", panel), list = $("[data-f-members]", panel);
+    holder.textContent = ""; list.textContent = "";
+    var latest = "";
+    formIds.forEach(function (id) {
+      var m = cards[id] || team.filter(function (t) { return t.id === id; })[0] || { id: id, name: "", initials: "", profession: "" };
+      var inp = document.createElement("input");
+      inp.type = "hidden"; inp.name = "worker"; inp.value = String(id);
+      holder.appendChild(inp);
+      if (m.free_from && m.free_from > latest) latest = m.free_from;
+      var li = el("li");
+      li.appendChild(el("span", "lp-rw-mono", m.initials));
+      var mi = el("div", "mi");
+      mi.appendChild(el("b", "", m.name));
+      mi.appendChild(el("span", "", [m.profession, cards[id] ? cards[id].avail : ""].filter(Boolean).join(" · ")));
+      li.appendChild(mi);
+      if (formIds.length > 1) {
+        var rm = el("button", "btn", "Махни");
+        rm.type = "button";
+        rm.title = "Маха работника от тази резервация";
+        rm.addEventListener("click", function () {
+          openForm(formIds.filter(function (x) { return x !== id; }));
+          if (inTeam(id)) toggleTeam(id);
+        });
+        li.appendChild(rm);
+      }
+      list.appendChild(li);
+    });
+    var one = formIds.length === 1 ? (cards[formIds[0]] || null) : null;
+    $("[data-f-title]", panel).textContent = one ? (one.preliminary ? "Предварителна резервация" : "Резервирай " + one.name.split(" ")[0])
+      : "Избран екип · " + formIds.length;
+    $("[data-f-sub]", panel).textContent = one ? (one.profession || "") : "Една заявка за всички в списъка.";
+    $("[data-f-submit]", panel).textContent = formIds.length > 1 ? "Резервирай екипа · " + formIds.length : "Резервирай";
+    var start = panel.querySelector('input[name="start"]');
+    if (start && latest && (!start.value || start.value < latest)) start.value = latest;
+    open(panel);
+    setTimeout(function () { if (start) start.focus(); }, 40);
+  }
+  if (panel) {
+    $("[data-rw-fclose]", panel).addEventListener("click", function () { close(panel); });
+    panel.addEventListener("submit", function () {
+      /* the reservation goes through: the team it held is done */
+      var sent = formIds.slice();
+      team = team.filter(function (m) { return sent.indexOf(m.id) < 0; });
+      try { sessionStorage.setItem(TEAM_KEY, JSON.stringify(team)); } catch (err) { /* private mode */ }
+    });
+  }
+  if (scrim) scrim.addEventListener("click", function () { close(panel); close(drawer); });
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape") return;
+    if (layerOpen(panel)) { e.preventDefault(); close(panel); }
+    else if (layerOpen(drawer)) { e.preventDefault(); close(drawer); }
+  });
+  /* keep Tab inside the open layer */
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Tab") return;
+    var x = layerOpen(panel) ? panel : layerOpen(drawer) ? drawer : null;
+    if (!x) return;
+    var f = $$("a[href], button:not([hidden]), input:not([type=hidden]), select, textarea", x)
+      .filter(function (n) { return n.offsetParent !== null; });
+    if (!f.length) return;
+    if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+    else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+  });
+
+  /* ------------------------------------------------------------------ start */
+  renderTeam();
+  buildRuler();
+  fit();
+  if (cells.length) { setActive(cells[0]); go(cells[0], true); }
+  schedule();
+})();
