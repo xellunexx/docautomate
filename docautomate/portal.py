@@ -26,6 +26,8 @@ SYNCHRO_SETS = {"erp_sid"}  # the only cookie Synchro may set here
 # a3: the employer portal of the Staff Management instance (lease_portal.py): its path prefix and its cookie
 LEASE_PREFIX = "/naem"
 LEASE_COOKIE = "naem_sid"
+# Candidate self-intake form on the Staff Management instance (lease_intake.py): public token link, no cookies
+INTAKE_PREFIX = "/intake"
 # never taken from the browser: the proxy sets the trusted ones itself
 UNTRUSTED = {"authorization", "forwarded", "x-forwarded-for", "x-forwarded-proto", "x-forwarded-host", "x-real-ip",
              "cf-connecting-ip", "cf-ray", "cf-ipcountry", "cdn-loop", "true-client-ip", "cookie", "x-docautomate-host"}
@@ -213,6 +215,9 @@ def register(app) -> None:
             # chooser cookie says. Only the portal's own cookie goes there and only it may come back.
             return proxy(sc_url, req_cookies={LEASE_COOKIE}, set_cookies={LEASE_COOKIE},
                          app_label="Портал за работодатели", safe_api_attachments=False)
+        if sc_url and (path == INTAKE_PREFIX or path.startswith(INTAKE_PREFIX + "/")):
+            return proxy(sc_url, req_cookies=set(), set_cookies=set(),
+                         app_label="Анкета за кандидат", safe_api_attachments=False)
         if path == "/portal":
             return render_template(
                 "portal.html",

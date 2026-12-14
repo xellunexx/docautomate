@@ -196,3 +196,32 @@ def test_intake_full_submission_cv_generation_privacy_and_office_approve(lapp, s
     a = portal(lapp, ns.ta)
     assert a.get(f"/naem/rabotnik/{new_cid}/cv").status_code == 200
     assert a.get(f"/naem/rabotnik/{new_cid}/snimka").status_code == 200
+
+
+def test_gateway_relays_intake_to_stafconsult(tmp_path, monkeypatch):
+    """When gateway (Staff Consulting) has STAFCONSULT_URL, /intake/* proxies unconditionally without portal cookie."""
+    from flask import Response
+    from docautomate import portal as portal_mod
+    from docautomate.app import create_app
+
+    monkeypatch.setenv("DOCAUTOMATE_PORTAL_KEY", "docautomate")
+    monkeypatch.setenv("STAFCONSULT_URL", "http://127.0.0.1:5001")
+    monkeypatch.setenv("DOCAUTOMATE_NO_AIRTABLE", "1")
+    monkeypatch.setenv("DOCAUTOMATE_NO_MAILER", "1")
+
+    recorded = []
+
+    def fake_proxy(upstream_base=None, **kw):
+        recorded.append((upstream_base, kw))
+        return Response("proxied intake ok", status=200)
+
+    monkeypatch.setattr(portal_mod, "proxy", fake_proxy)
+    gw = create_app(data_dir=tmp_path / "gw", testing=True)
+    client = gw.test_client()
+    r = client.get("/intake/test-token-123")
+    assert r.status_code == 200
+    assert r.get_data(as_text=True) == "proxied intake ok"
+    assert len(recorded) == 1
+    assert recorded[0][0] == "http://127.0.0.1:5001"
+    assert recorded[0][1]["req_cookies"] == set()
+    assert recorded[0][1]["set_cookies"] == set()
