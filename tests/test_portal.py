@@ -83,7 +83,7 @@ def test_local_opening_goes_straight_to_docautomate(app, synchro):
 
 def test_choosing_synchro_passes_everything_on(app, synchro):
     c = app.test_client()
-    r = c.get("/portal/go/synchro", headers=TUNNEL)
+    r = c.post("/portal/go/synchro", headers=TUNNEL)
     assert r.status_code == 302 and "portal=synchro" in r.headers["Set-Cookie"]
     got = c.get("/api/orders?status=active", headers=TUNNEL).get_json()
     assert got["path"] == "/api/orders?status=active"
@@ -98,7 +98,7 @@ def test_choosing_synchro_passes_everything_on(app, synchro):
     assert css.status_code == 200 and "text/css" in css.headers["Content-Type"], "the chooser keeps its own styles"
     # the chooser stays reachable from Synchro, and going back to Docautomate works
     assert "Къде отивате?" in c.get("/portal").get_data(as_text=True)
-    c.get("/portal/go/docautomate")
+    c.post("/portal/go/docautomate")
     r = c.get("/candidates")
     assert r.status_code == 302 and "/login" in r.headers["Location"] or "/setup" in r.headers["Location"]
 
@@ -107,7 +107,7 @@ def test_synchro_down_shows_a_way_back(app, monkeypatch):
     monkeypatch.setenv("SYNCHRO_URL", "http://127.0.0.1:9")
     c = app.test_client()
     assert "не отговаря" in c.get("/portal").get_data(as_text=True)
-    c.get("/portal/go/synchro")
+    c.post("/portal/go/synchro")
     r = c.get("/")
     assert r.status_code == 503 and "/portal/go/docautomate" in r.get_data(as_text=True)
 
@@ -122,7 +122,7 @@ def test_unknown_choice_and_spoofed_tunnel_header(app, synchro):
 
 def test_proxy_keeps_the_address_and_follows_http_rules(app, synchro):
     c = app.test_client()
-    c.get("/portal/go/synchro")
+    c.post("/portal/go/synchro")
     assert c.get("/api/orders/%D0%90%23x?q=%D0%B0").get_json()["path"] == "/api/orders/%D0%90%23x?q=%D0%B0"
     assert c.get("/api/orders/1?status=active").get_json()["path"] == "/api/orders/1?status=active"
     r = c.get("/api/hop", headers={"Connection": "X-Hop", "X-Hop": "secret", "Content-Encoding": "gzip"})
@@ -134,7 +134,7 @@ def test_proxy_keeps_the_address_and_follows_http_rules(app, synchro):
 
 def test_each_program_keeps_its_own_cookies_and_trusted_headers(app, synchro):
     c = app.test_client()
-    c.get("/portal/go/synchro")
+    c.post("/portal/go/synchro")
     c.set_cookie("session", "docautomate-login")
     c.set_cookie("erp_sid", "s1")
     spoof = {"Authorization": "Basic eA==", "X-Forwarded-Proto": "https", "X-Forwarded-For": "1.2.3.4"}
@@ -154,7 +154,7 @@ def test_each_program_keeps_its_own_cookies_and_trusted_headers(app, synchro):
 
 def test_an_uploaded_page_is_downloaded_not_opened(app, synchro):
     c = app.test_client()
-    c.get("/portal/go/synchro")
+    c.post("/portal/go/synchro")
     r = c.get("/api/file")
     assert r.headers["Content-Disposition"].startswith("attachment;") and "x.html" in r.headers["Content-Disposition"]
     assert r.headers["X-Content-Type-Options"] == "nosniff"
@@ -185,10 +185,10 @@ def test_every_page_offers_one_click_to_synchro(app, client, synchro):
     r = anon.get("/", headers=TUNNEL)
     assert r.status_code == 302 and "/login" in r.headers["Location"]
     login = anon.get("/login", headers=TUNNEL).get_data(as_text=True)
-    assert login.count('href="/portal/go/synchro"') == 1
+    assert login.count('action="/portal/go/synchro"') == 1
     signed_in = client.get("/").get_data(as_text=True)
-    assert signed_in.count('href="/portal/go/synchro"') == 1
-    r = anon.get("/portal/go/synchro", headers=TUNNEL)
+    assert signed_in.count('action="/portal/go/synchro"') == 1
+    r = anon.post("/portal/go/synchro", headers=TUNNEL)
     assert r.status_code == 302 and "portal=synchro" in r.headers["Set-Cookie"]
     assert anon.get("/", headers=TUNNEL).get_json()["path"] == "/"     # now Synchro answers
 
@@ -248,9 +248,9 @@ def test_stafconsult_portal_card_proxy_and_cookie_isolation(app, synchro, monkey
         assert "Docautomate – Стаф Мениджмънт" in page and "не отговаря" not in page
 
         # Switch to the separate Staff Management instance (both canonical and alias paths)
-        r = c.get("/portal/go/staffmanagement", headers=TUNNEL)
+        r = c.post("/portal/go/staffmanagement", headers=TUNNEL)
         assert r.status_code == 302 and "portal=stafconsult" in r.headers["Set-Cookie"]
-        r = c.get("/portal/go/stafconsult", headers=TUNNEL)
+        r = c.post("/portal/go/stafconsult", headers=TUNNEL)
         assert r.status_code == 302 and "portal=stafconsult" in r.headers["Set-Cookie"]
         assert c.get("/employers", headers=TUNNEL).get_json()["instance"] == "stafconsult"
 
@@ -271,7 +271,7 @@ def test_stafconsult_portal_card_proxy_and_cookie_isolation(app, synchro, monkey
         assert not any(v.startswith("session=hijack") for v in cookies)
 
         # Switching back to Docautomate (Staff Consulting) works immediately
-        c.get("/portal/go/docautomate", headers=TUNNEL)
+        c.post("/portal/go/docautomate", headers=TUNNEL)
         r_back = c.get("/candidates", headers=TUNNEL)
         assert r_back.status_code == 302 and ("/login" in r_back.headers["Location"] or "/setup" in r_back.headers["Location"])
     finally:
@@ -316,7 +316,7 @@ def test_isolated_stafconsult_instance_uses_separate_db_cookie_and_no_airtable(a
     # Login page renders distinct Staff Management branding and links back to Docautomate and Synchro
     html = app2.test_client().get("/setup").get_data(as_text=True)
     assert "Docautomate – Стаф Мениджмънт" in html
-    assert 'href="/portal/go/docautomate"' in html and 'href="/portal/go/synchro"' in html
+    assert 'action="/portal/go/docautomate"' in html and 'action="/portal/go/synchro"' in html
 
 
 class FakeLeasePortal(BaseHTTPRequestHandler):

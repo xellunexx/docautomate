@@ -19,7 +19,7 @@ TPL = ROOT / "docautomate" / "templates"
 # templates that are not pages of their own: layout pieces, e-mail bodies, error and chooser pages
 NOT_PAGES = {"base.html", "_macros.html", "_rowlink.html", "_dash_filters.html", "mail_delays.html",
              "mail_movement.html", "mail_residence.html", "error.html", "forbidden.html", "portal.html",
-             "portal_down.html"}
+             "portal_down.html", "refused.html"}
 LAYOUT_KEYS = {c["key"] for c in H.LAYOUT}
 NEEDS_TITLE = {"button", "select", "summary"}
 

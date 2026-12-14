@@ -108,8 +108,39 @@ sudo systemctl restart docautomate
 
 Pack the changed code on a development PC (never `data/`, `.env`, `.venv`, `node_modules`), copy it to the VM,
 unpack it over `/opt/docautomate/app` as user `docautomate`, run `.venv/bin/pip install -r requirements.txt`
-(and `npm ci --omit=dev` in `synchro/` when its packages changed), then `sudo systemctl restart docautomate
-docautomate-synchro`. Back up `data/` first.
+(and `npm ci --omit=dev` in `synchro/` when its packages changed), then restart both Docautomate services
+together, the gateway first, then Стаф Мениджмънт (and Synchro):
+
+```
+sudo systemctl restart docautomate
+sudo systemctl restart docautomate-stafconsult docautomate-synchro
+```
+
+Back up `data/` and `data-stafconsult/` first. The gateway goes first because since the front-door rule (below) it
+tells Стаф Мениджмънт which address the browser used; a new Стаф Мениджмънт behind an old gateway would refuse
+posts from browsers that send no `Sec-Fetch-Site` until the gateway is restarted too.
+
+## Front-door rule (forged requests)
+
+Every request that is not `GET`, `HEAD` or `OPTIONS` is judged by the marks the browser adds (`Sec-Fetch-Site`,
+`Origin`, `Referer`) before any page sees it (`docautomate/crossorigin.py`); a post caused by another site's page
+gets status 403. It needs, on the server:
+
+- **Caddy passes the `Host` header unchanged** (its `reverse_proxy` does by default). The rule compares the
+  address in `Origin`/`Referer` with `Host`. A front server that rewrites `Host` makes every post from a browser
+  that sends no `Sec-Fetch-Site` look foreign.
+- **Стаф Мениджмънт runs on the same machine as the gateway.** The gateway's relay sends the browser's address in
+  `X-Docautomate-Host`; Стаф Мениджмънт believes that header only from a loopback peer (127.x, ::1).
+- **waitress serves both programs** (`requirements.txt`). The guarantees about headers a browser cannot smuggle
+  in hold for waitress; the fallback to Flask's own server in `__main__.py` does not filter headers.
+
+Each refusal writes one WARNING line through the logger `docautomate.crossorigin` (reason, method, path, the
+marks' host parts, the compared host, the browser name, the user id; never cookies or the form). It goes to the
+service's standard error, so `sudo journalctl -u docautomate | grep refused` (or `-u docautomate-stafconsult`)
+shows them (not measured on the server).
+
+Live check after a deploy: sign in to Стаф Мениджмънт and look at the `Set-Cookie` of the sign-in answer (browser
+developer tools, Network): `stafconsult_session=…; …; SameSite=Lax`.
 
 ## Airtable
 

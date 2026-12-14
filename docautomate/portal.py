@@ -28,7 +28,7 @@ LEASE_PREFIX = "/naem"
 LEASE_COOKIE = "naem_sid"
 # never taken from the browser: the proxy sets the trusted ones itself
 UNTRUSTED = {"authorization", "forwarded", "x-forwarded-for", "x-forwarded-proto", "x-forwarded-host", "x-real-ip",
-             "cf-connecting-ip", "cf-ray", "cf-ipcountry", "cdn-loop", "true-client-ip", "cookie"}
+             "cf-connecting-ip", "cf-ray", "cf-ipcountry", "cdn-loop", "true-client-ip", "cookie", "x-docautomate-host"}
 # files Synchro may show in the browser; anything else (HTML, SVG, XML...) is downloaded, so an uploaded
 # file cannot run script on the address Docautomate shares
 INLINE_OK = ("application/json", "application/pdf", "text/plain", "text/csv", "image/png", "image/jpeg", "image/gif",
@@ -126,6 +126,11 @@ def proxy(
     jar = "; ".join(f"{k}={v}" for k, v in request.cookies.items() if k in allow_req)
     if jar:
         headers["Cookie"] = jar
+    # the address the browser used, for the front-door rule of the instance behind (crossorigin.py); the copy a
+    # browser sent was dropped above (UNTRUSTED). Left out when empty: a None header value makes http.client raise.
+    browser_host = (request.headers.get("Host") or "").strip()
+    if browser_host:
+        headers["X-Docautomate-Host"] = browser_host
     local = (request.remote_addr or "").startswith(("127.", "::1", "::ffff:127."))
     if via_tunnel():  # upstream needs the visitor's address (login limits) and that it is public (no first setup)
         headers["Cf-Connecting-Ip"] = request.headers.get("Cf-Connecting-Ip") or request.remote_addr
@@ -198,7 +203,9 @@ def register(app) -> None:
             if target == "staffmanagement":
                 target = "stafconsult"
             allowed = {"docautomate", "synchro"} | ({"stafconsult"} if sc_url else set())
-            if target not in allowed:
+            # the switch changes state, so only a post does it (judged by crossorigin.py); a plain link or a
+            # bookmark lands on the chooser
+            if target not in allowed or request.method != "POST":
                 return redirect("/portal")
             resp = redirect("/")
             # readable by Synchro's page, so it can show the way back; not a secret
