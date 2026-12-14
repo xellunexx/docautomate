@@ -11,9 +11,13 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import functools
+
 import jinja2
 from jinja2 import nodes
-from jinja2.sandbox import SandboxedEnvironment
+from jinja2.compiler import CodeGenerator
+from jinja2.utils import _PassArg
+from jinja2.sandbox import SandboxedEnvironment, SecurityError
 from docxtpl import DocxTemplate
 
 from .context import PLACEHOLDERS, sample_context
@@ -25,10 +29,201 @@ TOP_LEVEL = {"candidate", "employer", "position", "case", "today", "agency"}
 _XML_PARTS = ("word/document.xml", "word/header", "word/footer")
 
 
+# Size limits for what an uploaded template may build while it is filled (the sandbox stops code execution,
+# these stop a tiny template from asking for gigabytes: {{ 'A' * 10**9 }}, a range of millions, ...).
+MAX_VALUE = 1_000_000       # characters (or items, nested ones counted too) of one text or list a template builds
+MAX_RANGE = 10_000          # items of one range()
+MAX_OUTPUT = 20_000_000     # characters of one filled Word part (a real document.xml is well under 2 MB)
+MAX_POWER = 10_000          # largest exponent of ** on numbers
+
+
+class TemplateLimitError(SecurityError):
+    """A template asked for more than the limits above; the message is shown to the user as it is."""
+
+
+def _too_big(what: str) -> TemplateLimitError:
+    return TemplateLimitError(f"Бланката прави твърде {what} – вероятно грешка в поле или цикъл на бланката. "
+                              "Поправете бланката в Word и я качете отново.")
+
+
+def _size(value, budget: int = MAX_VALUE + 1) -> int:
+    """Rough size of a value in characters/items, nested lists and dicts counted too. Stops counting once it
+    passes budget (also on a list that holds itself)."""
+    total, stack = 0, [value]
+    while stack and total <= budget:
+        v = stack.pop()
+        if isinstance(v, (str, bytes)):
+            total += len(v)
+        elif isinstance(v, bool) or v is None:
+            total += 1
+        elif isinstance(v, int):
+            total += v.bit_length() * 30103 // 100000 + 1      # decimal digits
+        elif isinstance(v, float):
+            total += 24
+        elif isinstance(v, dict):
+            total += len(v)
+            stack.extend(v.keys())
+            stack.extend(v.values())
+        elif isinstance(v, (list, tuple, set, frozenset)):
+            total += len(v)
+            stack.extend(v)
+        else:
+            total += 1
+    return total
+
+
+def _check(estimate: int) -> None:
+    if estimate > MAX_VALUE:
+        raise _too_big(f"дълъг текст или списък (над {MAX_VALUE:,} знака)".replace(",", " "))
+
+
+_PCT_SPEC = re.compile(r"%(?:\([^)]*\))?[-#0 +]*(\d*)(?:\.(\d*))?")
+_BRACE_SPEC = re.compile(r"\{[^{}:]*:[^{}\d.]*(\d*)(?:\.(\d*))?")
+
+
+def _format_estimate(fmt: str, args, kwargs) -> int:
+    """Upper bound of a %- or {}-format result: every field may take the largest argument and the largest width
+    (the widths written in the format, or a number argument when the width comes from one: %*s, {:{}})."""
+    widths = [int(x) for rx in (_PCT_SPEC, _BRACE_SPEC) for m in rx.finditer(fmt) for x in m.groups() if x] or [0]
+    star = max((abs(a) for a in [*args, *kwargs.values()] if isinstance(a, int) and not isinstance(a, bool)),
+               default=0) if "*" in fmt or re.search(r"\{[^{}]*\{", fmt) else 0
+    largest = max((_size(a) for a in [*args, *kwargs.values()]), default=0)
+    fields = fmt.count("%") + fmt.count("{")
+    return len(fmt) + fields * (largest + max(max(widths), star))
+
+
+def _precheck(name: str, target, args, kwargs, method: bool = False) -> None:
+    """Refuse a string/list operation whose result would pass MAX_VALUE, before it is computed.
+    name: the filter or method name; target: the string/list it works on (first argument of a filter)."""
+    def arg(i, key, default=None):
+        return args[i] if len(args) > i else kwargs.get(key, default)
+
+    if name in ("center", "ljust", "rjust", "zfill"):
+        width = arg(0, "width", 80)
+        if isinstance(width, int):
+            _check(width)
+    elif name == "expandtabs" and isinstance(target, str):
+        tab = arg(0, "tabsize", 8)
+        _check(len(target) + target.count("\t") * (tab if isinstance(tab, int) else 8))
+    elif name == "replace" and isinstance(target, str):
+        old, new, count = str(arg(0, "old", "")), str(arg(1, "new", "")), arg(2, "count", None)
+        hits = target.count(old) if old else len(target) + 1
+        if isinstance(count, int) and count >= 0:
+            hits = min(hits, count)
+        _check(len(target) + hits * max(len(new) - len(old), 0))
+    elif name == "indent" and isinstance(target, str):
+        width = arg(0, "width", 4)
+        _check(len(target) + (target.count("\n") + 1) * (len(width) if isinstance(width, str) else
+                                                          width if isinstance(width, int) else 4))
+    elif name == "wordwrap" and isinstance(target, str):
+        width, wrap = arg(0, "width", 79), arg(3, "wrapstring", None)
+        width = width if isinstance(width, int) and width > 0 else 1
+        _check(len(target) + (len(target) // width + 1) * (len(wrap) if isinstance(wrap, str) else 2))
+    elif name == "join":                    # sep.join(items) or items|join(sep)
+        items, sep = (arg(0, "iterable", ()), target) if method else (target, arg(0, "d", ""))
+        if isinstance(items, (list, tuple, set, frozenset, dict, str)):
+            _check(_size(items) + len(items) * (len(sep) if isinstance(sep, str) else 0))
+    elif name in ("format", "format_map") and isinstance(target, str):
+        _check(_format_estimate(target, args, kwargs))
+    elif name == "translate" and isinstance(target, str):
+        table = arg(0, "table", None)
+        if isinstance(table, dict):
+            _check(len(target) * max([1] + [_size(v) for v in table.values()]))
+    elif name == "batch":
+        count = arg(0, "linecount", 0)
+        if isinstance(count, int):
+            _check(count)
+    elif method and name in ("append", "extend", "insert", "update", "setdefault", "add") and \
+            isinstance(target, (list, dict, set)):
+        _check(_size(target) + sum(_size(a) for a in [*args, *kwargs.values()]))
+
+
+def _guarded_filter(name: str, func):
+    passes_first = _PassArg.from_obj(func) is not None      # context / eval context / environment comes first
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        plain = args[1:] if passes_first else args
+        if plain:
+            _precheck(name, plain[0], plain[1:], kwargs)
+        result = func(*args, **kwargs)
+        if isinstance(result, (str, list, tuple, dict)):
+            _check(_size(result))
+        return result
+    return wrapper
+
+
+def _limited_range(*args):
+    rng = range(*args)
+    if len(rng) > MAX_RANGE:
+        raise _too_big(f"дълъг цикъл (range над {MAX_RANGE:,} стъпки)".replace(",", " "))
+    return rng
+
+
+class _LimitedCodeGenerator(CodeGenerator):
+    def visit_Concat(self, node, frame):     # {{ a ~ b }}: the joined text is checked like a + b
+        self.write("environment.limit_value(")
+        super().visit_Concat(node, frame)
+        self.write(")")
+
+
+class LimitedSandbox(SandboxedEnvironment):
+    """The sandbox plus size limits: *, +, %, ** and ~, string/list filters and methods, range() and the
+    whole filled text. Over a limit -> TemplateLimitError with a Bulgarian message."""
+    intercepted_binops = frozenset(["*", "+", "%", "**"])
+    code_generator_class = _LimitedCodeGenerator
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.filters = {name: _guarded_filter(name, f) for name, f in self.filters.items()}
+        self.globals["range"] = _limited_range
+
+    @staticmethod
+    def limit_value(value):
+        _check(_size(value))
+        return value
+
+    def call_binop(self, context, operator, left, right):
+        sized = (str, bytes, list, tuple)
+        if operator == "*":
+            seq, n = (left, right) if isinstance(left, sized) else (right, left)
+            if isinstance(seq, sized) and isinstance(n, int):
+                _check(_size(seq) * max(n, 0))
+        elif operator == "+" and isinstance(left, sized) and isinstance(right, sized):
+            _check(_size(left) + _size(right))
+        elif operator == "%" and isinstance(left, str):
+            args = right if isinstance(right, tuple) else (right,)
+            _check(_format_estimate(left, args, right if isinstance(right, dict) else {}))
+        elif operator == "**" and isinstance(left, (int, float)) and isinstance(right, (int, float)):
+            if abs(right) > MAX_POWER and abs(left) > 1:
+                raise _too_big(f"голямо число (степен над {MAX_POWER:,})".replace(",", " "))
+        return super().call_binop(context, operator, left, right)
+
+    def call(__self, __context, __obj, *args, **kwargs):  # noqa: N805,B902 - same signature as Jinja's
+        target = getattr(__obj, "__wrapped__", __obj)          # str.format comes wrapped by the sandbox
+        owner = getattr(target, "__self__", None)
+        if owner is not None and not isinstance(owner, type) and isinstance(owner, (str, list, dict, set)):
+            _precheck(getattr(target, "__name__", ""), owner, args, kwargs, method=True)
+        result = super().call(__context, __obj, *args, **kwargs)
+        if owner is not None and isinstance(result, (str, list, tuple, dict)):
+            _check(_size(result))
+        return result
+
+    def concat(self, chunks):                                   # the filled text of a template part
+        out, total = [], 0
+        for chunk in chunks:
+            total += len(chunk)
+            if total > MAX_OUTPUT:
+                raise _too_big(f"голям документ (над {MAX_OUTPUT // 1_000_000} милиона знака)")
+            out.append(chunk)
+        return "".join(out)
+
+
 def _jinja_env() -> jinja2.Environment:
-    # Sandboxed: an uploaded template cannot reach Python internals (no code execution).
+    # Sandboxed: an uploaded template cannot reach Python internals (no code execution) nor ask for unbounded
+    # memory or time (LimitedSandbox).
     # StrictUndefined: a misspelled tag fails loudly instead of printing nothing.
-    return SandboxedEnvironment(undefined=jinja2.StrictUndefined, autoescape=True)
+    return LimitedSandbox(undefined=jinja2.StrictUndefined, autoescape=True)
 
 
 @dataclass

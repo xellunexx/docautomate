@@ -195,7 +195,13 @@ def open_image(path: Path, max_side: int):
     from PIL import Image, UnidentifiedImageError
     try:
         with Image.open(path, formats=RASTER_FORMATS) as im:
-            im.draft("RGB", (max_side, max_side))     # JPEG decodes at 1/2..1/8 scale when that is enough
+            # JPEG decodes at 1/2..1/8 scale when that is enough. Ask for the box the picture fits with its
+            # proportions kept (as thumbnail does): draft picks the scale from the side reduced least, so a
+            # square box would never reduce a 9248x6936 phone photo for a 4000 box.
+            w, h = im.size
+            r = max(w, h) / max_side
+            if r > 1:
+                im.draft("RGB", (max(1, int(w / r)), max(1, int(h / r))))
             w, h = im.size
             if w * h > MAX_PIXELS:
                 raise MrzError(f"Изображението е твърде голямо ({w}x{h} точки). Качете го в по-малък размер.")
