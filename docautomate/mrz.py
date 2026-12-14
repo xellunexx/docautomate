@@ -181,8 +181,10 @@ class MrzError(RuntimeError):
 # .png would otherwise reach Ghostscript). The JPEG reader also opens phone-camera MPO files.
 RASTER_FORMATS = ("JPEG", "PNG", "WEBP", "GIF", "BMP", "TIFF")
 # Pixels decoded from one picture, after JPEG's reduced-scale decoding: a small file can declare a huge
-# bitmap (a 160 KB PNG of 12000x12000 is 144 Mpx, ~750 MB of memory). 50 Mpx covers camera photos and scans.
-MAX_PIXELS = 50_000_000
+# bitmap (a 160 KB PNG of 12000x12000 is 144 Mpx, ~750 MB of memory). This is the hard cap of one decode
+# (~3-4 bytes a pixel, held only until the picture is shrunk to the working size); it is separate from the
+# working size (MAX_WORK_SIDE), so a 64 Mpx PNG/WEBP or a JPEG the reader cannot reduce still opens.
+MAX_PIXELS = 100_000_000
 # The longest side of any picture the reader works on (A4 at 300 dpi is 2480x3508): a scan, a PDF page or
 # the enlarged MRZ strip. Bounds every bitmap handed to OCR to MAX_WORK_SIDE² pixels.
 MAX_WORK_SIDE = 4000
@@ -191,7 +193,8 @@ PDF_DPI = 300
 
 def open_image(path: Path, max_side: int):
     """An uploaded picture as RGB, its longest side at most max_side. Only RASTER_FORMATS are decoded, and a
-    picture over MAX_PIXELS is refused before its pixels are decoded. The file is closed on every path."""
+    picture over MAX_PIXELS is refused before its pixels are decoded; a smaller one is decoded once and
+    shrunk. The file is closed on every path."""
     from PIL import Image, UnidentifiedImageError
     try:
         with Image.open(path, formats=RASTER_FORMATS) as im:
@@ -205,6 +208,8 @@ def open_image(path: Path, max_side: int):
             w, h = im.size
             if w * h > MAX_PIXELS:
                 raise MrzError(f"Изображението е твърде голямо ({w}x{h} точки). Качете го в по-малък размер.")
+            # decode once and shrink in place (every format, every mode), so the RGB copy is working size
+            im.thumbnail((max_side, max_side))
             img = im.convert("RGB")
     except MrzError:
         raise
@@ -213,7 +218,6 @@ def open_image(path: Path, max_side: int):
                        "или PDF.") from exc
     except (OSError, ValueError, SyntaxError) as exc:   # truncated or damaged file
         raise MrzError("Изображението е повредено и не може да се прочете.") from exc
-    img.thumbnail((max_side, max_side))
     return img
 
 

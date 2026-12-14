@@ -132,7 +132,7 @@ def install_masters(conn, templates_dir: Path) -> None:
         shutil.copy2(src, templates_dir / fname)
         # a PDF overlay master brings its field map; its placeholders are the keys the map reads
         used = (pdf_overlay.install_map(src, templates_dir) if pdf_overlay.is_overlay_master(src)
-                else render.check_template(src).used)
+                else render.check_template(src, test_fill=False).used)
         tid = conn.execute(
             "INSERT INTO doc_template (name, filename, is_master, master_key, sort_order, placeholders,"
             " countries, exclude_countries, for_interview) VALUES (?,?,?,?,?,?,?,?,?)",
@@ -152,7 +152,7 @@ def install_masters(conn, templates_dir: Path) -> None:
                     continue
                 dst = templates_dir / t["filename"]
                 shutil.copy2(sm_file, dst)
-                chk = render.check_template(dst)
+                chk = render.check_template(dst, test_fill=False)
                 conn.execute("UPDATE doc_template SET placeholders=? WHERE id=?",
                              (",".join(sorted(chk.used)), t["id"]))
     # One time (a1): databases that already passed the older template-set migration still need the

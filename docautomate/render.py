@@ -1,12 +1,16 @@
 """Word template checking, filling and PDF conversion."""
 from __future__ import annotations
 
+import inspect
+import json
 import logging
 import os
 import platform
 import re
 import shutil
+import string
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,6 +20,7 @@ import functools
 import jinja2
 from jinja2 import nodes
 from jinja2.compiler import CodeGenerator
+from jinja2.runtime import LoopContext
 from jinja2.utils import _PassArg
 from jinja2.sandbox import SandboxedEnvironment, SecurityError
 from docxtpl import DocxTemplate
@@ -35,6 +40,14 @@ MAX_VALUE = 1_000_000       # characters (or items, nested ones counted too) of 
 MAX_RANGE = 10_000          # items of one range()
 MAX_OUTPUT = 20_000_000     # characters of one filled Word part (a real document.xml is well under 2 MB)
 MAX_POWER = 10_000          # largest exponent of ** on numbers
+MAX_INT_BITS = 100_000      # largest whole number * and ** may make (~30 000 digits)
+MAX_LOOP = 100_000          # items all {% for %} loops of one fill may take together (a real template: hundreds)
+# The upload test fill runs in a child process: it is stopped after CHECK_TIMEOUT seconds, and on Linux it may
+# use at most CHECK_MEMORY bytes more than the child needs to start. This bounds what the limits above miss.
+CHECK_TIMEOUT = 20
+CHECK_MEMORY = 1 << 30
+# Words a template may not use: they make bytes, which no document needs ('x'.encode(), (5).to_bytes(n)).
+_REFUSED_ATTRS = frozenset({"encode", "to_bytes"})
 
 
 class TemplateLimitError(SecurityError):
@@ -52,7 +65,7 @@ def _size(value, budget: int = MAX_VALUE + 1) -> int:
     total, stack = 0, [value]
     while stack and total <= budget:
         v = stack.pop()
-        if isinstance(v, (str, bytes)):
+        if isinstance(v, (str, bytes, bytearray)):
             total += len(v)
         elif isinstance(v, bool) or v is None:
             total += 1
@@ -78,18 +91,75 @@ def _check(estimate: int) -> None:
 
 
 _PCT_SPEC = re.compile(r"%(?:\([^)]*\))?[-#0 +]*(\d*)(?:\.(\d*))?")
-_BRACE_SPEC = re.compile(r"\{[^{}:]*:[^{}\d.]*(\d*)(?:\.(\d*))?")
+# Python's format spec: [[fill]align][sign][z][#][0][width][grouping][.precision][type]; the fill may be a digit
+_BRACE_SPEC = re.compile(r"(?:.?[<>=^])?[-+ ]?z?#?0?(\d*)[,_]?(?:\.(\d*))?", re.S)
 
 
-def _format_estimate(fmt: str, args, kwargs) -> int:
-    """Upper bound of a %- or {}-format result: every field may take the largest argument and the largest width
-    (the widths written in the format, or a number argument when the width comes from one: %*s, {:{}})."""
-    widths = [int(x) for rx in (_PCT_SPEC, _BRACE_SPEC) for m in rx.finditer(fmt) for x in m.groups() if x] or [0]
-    star = max((abs(a) for a in [*args, *kwargs.values()] if isinstance(a, int) and not isinstance(a, bool)),
-               default=0) if "*" in fmt or re.search(r"\{[^{}]*\{", fmt) else 0
-    largest = max((_size(a) for a in [*args, *kwargs.values()]), default=0)
-    fields = fmt.count("%") + fmt.count("{")
-    return len(fmt) + fields * (largest + max(max(widths), star))
+def _number(text: str) -> int:
+    """A width/precision written in a format; one too long to read counts as over every limit."""
+    return int(text) if len(text) <= 18 else MAX_VALUE + 1
+
+
+def _width_of(value) -> int | None:
+    """A format width given as an argument: a whole number or a text of digits ('{:>{}}'.format(x, '30'))."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return abs(value)
+    if isinstance(value, str) and value.strip().isdecimal():      # what int() reads
+        return _number(value.strip())
+    return None
+
+
+def _pct_estimate(fmt: str, args, kwargs) -> int:
+    """Upper bound of a %-format result: every field may take the largest argument and the largest width
+    (the widths written in the format, or a number argument when the width comes from one: %*s)."""
+    values = [*args, *kwargs.values()]
+    widths = [_number(x) for m in _PCT_SPEC.finditer(fmt) for x in m.groups() if x] or [0]
+    star = max((abs(a) for a in values if isinstance(a, int) and not isinstance(a, bool)), default=0) \
+        if "*" in fmt else 0                         # %*s takes its width from a whole-number argument only
+    largest = max((_size(a) for a in values), default=0)
+    return len(fmt) + fmt.count("%") * (largest + max(max(widths), star))
+
+
+def _brace_estimate(fmt: str, args, kwargs) -> int:
+    """Upper bound of a str.format / format_map result, read the way Python reads the format: every field may
+    take the largest argument plus its width or precision; a nested {} width is taken from the argument it
+    names (a number or a text of digits), or the largest such argument when it cannot be told."""
+    values = [*args, *kwargs.values()]
+    largest = max((_size(a) for a in values), default=0)
+    worst = max((w for w in map(_width_of, values) if w is not None), default=0)
+    auto = 0
+
+    def resolve(name: str):
+        nonlocal auto
+        if name == "":
+            auto += 1
+            return args[auto - 1] if auto - 1 < len(args) else worst
+        if name.isdigit():
+            return args[int(name)] if int(name) < len(args) else worst
+        if name.isidentifier() and name in kwargs:
+            return kwargs[name]
+        return worst                                # {0.attr}, {x[1]}, ...: assume the worst
+
+    def nested(m: re.Match) -> str:
+        value = resolve(m.group(1).split("!")[0])
+        width = _width_of(value)
+        return str(width) if width is not None else str(value) if isinstance(value, str) else ""
+
+    total = 0
+    try:
+        for literal, name, spec, _conv in string.Formatter().parse(fmt):
+            total += len(literal)
+            if name is None:
+                continue
+            resolve(name)
+            spec = re.sub(r"\{([^{}]*)\}", nested, spec or "")
+            m = _BRACE_SPEC.match(spec)
+            width = max((_number(x) for x in m.groups() if x), default=0) if m else 0
+            total += largest + width
+    except ValueError:                               # a broken format: str.format reports it itself
+        return len(fmt)
+    return total
+
 
 
 def _precheck(name: str, target, args, kwargs, method: bool = False) -> None:
@@ -116,21 +186,24 @@ def _precheck(name: str, target, args, kwargs, method: bool = False) -> None:
         _check(len(target) + (target.count("\n") + 1) * (len(width) if isinstance(width, str) else
                                                           width if isinstance(width, int) else 4))
     elif name == "wordwrap" and isinstance(target, str):
-        width, wrap = arg(0, "width", 79), arg(3, "wrapstring", None)
+        width, wrap = arg(0, "width", 79), arg(2, "wrapstring", None)
         width = width if isinstance(width, int) and width > 0 else 1
         _check(len(target) + (len(target) // width + 1) * (len(wrap) if isinstance(wrap, str) else 2))
     elif name == "join":                    # sep.join(items) or items|join(sep)
         items, sep = (arg(0, "iterable", ()), target) if method else (target, arg(0, "d", ""))
         if isinstance(items, (list, tuple, set, frozenset, dict, str)):
             _check(_size(items) + len(items) * (len(sep) if isinstance(sep, str) else 0))
-    elif name in ("format", "format_map") and isinstance(target, str):
-        _check(_format_estimate(target, args, kwargs))
+    elif name == "format" and isinstance(target, str):   # 'x'.format(...) is {}-style, the format filter %-style
+        _check((_brace_estimate if method else _pct_estimate)(target, args, kwargs))
+    elif name == "format_map" and isinstance(target, str):
+        mapping = arg(0, "mapping", {})
+        _check(_brace_estimate(target, (), mapping if isinstance(mapping, dict) else {}))
     elif name == "translate" and isinstance(target, str):
         table = arg(0, "table", None)
         if isinstance(table, dict):
             _check(len(target) * max([1] + [_size(v) for v in table.values()]))
-    elif name == "batch":
-        count = arg(0, "linecount", 0)
+    elif name in ("batch", "slice"):        # batch(linecount) / slice(slices): that many lists are made
+        count = arg(0, "linecount" if name == "batch" else "slices", 0)
         if isinstance(count, int):
             _check(count)
     elif method and name in ("append", "extend", "insert", "update", "setdefault", "add") and \
@@ -138,16 +211,52 @@ def _precheck(name: str, target, args, kwargs, method: bool = False) -> None:
         _check(_size(target) + sum(_size(a) for a in [*args, *kwargs.values()]))
 
 
+_SIZED = (str, bytes, bytearray, list, tuple, dict)       # results checked after a filter or method
+
+
+def _by_name(sig: inspect.Signature, skip: list[str], args, kwargs):
+    """The arguments of a filter call by parameter name (positional ones too), without the first `skip`
+    parameters (context/environment and the value), so a check never reads an argument from a wrong position.
+    *args stay positional; a call that does not fit the signature is left to the filter to report."""
+    try:
+        bound = sig.bind_partial(*args, **kwargs).arguments
+    except TypeError:
+        return args[len(skip):], kwargs
+    rest, named = (), {}
+    for pname, value in bound.items():
+        kind = sig.parameters[pname].kind
+        if kind is inspect.Parameter.VAR_POSITIONAL:
+            rest = value
+        elif kind is inspect.Parameter.VAR_KEYWORD:
+            named.update(value)
+        elif pname not in skip:
+            named[pname] = value
+    return rest, named
+
+
 def _guarded_filter(name: str, func):
     passes_first = _PassArg.from_obj(func) is not None      # context / eval context / environment comes first
+    # The signature of the function that does the work. Jinja's async-aware filters (slice, join, ...) wrap
+    # it, and the wrapper alone takes the context argument: then it is not in the signature, `lead` drops it.
+    inner = inspect.unwrap(func)
+    lead = 1 if passes_first and _PassArg.from_obj(inner) is None else 0
+    try:
+        sig = inspect.signature(inner)
+        skip = list(sig.parameters)[:(2 if passes_first and not lead else 1)]
+        if any(sig.parameters[p].kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
+               for p in skip):
+            sig = None
+    except (TypeError, ValueError):
+        sig = None
 
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
         plain = args[1:] if passes_first else args
         if plain:
-            _precheck(name, plain[0], plain[1:], kwargs)
+            rest, named = _by_name(sig, skip, args[lead:], kwargs) if sig is not None else (plain[1:], kwargs)
+            _precheck(name, plain[0], rest, named)
         result = func(*args, **kwargs)
-        if isinstance(result, (str, list, tuple, dict)):
+        if isinstance(result, _SIZED):
             _check(_size(result))
         return result
     return wrapper
@@ -161,15 +270,41 @@ def _limited_range(*args):
 
 
 class _LimitedCodeGenerator(CodeGenerator):
-    def visit_Concat(self, node, frame):     # {{ a ~ b }}: the joined text is checked like a + b
+    def _limited(self, visit, node, frame):
         self.write("environment.limit_value(")
-        super().visit_Concat(node, frame)
+        visit(node, frame)
         self.write(")")
+
+    def visit_Concat(self, node, frame):     # {{ a ~ b }}: the joined text is checked like a + b
+        self._limited(super().visit_Concat, node, frame)
+
+    # [a, a, a], (a, a), {'x': a}: checked when built, before a nested value is turned into a long text
+    def visit_List(self, node, frame):
+        self._limited(super().visit_List, node, frame)
+
+    def visit_Dict(self, node, frame):
+        self._limited(super().visit_Dict, node, frame)
+
+    def visit_Tuple(self, node, frame):
+        if node.ctx == "load":                # not the names of {% for a, b in ... %} / {% set a, b = ... %}
+            self._limited(super().visit_Tuple, node, frame)
+        else:
+            super().visit_Tuple(node, frame)
+
+    def visit_For(self, node, frame):         # {% for x in it %} -> for x in environment.limit_loop(it)
+        iterable = node.iter
+        node.iter = nodes.Call(nodes.EnvironmentAttribute("limit_loop"), [iterable], [], None, None,
+                               lineno=iterable.lineno)
+        try:
+            super().visit_For(node, frame)
+        finally:
+            node.iter = iterable
 
 
 class LimitedSandbox(SandboxedEnvironment):
-    """The sandbox plus size limits: *, +, %, ** and ~, string/list filters and methods, range() and the
-    whole filled text. Over a limit -> TemplateLimitError with a Bulgarian message."""
+    """The sandbox plus limits: *, +, %, ** and ~, string/list filters and methods, list/tuple/dict literals,
+    range(), the steps of all loops, whole numbers and the whole filled text; no bytes. Over a limit ->
+    TemplateLimitError with a Bulgarian message. One environment fills one document (the loop count is its own)."""
     intercepted_binops = frozenset(["*", "+", "%", "**"])
     code_generator_class = _LimitedCodeGenerator
 
@@ -177,35 +312,63 @@ class LimitedSandbox(SandboxedEnvironment):
         super().__init__(*args, **kwargs)
         self.filters = {name: _guarded_filter(name, f) for name, f in self.filters.items()}
         self.globals["range"] = _limited_range
+        self.loop_steps = 0
 
     @staticmethod
     def limit_value(value):
         _check(_size(value))
         return value
 
+    def limit_loop(self, iterable):
+        for item in iterable:
+            self.loop_steps += 1
+            if self.loop_steps > MAX_LOOP:
+                raise _too_big(f"дълъг цикъл (над {MAX_LOOP:,} стъпки общо)".replace(",", " "))
+            yield item
+
+    def is_safe_attribute(self, obj, attr, value):
+        return attr not in _REFUSED_ATTRS and super().is_safe_attribute(obj, attr, value)
+
+    def unsafe_undefined(self, obj, attribute):
+        return self.undefined(f"„{attribute}“ не е позволено в бланка. Поправете бланката в Word и я качете отново.",
+                              name=attribute, obj=obj, exc=SecurityError)
+
     def call_binop(self, context, operator, left, right):
-        sized = (str, bytes, list, tuple)
+        sized = (str, bytes, bytearray, list, tuple)
+        whole = isinstance(left, int) and isinstance(right, int)
         if operator == "*":
             seq, n = (left, right) if isinstance(left, sized) else (right, left)
             if isinstance(seq, sized) and isinstance(n, int):
                 _check(_size(seq) * max(n, 0))
+            elif whole and left.bit_length() + right.bit_length() > MAX_INT_BITS:
+                raise self._too_big_number()
         elif operator == "+" and isinstance(left, sized) and isinstance(right, sized):
             _check(_size(left) + _size(right))
         elif operator == "%" and isinstance(left, str):
             args = right if isinstance(right, tuple) else (right,)
-            _check(_format_estimate(left, args, right if isinstance(right, dict) else {}))
+            _check(_pct_estimate(left, args, right if isinstance(right, dict) else {}))
         elif operator == "**" and isinstance(left, (int, float)) and isinstance(right, (int, float)):
             if abs(right) > MAX_POWER and abs(left) > 1:
                 raise _too_big(f"голямо число (степен над {MAX_POWER:,})".replace(",", " "))
+            # the size of the result, not only the exponent: (10 ** 10000) ** 1000 has a small exponent each
+            if whole and right > 0 and abs(left) > 1 and abs(left).bit_length() * right > MAX_INT_BITS:
+                raise self._too_big_number()
         return super().call_binop(context, operator, left, right)
 
+    @staticmethod
+    def _too_big_number() -> TemplateLimitError:
+        return _too_big(f"голямо число (над {MAX_INT_BITS * 30103 // 100000:,} цифри)".replace(",", " "))
+
     def call(__self, __context, __obj, *args, **kwargs):  # noqa: N805,B902 - same signature as Jinja's
+        if isinstance(__obj, LoopContext) and args:            # loop(children) of a recursive loop counts too
+            args = (__self.limit_loop(args[0]), *args[1:])
         target = getattr(__obj, "__wrapped__", __obj)          # str.format comes wrapped by the sandbox
         owner = getattr(target, "__self__", None)
-        if owner is not None and not isinstance(owner, type) and isinstance(owner, (str, list, dict, set)):
+        if owner is not None and not isinstance(owner, type) and \
+                isinstance(owner, (str, bytes, bytearray, list, dict, set)):
             _precheck(getattr(target, "__name__", ""), owner, args, kwargs, method=True)
         result = super().call(__context, __obj, *args, **kwargs)
-        if owner is not None and isinstance(result, (str, list, tuple, dict)):
+        if owner is not None and isinstance(result, _SIZED):
             _check(_size(result))
         return result
 
@@ -220,8 +383,9 @@ class LimitedSandbox(SandboxedEnvironment):
 
 
 def _jinja_env() -> jinja2.Environment:
-    # Sandboxed: an uploaded template cannot reach Python internals (no code execution) nor ask for unbounded
-    # memory or time (LimitedSandbox).
+    # Sandboxed: an uploaded template cannot reach Python internals (no code execution). LimitedSandbox
+    # bounds what one fill may build and how many loop steps it may take; the upload test fill also runs in a
+    # child process with a time (and on Linux memory) limit, see _test_fill.
     # StrictUndefined: a misspelled tag fails loudly instead of printing nothing.
     return LimitedSandbox(undefined=jinja2.StrictUndefined, autoescape=True)
 
@@ -263,8 +427,9 @@ def _collect(ast: nodes.Template) -> tuple[set[str], set[str]]:
     return dotted, bare
 
 
-def check_template(path: Path) -> TemplateCheck:
-    """Find every {{ tag }} in a .docx, report unknown or broken ones, and try a test fill."""
+def check_template(path: Path, test_fill: bool = True) -> TemplateCheck:
+    """Find every {{ tag }} in a .docx, report unknown or broken ones, and try a test fill (in a child process;
+    test_fill=False only for a master shipped with the code, whose placeholders are all that is read)."""
     res = TemplateCheck(ok=False)
     try:
         tpl = DocxTemplate(str(path))
@@ -291,14 +456,88 @@ def check_template(path: Path) -> TemplateCheck:
     res.unknown = sorted(set(res.unknown))
     res.used = {k for k in res.used if k in PLACEHOLDERS}
 
-    if not res.errors and not res.unknown:
-        try:
-            with tempfile.TemporaryDirectory() as tmp:
-                fill_docx(path, sample_context(), Path(tmp) / "test.docx")
-        except Exception as exc:
-            res.errors.append(f"Пробното попълване не успя: {exc}")
+    if test_fill and not res.errors and not res.unknown:
+        error = _test_fill(path)
+        if error:
+            res.errors.append(error)
     res.ok = not res.errors and not res.unknown
     return res
+
+
+# The upload test fill, in a child process: a template that runs too long is stopped, and on Linux one that
+# asks for too much memory dies alone, whatever construct it uses; the web process only waits.
+_CHILD_CODE = ("import sys; sys.path.insert(0, sys.argv[3]); "
+               "from docautomate.render import _test_fill_child; _test_fill_child(sys.argv[1], sys.argv[2])")
+_PKG_ROOT = Path(__file__).resolve().parent.parent
+_MSG_TIMEOUT = ("Пробното попълване на бланката продължи твърде дълго (над {:g} секунди) и беше спряно – вероятно "
+                "много дълъг цикъл в бланката. Поправете бланката в Word и я качете отново.")
+_MSG_MEMORY = ("Бланката иска твърде много памет при пробното попълване – вероятно грешка в поле или цикъл на "
+               "бланката. Поправете бланката в Word и я качете отново.")
+_MSG_DIED = ("Пробното попълване на бланката спря неочаквано – вероятно бланката иска твърде много памет. "
+             "Поправете бланката в Word и я качете отново.")
+
+
+def _limit_child_memory() -> None:
+    """Linux: the child may use CHECK_MEMORY bytes of address space more than it has now (after start-up).
+    Windows has no such limit here; the time limit still holds."""
+    try:
+        import resource
+    except ImportError:
+        return
+    used = 0
+    try:
+        with open("/proc/self/statm", encoding="ascii") as f:
+            used = int(f.read().split()[0]) * os.sysconf("SC_PAGE_SIZE")
+    except (OSError, ValueError, IndexError, AttributeError):
+        pass
+    _soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+    limit = used + CHECK_MEMORY
+    if hard != resource.RLIM_INFINITY:
+        limit = min(limit, hard)
+    resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
+
+
+def _test_fill_child(template: str, result: str) -> None:
+    """Runs in the child: fill the template with the sample data, write {"error": message or null}."""
+    _limit_child_memory()
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            fill_docx(Path(template), sample_context(), Path(tmp) / "test.docx")
+        error = None
+    except MemoryError:
+        error = _MSG_MEMORY
+    except Exception as exc:  # noqa: BLE001 - every failure is reported to the user
+        error = f"Пробното попълване не успя: {exc}"
+    Path(result).write_text(json.dumps({"error": error}), encoding="utf-8")
+
+
+def _test_fill(path: Path) -> str | None:
+    """Fill `path` with the sample data in a child process. Returns the error to show, or None."""
+    kw: dict = {}
+    if os.name == "nt":
+        kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    else:
+        kw["start_new_session"] = True
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:   # a child that would not die
+        result = Path(tmp) / "result.json"
+        cmd = [sys.executable, "-I", "-c", _CHILD_CODE, str(Path(path).resolve()), str(result), str(_PKG_ROOT)]
+        with tempfile.TemporaryFile() as errf:
+            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=errf, stderr=errf, cwd=_PKG_ROOT, **kw)
+            try:
+                code = proc.wait(timeout=CHECK_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                _kill_tree(proc)
+                return _MSG_TIMEOUT.format(CHECK_TIMEOUT)
+            except BaseException:
+                _kill_tree(proc)
+                raise
+            errf.seek(0)
+            err = errf.read()[-500:].decode("utf-8", "replace")
+        try:
+            return json.loads(result.read_text(encoding="utf-8"))["error"]
+        except (OSError, ValueError, KeyError, TypeError):
+            log.warning("template test fill exited %s without a result: %s", code, err)
+            return _MSG_DIED
 
 
 def _snippet(src: str, lineno: int | None) -> str:
@@ -484,7 +723,7 @@ def pdf_is_readable(pdf: Path) -> bool:
 
 
 def _kill_tree(proc: subprocess.Popen) -> None:
-    """Kill the converter and every process it started (soffice -> oosplash -> soffice.bin)."""
+    """Kill a child and every process it started (soffice -> oosplash -> soffice.bin, the template test fill)."""
     try:
         if os.name == "nt":
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL,
