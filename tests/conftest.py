@@ -14,21 +14,48 @@ os.environ.setdefault("DOCAUTOMATE_FAST_DB", "1")
 if os.environ.get("DOCAUTOMATE_TEST_ALLOW_COM") != "1":
     os.environ["DOCAUTOMATE_NO_PDF_COM"] = "1"
 
-# The Airtable switches the shell may carry (the server units set DOCAUTOMATE_NO_AIRTABLE=1, an operator may have
-# exported a real AIRTABLE_TOKEN) never reach a test: every test starts from "no token, not switched off" and a
-# test that needs the sync on sets its own fake token. A real token is therefore never used by the suite.
-_INHERITED_AIRTABLE = ("DOCAUTOMATE_NO_AIRTABLE", "AIRTABLE_TOKEN")
+# What the shell may carry never reaches a test (battery KIT-R1, X4): the server units set DOCAUTOMATE_NO_AIRTABLE=1
+# and the instance switches (DOCAUTOMATE_PORTAL_KEY, DOCAUTOMATE_LEASING, STAFCONSULT_URL, PORTAL_HOSTS, SYNCHRO_URL);
+# an operator may have exported a real AIRTABLE_TOKEN or ANTHROPIC_API_KEY. Every test starts from the main instance
+# with no token and no key; a test that needs one of them sets its own with monkeypatch. They are taken out of the
+# process once here (so session fixtures such as the seeded data_dir are built clean too) and again before every
+# test (so a value one test leaked into os.environ is gone for the next).
+_INHERITED_ENV = ("DOCAUTOMATE_NO_AIRTABLE", "AIRTABLE_TOKEN", "ANTHROPIC_API_KEY",
+                  "DOCAUTOMATE_PORTAL_KEY", "DOCAUTOMATE_LEASING", "STAFCONSULT_URL", "PORTAL_HOSTS", "SYNCHRO_URL")
+for _name in _INHERITED_ENV:
+    os.environ.pop(_name, None)
 
 
 @pytest.fixture(autouse=True)
-def _no_inherited_airtable(monkeypatch):
-    for name in _INHERITED_AIRTABLE:
+def _no_inherited_env(monkeypatch):
+    for name in _INHERITED_ENV:
         monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_anthropic_client(request, monkeypatch):
+    """No test builds a real Anthropic client (it would call api.anthropic.com, with a real key at a cost): the
+    constructors raise. A test that needs the real class opts in with @pytest.mark.allow_anthropic_client."""
+    if request.node.get_closest_marker("allow_anthropic_client"):
+        return
+    try:
+        import anthropic
+    except ImportError:  # pragma: no cover
+        return
+
+    def _refuse(*a, **kw):
+        raise RuntimeError("tests never build a real Anthropic client; pass client= or mark the test "
+                           "allow_anthropic_client")
+
+    monkeypatch.setattr(anthropic, "Anthropic", _refuse)
+    monkeypatch.setattr(anthropic, "AsyncAnthropic", _refuse)
 
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "production_settings: run with the production password hash and the "
                                        "production SQLite journal (no Test Turbo shortcuts)")
+    config.addinivalue_line("markers", "allow_anthropic_client: the test may build a real anthropic.Anthropic "
+                                       "client (all others get one that raises)")
 
 
 @pytest.fixture(autouse=True)

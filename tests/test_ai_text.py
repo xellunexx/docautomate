@@ -186,6 +186,7 @@ def test_dotenv_loader_does_not_override(tmp_path, monkeypatch):
     env.write_text('# comment\nANTHROPIC_API_KEY="sk-test"\nexport OTHER_X=1\nAIRTABLE_TOKEN=keep\n', encoding="utf-8")
     monkeypatch.setenv("AIRTABLE_TOKEN", "already")
     monkeypatch.delenv("OTHER_X", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)  # teardown takes the loaded key out again (KIT-R1)
     ai_text.load_dotenv(env)
     assert os.environ["ANTHROPIC_API_KEY"] == "sk-test" and os.environ["OTHER_X"] == "1"
     assert os.environ["AIRTABLE_TOKEN"] == "already"

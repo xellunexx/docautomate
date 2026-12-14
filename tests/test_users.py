@@ -1,7 +1,9 @@
 """Stage 4 of the задание: users, super user rights, Assigned and the change history."""
 from pathlib import Path
 
-from conftest import make_user
+import pytest
+
+from conftest import create_app, make_user
 from docautomate.db import connect
 
 from test_app import _employer, _id_from, _setup_case
@@ -193,9 +195,24 @@ def _super_only_rules(app):
     return found
 
 
-def test_every_super_user_page_refuses_a_plain_user(client, app):
+# The Staff Management instance (portal key stafconsult, leasing on) has its own super-only pages (battery KIT-R3).
+SM_SUPER_ONLY_PAGES = SUPER_ONLY_PAGES | {"/leasing/settings", "/leasing/reports"}
+
+
+@pytest.mark.parametrize("instance", ["docautomate", "stafconsult"])
+def test_every_super_user_page_refuses_a_plain_user(instance, request, tmp_path, monkeypatch):
+    if instance == "stafconsult":
+        monkeypatch.setenv("DOCAUTOMATE_PORTAL_KEY", "stafconsult")
+        monkeypatch.setenv("DOCAUTOMATE_LEASING", "1")
+        app = create_app(data_dir=tmp_path / "data-stafconsult", testing=True)
+        make_user(app, "test", "Тест Тестов", is_super=True)
+        expected = SM_SUPER_ONLY_PAGES
+    else:
+        request.getfixturevalue("client")  # the office owner exists, as in every main-instance test
+        app = request.getfixturevalue("app")
+        expected = SUPER_ONLY_PAGES
     rules = _super_only_rules(app)
-    assert SUPER_ONLY_PAGES <= {r.rule for r in rules}
+    assert expected <= {r.rule for r in rules}
     make_user(app, "obikn", "Обикновен")
     plain, r = _login(app, "obikn")
     assert r.status_code == 302
