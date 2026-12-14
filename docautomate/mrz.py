@@ -181,14 +181,29 @@ class MrzError(RuntimeError):
 # .png would otherwise reach Ghostscript). The JPEG reader also opens phone-camera MPO files.
 RASTER_FORMATS = ("JPEG", "PNG", "WEBP", "GIF", "BMP", "TIFF")
 # Pixels decoded from one picture, after JPEG's reduced-scale decoding: a small file can declare a huge
-# bitmap (a 160 KB PNG of 12000x12000 is 144 Mpx, ~750 MB of memory). This is the hard cap of one decode
-# (~3-4 bytes a pixel, held only until the picture is shrunk to the working size); it is separate from the
-# working size (MAX_WORK_SIDE), so a 64 Mpx PNG/WEBP or a JPEG the reader cannot reduce still opens.
+# bitmap (a 160 KB PNG of 12000x12000 is 144 Mpx, ~580 MB of memory). Two hard caps of one decode (held only
+# until the picture is shrunk to the working size), separate from the working size (MAX_WORK_SIDE):
+# MAX_PIXELS, and MAX_DECODE_BYTES for the memory the decoded picture takes. Pillow keeps 1 byte a pixel for
+# 1/L/P, 2 for I;16 and 4 for every other mode (RGB included, measured), so a 64 Mpx RGB PNG/WEBP (a phone
+# photo size, 257 MB) still opens, a 4-byte picture stops at ~65 Mpx and a gray scan at MAX_PIXELS.
 MAX_PIXELS = 100_000_000
+MAX_DECODE_BYTES = 260_000_000
+# 1-bit and palette pictures are turned into this mode before they are shrunk: Pillow shrinks '1' and 'P'
+# pixel by pixel (NEAREST), which drops thin strokes; 'L'/'RGB' are shrunk with smoothing.
+_SMOOTH_MODE = {"1": "L", "P": "RGB", "PA": "RGB"}
 # The longest side of any picture the reader works on (A4 at 300 dpi is 2480x3508): a scan, a PDF page or
 # the enlarged MRZ strip. Bounds every bitmap handed to OCR to MAX_WORK_SIDE² pixels.
 MAX_WORK_SIDE = 4000
 PDF_DPI = 300
+
+
+def _bytes_per_pixel(mode: str) -> int:
+    """Memory Pillow keeps for one pixel of a decoded picture in this mode."""
+    if mode in ("1", "L", "P"):
+        return 1
+    if mode.startswith("I;16"):
+        return 2
+    return 4
 
 
 def open_image(path: Path, max_side: int):
@@ -206,11 +221,14 @@ def open_image(path: Path, max_side: int):
             if r > 1:
                 im.draft("RGB", (max(1, int(w / r)), max(1, int(h / r))))
             w, h = im.size
-            if w * h > MAX_PIXELS:
+            smooth = _SMOOTH_MODE.get(im.mode)
+            held = _bytes_per_pixel(im.mode) + (_bytes_per_pixel(smooth) if smooth else 0)
+            if w * h > MAX_PIXELS or w * h * held > MAX_DECODE_BYTES:
                 raise MrzError(f"Изображението е твърде голямо ({w}x{h} точки). Качете го в по-малък размер.")
-            # decode once and shrink in place (every format, every mode), so the RGB copy is working size
-            im.thumbnail((max_side, max_side))
-            img = im.convert("RGB")
+            # decode once and shrink in place (every format), so the RGB copy is working size
+            img = im.convert(smooth) if smooth else im
+            img.thumbnail((max_side, max_side))
+            img = img.convert("RGB")
     except MrzError:
         raise
     except (UnidentifiedImageError, Image.DecompressionBombError) as exc:

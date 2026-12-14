@@ -12,6 +12,8 @@ import string
 import subprocess
 import sys
 import tempfile
+import time
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -46,6 +48,9 @@ MAX_LOOP = 100_000          # items all {% for %} loops of one fill may take tog
 # use at most CHECK_MEMORY bytes more than the child needs to start. This bounds what the limits above miss.
 CHECK_TIMEOUT = 20
 CHECK_MEMORY = 1 << 30
+# Every fill (generation with the real data too, in the web process) is stopped after FILL_TIMEOUT seconds: the
+# sandbox looks at the clock at every loop step, call, operator, filter and output chunk. A real fill: < 1 s.
+FILL_TIMEOUT = 20
 # Words a template may not use: they make bytes, which no document needs ('x'.encode(), (5).to_bytes(n)).
 _REFUSED_ATTRS = frozenset({"encode", "to_bytes"})
 
@@ -88,6 +93,27 @@ def _size(value, budget: int = MAX_VALUE + 1) -> int:
 def _check(estimate: int) -> None:
     if estimate > MAX_VALUE:
         raise _too_big(f"дълъг текст или списък (над {MAX_VALUE:,} знака)".replace(",", " "))
+
+
+def _collect_lazy(value, tick=None):
+    """A lazy iterable (the output of map/select/reversed, a generator) as a list, collected item by item
+    under MAX_VALUE, so what a filter or method does with it (join, list, extend, ...) can be checked before
+    the work. Anything else is returned as it is; a loop's own `loop` object is left alone."""
+    if not isinstance(value, Iterator) or isinstance(value, LoopContext):
+        return value
+    out, total = [], 0
+    for item in value:
+        if tick is not None:
+            tick()
+        total += 1 + _size(item, MAX_VALUE + 1 - total)
+        _check(total)
+        out.append(item)
+    return out
+
+
+def _collect_args(args, kwargs, tick=None):
+    return (tuple(_collect_lazy(a, tick) for a in args),
+            {k: _collect_lazy(v, tick) for k, v in kwargs.items()})
 
 
 _PCT_SPEC = re.compile(r"%(?:\([^)]*\))?[-#0 +]*(\d*)(?:\.(\d*))?")
@@ -234,7 +260,7 @@ def _by_name(sig: inspect.Signature, skip: list[str], args, kwargs):
     return rest, named
 
 
-def _guarded_filter(name: str, func):
+def _guarded_filter(name: str, func, env: "LimitedSandbox"):
     passes_first = _PassArg.from_obj(func) is not None      # context / eval context / environment comes first
     # The signature of the function that does the work. Jinja's async-aware filters (slice, join, ...) wrap
     # it, and the wrapper alone takes the context argument: then it is not in the signature, `lead` drops it.
@@ -251,6 +277,8 @@ def _guarded_filter(name: str, func):
 
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
+        env.tick()
+        args, kwargs = _collect_args(args, kwargs, env.tick)     # map(...)|join(...): sized before the work
         plain = args[1:] if passes_first else args
         if plain:
             rest, named = _by_name(sig, skip, args[lead:], kwargs) if sig is not None else (plain[1:], kwargs)
@@ -260,6 +288,13 @@ def _guarded_filter(name: str, func):
             _check(_size(result))
         return result
     return wrapper
+
+
+def _limited_lipsum(n=5, html=True, min=20, max=100):     # noqa: A002 - Jinja's own argument names
+    """lipsum() with its size checked first: n paragraphs of up to `max` words (a word: up to ~12 signs)."""
+    if isinstance(n, int) and isinstance(max, int):
+        _check(n * (max * 12 + 20))
+    return jinja2.utils.generate_lorem_ipsum(n=n, html=html, min=min, max=max)
 
 
 def _limited_range(*args):
@@ -310,17 +345,28 @@ class LimitedSandbox(SandboxedEnvironment):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.filters = {name: _guarded_filter(name, f) for name, f in self.filters.items()}
+        self.filters = {name: _guarded_filter(name, f, self) for name, f in self.filters.items()}
         self.globals["range"] = _limited_range
+        self.globals["lipsum"] = _limited_lipsum
         self.loop_steps = 0
+        self.deadline = time.monotonic() + FILL_TIMEOUT       # one environment fills one document
 
-    @staticmethod
-    def limit_value(value):
+    def tick(self) -> None:
+        """Stop a fill that has run longer than FILL_TIMEOUT (checked between steps; one step is bounded by
+        the size limits, so it ends soon after)."""
+        if time.monotonic() > self.deadline:
+            raise TemplateLimitError(
+                f"Попълването на бланката продължи твърде дълго (над {FILL_TIMEOUT:g} секунди) и беше спряно – "
+                "вероятно много дълъг цикъл в бланката. Поправете бланката в Word и я качете отново.")
+
+    def limit_value(self, value):
+        self.tick()
         _check(_size(value))
         return value
 
     def limit_loop(self, iterable):
         for item in iterable:
+            self.tick()
             self.loop_steps += 1
             if self.loop_steps > MAX_LOOP:
                 raise _too_big(f"дълъг цикъл (над {MAX_LOOP:,} стъпки общо)".replace(",", " "))
@@ -334,6 +380,7 @@ class LimitedSandbox(SandboxedEnvironment):
                               name=attribute, obj=obj, exc=SecurityError)
 
     def call_binop(self, context, operator, left, right):
+        self.tick()
         sized = (str, bytes, bytearray, list, tuple)
         whole = isinstance(left, int) and isinstance(right, int)
         if operator == "*":
@@ -360,21 +407,25 @@ class LimitedSandbox(SandboxedEnvironment):
         return _too_big(f"голямо число (над {MAX_INT_BITS * 30103 // 100000:,} цифри)".replace(",", " "))
 
     def call(__self, __context, __obj, *args, **kwargs):  # noqa: N805,B902 - same signature as Jinja's
+        __self.tick()
         if isinstance(__obj, LoopContext) and args:            # loop(children) of a recursive loop counts too
             args = (__self.limit_loop(args[0]), *args[1:])
         target = getattr(__obj, "__wrapped__", __obj)          # str.format comes wrapped by the sandbox
         owner = getattr(target, "__self__", None)
         if owner is not None and not isinstance(owner, type) and \
                 isinstance(owner, (str, bytes, bytearray, list, dict, set)):
+            # 'sep'.join(gen), list.extend(gen): the lazy argument is collected (and sized) before the work
+            args, kwargs = _collect_args(args, kwargs, __self.tick)
             _precheck(getattr(target, "__name__", ""), owner, args, kwargs, method=True)
         result = super().call(__context, __obj, *args, **kwargs)
-        if owner is not None and isinstance(result, _SIZED):
+        if isinstance(result, _SIZED):                         # every call: methods, globals, macros
             _check(_size(result))
         return result
 
     def concat(self, chunks):                                   # the filled text of a template part
         out, total = [], 0
         for chunk in chunks:
+            self.tick()
             total += len(chunk)
             if total > MAX_OUTPUT:
                 raise _too_big(f"голям документ (над {MAX_OUTPUT // 1_000_000} милиона знака)")
@@ -384,8 +435,9 @@ class LimitedSandbox(SandboxedEnvironment):
 
 def _jinja_env() -> jinja2.Environment:
     # Sandboxed: an uploaded template cannot reach Python internals (no code execution). LimitedSandbox
-    # bounds what one fill may build and how many loop steps it may take; the upload test fill also runs in a
-    # child process with a time (and on Linux memory) limit, see _test_fill.
+    # bounds what one fill may build, how many loop steps and how long (FILL_TIMEOUT) it may take - generation
+    # with the real data included, which may reach branches the sample data never does; the upload test fill
+    # also runs in a child process with a time (and on Linux memory) limit, see _test_fill.
     # StrictUndefined: a misspelled tag fails loudly instead of printing nothing.
     return LimitedSandbox(undefined=jinja2.StrictUndefined, autoescape=True)
 
@@ -475,6 +527,10 @@ _MSG_MEMORY = ("Бланката иска твърде много памет п�
                "бланката. Поправете бланката в Word и я качете отново.")
 _MSG_DIED = ("Пробното попълване на бланката спря неочаквано – вероятно бланката иска твърде много памет. "
              "Поправете бланката в Word и я качете отново.")
+# The child left no result and did not run out of memory (it could not start, a broken install, ...): the
+# template is not to blame, so the user is sent to the administrator; the reason is logged as an error.
+_MSG_NOT_RUN = ("Пробното попълване на бланката не можа да се изпълни – проверката не работи. "
+                "Обадете се на администратора.")
 
 
 def _limit_child_memory() -> None:
@@ -536,8 +592,13 @@ def _test_fill(path: Path) -> str | None:
         try:
             return json.loads(result.read_text(encoding="utf-8"))["error"]
         except (OSError, ValueError, KeyError, TypeError):
-            log.warning("template test fill exited %s without a result: %s", code, err)
-            return _MSG_DIED
+            # killed by a signal (the OOM killer, an abort when memory ran out) or a MemoryError the child
+            # could not report: the template asked for too much; anything else is the check itself failing
+            if code < 0 or "MemoryError" in err:
+                log.warning("template test fill ran out of memory (exit %s): %s", code, err)
+                return _MSG_DIED
+            log.error("template test fill could not run (exit %s): %s", code, err)
+            return _MSG_NOT_RUN
 
 
 def _snippet(src: str, lineno: int | None) -> str:
