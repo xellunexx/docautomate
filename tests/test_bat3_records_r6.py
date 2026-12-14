@@ -149,6 +149,25 @@ def test_no_released_hash_ever_leaves_the_list():
     assert not lost, lost
 
 
+def test_every_committed_version_of_every_master_is_released():
+    """Review R6REC-1 (measured): 7 masters had earlier committed versions missing from "released", so an
+    installation still on one of those copies was never replaced. Every blob a master file ever had in git
+    history must be listed (oldest first)."""
+    if shutil.which("git") is None or _git("rev-parse", "--git-dir").returncode != 0:
+        pytest.skip("no git history here")
+    released = _released()
+    missing = []
+    for path in _master_files():
+        rel = path.relative_to(MASTERS).as_posix()
+        for c in _git("log", "--format=%H", "--", f"masters/{rel}").stdout.decode().split():
+            blob = _git("show", f"{c}:masters/{rel}")
+            if blob.returncode == 0:      # the commit that deleted or renamed it has no blob
+                h = hashlib.sha256(blob.stdout).hexdigest()
+                if h not in released.get(rel, []):
+                    missing.append((rel, c[:7], h[:8]))
+    assert not missing, missing
+
+
 def test_superseded_versions_are_the_released_ones_but_the_current(app, tmp_path, monkeypatch):
     from docautomate import app as app_mod
     (tmp_path / "sm").mkdir()
