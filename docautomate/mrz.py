@@ -185,9 +185,14 @@ RASTER_FORMATS = ("JPEG", "PNG", "WEBP", "GIF", "BMP", "TIFF")
 # from the working size (MAX_WORK_SIDE): MAX_PIXELS, and MAX_DECODE_BYTES for the memory every working copy
 # of the decode takes at its peak (_decode_peak): the decoded picture (Pillow keeps 1 byte a pixel for 1/L/P,
 # 2 for I;16 and 4 for every other mode, RGB included), the smoothing copy made before the shrink, and the
-# shrink's own intermediate and result. A 64 Mpx RGB PNG/WEBP (8000x8000: 448 MB counted, 459 MB peak
-# measured) still opens; RGBA (8 bytes a pixel with its RGB copy) stops at ~56 Mpx (7480x7480: 448 MB
-# counted, 458 MB measured; a 64 Mpx RGBA PNG took 716 MB before it was counted and is now refused).
+# shrink's own intermediate and result, plus the buffers a format's decoder makes itself (_DECODER_BUFFERS).
+# Measured peaks (PeakPagefileUsage, Pillow 13, Windows): a 64 Mpx RGB PNG (8000x8000: 448 MB counted, 459 MB
+# measured) still opens, as do 6000x6000 BMP/TIFF/GIF/JPEG (304 counted, 307-314 measured); RGBA (8 bytes a
+# pixel with its RGB copy) stops at ~56 Mpx (7480x7480 PNG: 448 counted, 458 measured; a 64 Mpx RGBA PNG took
+# 716 MB before it was counted and is refused). WEBP stops at 25 Mpx (5000x5000: 444 counted): 8000x8000 RGB
+# WEBP 1024 counted, 1034 measured, refused; 5300x5300 486 counted, 495 measured, refused. libwebp makes its
+# canvases inside Image.open, so a WEBP is first measured from its header (_check_webp_header): a refused
+# 6000x6000 WEBP took 296 MB to say no before that, under 20 MB now.
 MAX_PIXELS = 100_000_000
 MAX_DECODE_BYTES = 450_000_000
 # Pictures turned into this mode before they are shrunk: Pillow shrinks '1' and 'P' pixel by pixel (NEAREST),
@@ -210,11 +215,28 @@ def _bytes_per_pixel(mode: str) -> int:
     return 4
 
 
-def _decode_peak(w: int, h: int, mode: str, max_side: int) -> int:
-    """Bytes open_image holds at its peak for a w x h picture decoded in `mode`: the decoded picture and its
-    smoothing copy together, then that copy (or the decoded picture) with what thumbnail makes - the reduce()
-    copy when it reduces by a whole factor, the horizontal pass (new width x old height; Pillow resizes
-    horizontally first) and the result."""
+# Full-size 4-byte (RGBA/RGBX) buffers a reader keeps besides the Pillow picture, per format: (held from
+# Image.open until the file is closed, made only while the pixels load). Pillow's WEBP reader opens every file
+# with libwebp's animation decoder, which holds two canvases (measured: 2 x w*h*4 right after open), and
+# load() gets the frame as one more bytes copy (measured: 4 x w*h*4 at the end of load). Every other reader
+# here decodes straight into the picture (measured within ~10 MB of the count, see MAX_DECODE_BYTES).
+_DECODER_BUFFERS = {"WEBP": (2, 1)}
+
+
+def _decode_peak(w: int, h: int, mode: str, max_side: int, fmt: str | None = None) -> int:
+    """Bytes open_image holds at its peak for a w x h picture decoded in `mode` by the `fmt` reader: the
+    decoded picture and its smoothing copy together, then that copy (or the decoded picture) with what
+    thumbnail makes - the reduce() copy when it reduces by a whole factor, the horizontal pass (new width x
+    old height; Pillow resizes horizontally first) and the result; plus the reader's own buffers (all of
+    the time: the held ones; while loading: the load-time ones, next to the decoded picture)."""
+    held, loading = _DECODER_BUFFERS.get(fmt or "", (0, 0))
+    canvas = w * h * 4
+    return held * canvas + max(loading * canvas + w * h * _bytes_per_pixel(mode),
+                               _working_peak(w, h, mode, max_side))
+
+
+def _working_peak(w: int, h: int, mode: str, max_side: int) -> int:
+    """The picture's own working copies at their peak (see _decode_peak)."""
     decoded = w * h * _bytes_per_pixel(mode)
     smooth = _SMOOTH_MODE.get(mode)
     unit = _bytes_per_pixel(smooth or mode)
@@ -231,12 +253,47 @@ def _decode_peak(w: int, h: int, mode: str, max_side: int) -> int:
     return max(decoded + copy, (copy if smooth else decoded) + shrink)
 
 
+def _webp_size(head: bytes) -> tuple[int, int] | None:
+    """The canvas size a WEBP file's first 30 bytes declare (RFC 9649: lossy 'VP8 ', lossless 'VP8L', extended
+    'VP8X'), read without decoding; None when the header does not hold one."""
+    chunk = head[12:16]
+    if chunk == b"VP8 " and len(head) >= 30 and head[23:26] == b"\x9d\x01\x2a":
+        return (int.from_bytes(head[26:28], "little") & 0x3FFF, int.from_bytes(head[28:30], "little") & 0x3FFF)
+    if chunk == b"VP8L" and len(head) >= 25 and head[20] == 0x2F:
+        bits = int.from_bytes(head[21:25], "little")
+        return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
+    if chunk == b"VP8X" and len(head) >= 30:
+        return int.from_bytes(head[24:27], "little") + 1, int.from_bytes(head[27:30], "little") + 1
+    return None
+
+
+def _too_big(w: int, h: int) -> MrzError:
+    return MrzError(f"Изображението е твърде голямо ({w}x{h} точки). Качете го в по-малък размер.")
+
+
+def _check_webp_header(path: Path, max_side: int) -> None:
+    """Pillow's WEBP reader makes libwebp's two full-size canvases inside Image.open, before open_image can
+    look at the size: a WEBP is measured from its header first, by its smallest count (RGB; the decoded mode
+    is checked again after the open)."""
+    with open(path, "rb") as f:
+        head = f.read(30)
+    if not (head.startswith(b"RIFF") and head[8:12] == b"WEBP"):
+        return
+    size = _webp_size(head)
+    if size is None:
+        raise MrzError("Изображението е повредено и не може да се прочете.")
+    w, h = size
+    if w * h > MAX_PIXELS or _decode_peak(w, h, "RGB", max_side, "WEBP") > MAX_DECODE_BYTES:
+        raise _too_big(w, h)
+
+
 def open_image(path: Path, max_side: int):
     """An uploaded picture as RGB, its longest side at most max_side. Only RASTER_FORMATS are decoded, and a
     picture over MAX_PIXELS is refused before its pixels are decoded; a smaller one is decoded once and
     shrunk. The file is closed on every path."""
     from PIL import Image, UnidentifiedImageError
     try:
+        _check_webp_header(path, max_side)
         with Image.open(path, formats=RASTER_FORMATS) as im:
             # JPEG decodes at 1/2..1/8 scale when that is enough. Ask for the box the picture fits with its
             # proportions kept (as thumbnail does): draft picks the scale from the side reduced least, so a
@@ -247,8 +304,8 @@ def open_image(path: Path, max_side: int):
                 im.draft("RGB", (max(1, int(w / r)), max(1, int(h / r))))
             w, h = im.size
             smooth = _SMOOTH_MODE.get(im.mode)
-            if w * h > MAX_PIXELS or _decode_peak(w, h, im.mode, max_side) > MAX_DECODE_BYTES:
-                raise MrzError(f"Изображението е твърде голямо ({w}x{h} точки). Качете го в по-малък размер.")
+            if w * h > MAX_PIXELS or _decode_peak(w, h, im.mode, max_side, im.format) > MAX_DECODE_BYTES:
+                raise _too_big(w, h)
             # decode once and shrink in place (every format), so the RGB copy is working size
             if smooth:
                 img = im.convert(smooth)

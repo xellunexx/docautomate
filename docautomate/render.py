@@ -12,6 +12,7 @@ import string
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -46,9 +47,21 @@ MAX_INT_BITS = 100_000      # largest whole number * and ** may make (~30 000 di
 MAX_LOOP = 100_000          # items all {% for %} loops of one fill may take together (a real template: hundreds)
 # Every fill the app runs (the upload test fill and the generation fill) is done in a child process: it is
 # stopped after CHECK_TIMEOUT seconds, and on Linux it may use at most CHECK_MEMORY bytes more than the child
-# needs to start. This bounds what the limits above miss; the web process only waits (see _run_child).
+# needs to start. This bounds what the limits above miss; the web process only waits (see _run_child) and
+# takes back at most MAX_ERROR_TEXT characters of the fill's error (cut in the child; a result file over
+# MAX_RESULT_BYTES is not read) and the last _STDERR_TAIL bytes of its output.
 CHECK_TIMEOUT = 20
 CHECK_MEMORY = 1 << 30
+MAX_ERROR_TEXT = 2000
+MAX_RESULT_BYTES = 64_000       # the capped text JSON-escaped (\U0001xxxx: 12 bytes a character) fits
+_STDERR_TAIL = 2000
+# At most FILL_CHILDREN fill children run at once in this process (waitress serves 4 requests at a time and
+# every upload check / generated document starts one); a fill that gets no slot within FILL_SLOT_WAIT seconds
+# (by then a running child has finished or been stopped, unless others took the slot first) is answered
+# "busy, try again" instead of queuing without end.
+FILL_CHILDREN = 2
+FILL_SLOT_WAIT = CHECK_TIMEOUT
+_FILL_SLOTS = threading.BoundedSemaphore(FILL_CHILDREN)
 # Inside the child, the sandbox also stops a fill after FILL_TIMEOUT seconds with a clear message: it looks at
 # the clock at every loop step, call, operator, filter and output chunk (not inside one C call). A real fill: < 1 s.
 FILL_TIMEOUT = 20
@@ -536,6 +549,12 @@ _MSG_DIED = ("Пробното попълване на бланката спря
 # template is not to blame, so the user is sent to the administrator; the reason is logged as an error.
 _MSG_NOT_RUN = ("Пробното попълване на бланката не можа да се изпълни – проверката не работи. "
                 "Обадете се на администратора.")
+_MSG_BUSY = ("Сървърът проверява други бланки в момента и пробното попълване не започна. "
+             "Опитайте отново след малко.")
+# The child's result is bigger than any report it writes (MAX_RESULT_BYTES): it is not read.
+_MSG_TOO_LONG = ("Пробното попълване не успя, а съобщението за грешка е твърде дълго, за да бъде показано. "
+                 "Поправете бланката в Word и я качете отново.")
+_CUT_NOTE = " … (съобщението е съкратено)"
 # The same four cases at generation (the real data).
 _GEN_TIMEOUT = ("Попълването на бланката продължи твърде дълго (над {:g} секунди) и беше спряно – вероятно "
                 "много дълъг цикъл в бланката. Поправете бланката в Word и я качете отново.")
@@ -545,6 +564,10 @@ _GEN_DIED = ("Попълването на бланката спря неочак
              "Поправете бланката в Word и я качете отново.")
 _GEN_NOT_RUN = ("Попълването на бланката не можа да се изпълни – генерирането не работи. "
                 "Обадете се на администратора.")
+_GEN_BUSY = ("Сървърът попълва други бланки в момента и тази бланка не беше попълнена. "
+             "Опитайте да генерирате отново след малко.")
+_GEN_TOO_LONG = ("Попълването на бланката не успя, а съобщението за грешка е твърде дълго, за да бъде показано. "
+                 "Поправете бланката в Word и я качете отново.")
 
 
 class FillError(RuntimeError):
@@ -571,6 +594,11 @@ def _limit_child_memory() -> None:
     resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
 
 
+def _cut(text: str) -> str:
+    """An error text as the user gets it: at most MAX_ERROR_TEXT characters, a longer one cut with a note."""
+    return text if len(text) <= MAX_ERROR_TEXT else text[:MAX_ERROR_TEXT] + _CUT_NOTE
+
+
 def _child_main(job_path: str, result: str) -> None:
     """Runs in the child: fill the job's template with its context (None: the sample data) into its output
     (None: a throw-away file), write {"error": null | {"kind": "template" | "memory" | "job", "text": ...}}."""
@@ -580,7 +608,7 @@ def _child_main(job_path: str, result: str) -> None:
         with open(job_path, "rb") as f:
             job = pickle.load(f)
     except Exception as exc:  # noqa: BLE001 - the job itself is broken: not the template's fault
-        error = {"kind": "job", "text": f"{type(exc).__name__}: {exc}"}
+        error = {"kind": "job", "text": _cut(f"{type(exc).__name__}: {exc}")}
     else:
         try:
             ctx = job["ctx"] if job["ctx"] is not None else sample_context()
@@ -593,13 +621,27 @@ def _child_main(job_path: str, result: str) -> None:
         except MemoryError:
             error = {"kind": "memory", "text": ""}
         except Exception as exc:  # noqa: BLE001 - every failure is reported to the user
-            error = {"kind": "template", "text": str(exc)}
+            error = {"kind": "template", "text": _cut(str(exc))}
     Path(result).write_text(json.dumps({"error": error}), encoding="utf-8")
 
 
 def _run_child(tmp: Path, job: dict, what: str) -> tuple[str, str]:
+    """Run one fill job in a child process once one of the FILL_CHILDREN slots is free (see _run_child_now);
+    "busy" when none frees within FILL_SLOT_WAIT seconds."""
+    if not _FILL_SLOTS.acquire(timeout=FILL_SLOT_WAIT):
+        log.warning("%s not started: %d fill children already running for %g s", what, FILL_CHILDREN,
+                    FILL_SLOT_WAIT)
+        return "busy", ""
+    try:
+        return _run_child_now(tmp, job, what)
+    finally:
+        _FILL_SLOTS.release()
+
+
+def _run_child_now(tmp: Path, job: dict, what: str) -> tuple[str, str]:
     """Run one fill job in a child process (CHECK_TIMEOUT, memory limit on Linux). Returns (outcome, text):
-    "ok", "template" (the fill's own error text), "memory" (MemoryError in the child), "timeout", "died"
+    "ok", "template" (the fill's own error text, at most MAX_ERROR_TEXT characters and a note), "too_long"
+    (a result over MAX_RESULT_BYTES, not read), "memory" (MemoryError in the child), "timeout", "died"
     (killed by a signal / memory ran out without a report), "not_run" (the child could not do the job)."""
     import pickle
     job_path, result = tmp / "job.pickle", tmp / "result.json"
@@ -630,8 +672,15 @@ def _run_child(tmp: Path, job: dict, what: str) -> tuple[str, str]:
         except BaseException:
             _kill_tree(proc)
             raise
-        errf.seek(0)
-        err = errf.read()[-2000:].decode("utf-8", "replace")
+        errf.seek(max(0, errf.seek(0, os.SEEK_END) - _STDERR_TAIL))
+        err = errf.read(_STDERR_TAIL).decode("utf-8", "replace")
+    try:
+        size = result.stat().st_size
+    except OSError:
+        size = 0
+    if size > MAX_RESULT_BYTES:
+        log.warning("%s wrote a %d-byte result (over %d): not read", what, size, MAX_RESULT_BYTES)
+        return "too_long", ""
     try:
         error = json.loads(result.read_text(encoding="utf-8"))["error"]
     except (OSError, ValueError, KeyError, TypeError):
@@ -652,7 +701,7 @@ def _run_child(tmp: Path, job: dict, what: str) -> tuple[str, str]:
     if error.get("kind") == "job":
         log.error("%s could not read its job: %s %s", what, error.get("text"), err)
         return "not_run", ""
-    return "template", str(error.get("text") or "")
+    return "template", _cut(str(error.get("text") or ""))
 
 
 def _test_fill(path: Path) -> str | None:
@@ -662,7 +711,7 @@ def _test_fill(path: Path) -> str | None:
         outcome, text = _run_child(Path(tmp), job, "template test fill")
     return {"ok": None, "template": f"Пробното попълване не успя: {text}", "memory": _MSG_MEMORY,
             "timeout": _MSG_TIMEOUT.format(CHECK_TIMEOUT), "died": _MSG_DIED,
-            "not_run": _MSG_NOT_RUN}[outcome]
+            "not_run": _MSG_NOT_RUN, "busy": _MSG_BUSY, "too_long": _MSG_TOO_LONG}[outcome]
 
 
 def fill_docx_bounded(template: Path, ctx: dict, out: Path) -> Path:
@@ -678,7 +727,8 @@ def fill_docx_bounded(template: Path, ctx: dict, out: Path) -> Path:
             outcome = "not_run"
         if outcome != "ok":
             raise FillError({"template": text, "memory": _GEN_MEMORY, "timeout": _GEN_TIMEOUT.format(CHECK_TIMEOUT),
-                             "died": _GEN_DIED, "not_run": _GEN_NOT_RUN}[outcome])
+                             "died": _GEN_DIED, "not_run": _GEN_NOT_RUN, "busy": _GEN_BUSY,
+                             "too_long": _GEN_TOO_LONG}[outcome])
         out.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(part, out)
     return out
