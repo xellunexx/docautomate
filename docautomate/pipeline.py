@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
 from . import schedule as sched
+from .grammar import days_bg
 
 # DEFAULT: the path of each visa type through the 11 statuses of the задание.
 PATHS = {
@@ -289,21 +290,23 @@ def deadlines(w: dict, today: date | None = None, *, family: str = FAMILY_SC) ->
         d = info["days_in_status"]
         colour = "red" if d > red else ("orange" if d > orange else "")
         if colour == "red":
-            out.append(("red", f"{d} дни в „{status}“: над червения праг ({red} дни).", "#schedule"))
+            out.append(("red", f"{d} {days_bg(d)} в „{status}“: над червения праг ({red} {days_bg(red)}).",
+                        "#schedule"))
         elif colour == "orange":
-            out.append(("orange", f"{d} дни в „{status}“: над оранжевия праг ({orange}); червено след {red}.",
+            out.append(("orange", f"{d} {days_bg(d)} в „{status}“: над оранжевия праг ({orange}); червено след {red}.",
                         "#schedule"))
         else:
-            out.append(("", f"{d} дни в „{status}“; оранжево след {orange}.", "#schedule"))
+            out.append(("", f"{d} {days_bg(d)} в „{status}“; оранжево след {orange}.", "#schedule"))
     stall = stalled_days(w, today, family=family)
     if stall is not None:
-        out.insert(0, ("orange", f"Без движение {stall} дни (предупреждение след {STALL_DAYS}). Следващата стъпка е"
+        out.insert(0, ("orange", f"Без движение {stall} {days_bg(stall)} (предупреждение след {STALL_DAYS}). "
+                                 f"Следващата стъпка е"
                                  f" „{next_status(status, w.get('visa_type') or '', family)}“.", "#pipeline"))
     for key, label in UPCOMING:
         day = sched._day(w.get(key))
         if day and today <= day <= today + timedelta(days=UPCOMING_DAYS):
             left = (day - today).days
-            when = "днес" if left == 0 else ("утре" if left == 1 else f"след {left} дни")
+            when = "днес" if left == 0 else ("утре" if left == 1 else f"след {left} {days_bg(left)}")
             out.append(("orange" if left <= 2 else "", f"{label}: {day:%d.%m.%Y} ({when}).", "#schedule"))
     exp = sched._day(w.get("passport_expiry"))
     if exp:
@@ -311,11 +314,11 @@ def deadlines(w: dict, today: date | None = None, *, family: str = FAMILY_SC) ->
         if left < 0:
             out.append(("red", f"Паспортът е изтекъл на {exp:%d.%m.%Y}.", "#cand-form"))
         elif left <= PASSPORT_WARN_DAYS:
-            out.append(("orange", f"Паспортът изтича на {exp:%d.%m.%Y} (след {left} дни).", "#cand-form"))
+            out.append(("orange", f"Паспортът изтича на {exp:%d.%m.%Y} (след {left} {days_bg(left)}).", "#cand-form"))
     rd, band = info["residence_days"], info["residence_band"]
     if rd is not None:
         if rd < 0:
             out.append(("red", "Срокът на пребиваване е изтекъл.", "#schedule"))
         elif band in ("red", "orange", "yellow"):
-            out.append((band, f"Пребиваването изтича след {rd} дни. Помислете за удължаване.", "#schedule"))
+            out.append((band, f"Пребиваването изтича след {rd} {days_bg(rd)}. Помислете за удължаване.", "#schedule"))
     return out

@@ -27,7 +27,7 @@
     <a class="board-card delay-{{ c.delay or 'none' }}" href="{{ url_for('candidate', cid=c.r.id) }}" data-help="card" title="Отваря профила на работника">
       <b>№ {{ c.r.ref_no }} {{ c.r.name_cyr or c.r.name_lat }}</b>
       <span>{{ c.r.employer or 'без работодател' }}</span>
-      <small>{{ c.r.assigned }}{% if c.days_in_status is not none %} · {{ c.days_in_status }} дни{% endif %}</small>
+      <small>{{ c.r.assigned }}{% if c.days_in_status is not none %} · {{ c.days_in_status }} {{ c.days_in_status|days_bg }}{% endif %}</small>
     </a>
     {% else %}<p class="muted small">—</p>{% endfor %}
     </div>

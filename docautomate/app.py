@@ -24,7 +24,7 @@ from . import lease_admin, lease_db, lease_intake, lease_portal  # a3: leasing (
 from . import schedule as sched
 from . import help as help_
 from . import insurance
-from .grammar import parse_date
+from .grammar import days_bg, months_bg, parse_date, years_bg
 from .context import LIST_FIELDS, PLACEHOLDERS, build_context, flatten, missing_fields, text_missing
 from .db import get_db
 from . import pdf_overlay
@@ -373,6 +373,11 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         from markupsafe import Markup
         bg = sched.chip_color(value, kind)
         return Markup(f'style="background:{bg};color:{sched.chip_ink(bg)}"') if bg else ""
+
+    # the unit word after a count („1 ден“ / „2 дни“): {{ n }} {{ n|days_bg }} (R4-RECORDS-N1)
+    app.add_template_filter(months_bg, "months_bg")
+    app.add_template_filter(days_bg, "days_bg")
+    app.add_template_filter(years_bg, "years_bg")
 
     @app.template_filter("bgdate")
     def _bgdate(v):
@@ -957,7 +962,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                         - {"assigned_user_id"})
             return jsonify(ok=not errors, errors=errors, status=row["status"], delay=info["delay"],
                            assigned_user_id=row["assigned_user_id"],
-                           days_in_status=info["days_in_status"], residence_days=info["residence_days"],
+                           days_in_status=info["days_in_status"], days_word=days_bg(info["days_in_status"]),
+                           residence_days=info["residence_days"],
                            residence_band=info["residence_band"],
                            values={k: (_iso_to_bg(row[k]) if k in date_labels else row[k]) for k in reported}), \
                 (200 if not errors else 422)
@@ -1816,8 +1822,9 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             out.append(f"типът виза в профила на работника е „{w['visa_type']}“, а видът случай е за „{visa}“.")
         expected = CONTRACT_MONTHS.get(visa) if visa and visa != "Удължаване" else None
         if expected and data.get("contract_months") and data["contract_months"] != expected:
-            out.append(f"срокът на договора е {data['contract_months']} месеца, а видът случай „{ct['name']}“ е за "
-                       f"{expected} месеца.")
+            got = data["contract_months"]
+            out.append(f"срокът на договора е {got} {months_bg(got)}, а видът случай „{ct['name']}“ е за "
+                       f"{expected} {months_bg(expected)}.")
         return out
 
     @app.route("/cases/new", methods=["GET", "POST"])

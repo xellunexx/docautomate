@@ -22,7 +22,7 @@ from flask import abort, flash, redirect, render_template, request, send_file, u
 
 from . import auth, mailer, portal
 from . import schedule as sched
-from .grammar import fmt_date
+from .grammar import fmt_date, months_bg
 from .db import get_db
 
 STATUS = "Интервю за виза"
@@ -284,7 +284,8 @@ def mail_text(employer: dict, rows: list[dict]) -> tuple[str, str]:
     lines = ["Здравейте,", "",
              f"Моля, направете медицинска застраховка за работниците от приложената таблица на {name}.", ""]
     for (start, end), items in sorted(by_start.items()):
-        lines.append(f"Начало {_bg(start)}, срок {MONTHS} месеца (до {_bg(end)}) – {_workers(len(items))}:")
+        lines.append(f"Начало {_bg(start)}, срок {MONTHS} {months_bg(MONTHS)} "
+                     f"(до {_bg(end)}) – {_workers(len(items))}:")
         lines += [f"  – {r['name_lat']}" for r in items]
         lines.append("")
     lines += ["Благодарим!", "", "Поздрави"]

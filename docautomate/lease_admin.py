@@ -19,7 +19,7 @@ from flask import (Blueprint, abort, current_app, flash, g, redirect, render_tem
 from . import (auth, lease_calc, lease_db, lease_intake, lease_notify, lease_ops, lease_pay, lease_portal,
                lease_reserve, lease_source, lease_status, lease_video, lease_workers)
 from .db import get_db
-from .grammar import parse_date
+from .grammar import days_bg, parse_date
 
 bp = Blueprint("lease_admin", __name__, url_prefix="/leasing")
 
@@ -485,8 +485,9 @@ def link(lid):
             if not valid_until:
                 errors.append("Валиден до: задължително за линк за преглед")
             elif valid_until > last_day.isoformat():
+                max_days = lease_db.int_setting(db, 'preview_max_days')
                 errors.append(f"Валиден до: линкът за преглед важи най-много "
-                              f"{lease_db.int_setting(db, 'preview_max_days')} дни – до {lease_status.bg(last_day)}")
+                              f"{max_days} {days_bg(max_days)} – до {lease_status.bg(last_day)}")
         new_profs = {p for p in f.getlist("profession") if p.strip()}
         new_picked = set()
         for raw in f.getlist("worker"):

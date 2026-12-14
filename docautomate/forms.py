@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 
 from .db import VISA_TYPES
-from .grammar import months_bg, parse_date
+from .grammar import days_bg, months_bg, parse_date, years_bg
 
 
 @dataclass(frozen=True)
@@ -299,7 +299,8 @@ def check_candidate(data: dict, today=None) -> dict:
         if born > today:
             errors["birth_date"] = "Дата на раждане: датата е в бъдещето. Проверете годината"
         elif _years_between(born, today) < ADULT_AGE:
-            errors["birth_date"] = (f"Дата на раждане: работникът излиза на {_years_between(born, today)} години "
+            age = _years_between(born, today)
+            errors["birth_date"] = (f"Дата на раждане: работникът излиза на {age} {years_bg(age)} "
                                     f"(под {ADULT_AGE}). Проверете годината")
     if issued:
         if issued > today:
@@ -339,9 +340,11 @@ def check_employer(data: dict, stored=None) -> tuple[dict, list[str]]:
         elif not egn_valid(egn) and not lnch_valid(egn):
             # a foreign МОЛ has a ЛНЧ instead (other check digit, no birth date in it): either is accepted
             errors["rep_egn"] = "ЕГН на МОЛ: невалидно ЕГН или ЛНЧ (датата или контролната цифра не съвпада)"
-    if egn and "rep_egn" not in errors and not egn_valid(egn) and lnch_valid(egn):
+    if (egn and not _same(egn, stored, "rep_egn") and "rep_egn" not in errors
+            and not egn_valid(egn) and lnch_valid(egn)):
         # either check digit lets the number through: say which one did, so a mistyped ЕГН that happens to pass
-        # as an ЛНЧ is seen (and the gender, which only an ЕГН codes, is known to be unchecked)
+        # as an ЛНЧ is seen (and the gender, which only an ЕГН codes, is known to be unchecked). Only for a new or
+        # changed number, like the refusals above: a stored ЛНЧ was already confirmed (R4-RECORDS-N2)
         warnings.append("ЕГН на МОЛ: номерът не е валидно ЕГН и е прието като ЛНЧ (личен номер на чужденец) – "
                         "проверете го; полът не се проверява по ЛНЧ.")
     if egn and egn_valid(egn) and data.get("rep_gender") and egn_gender(egn) != data["rep_gender"]:
@@ -378,11 +381,12 @@ def check_case(data: dict) -> dict:
                 else f"Изпитателен срок: от 0 до {limit} {months_bg(limit)} (Кодекс на труда, чл. 70)")
     if nm is not None:
         if nm < 0 or nm > MAX_NOTICE_MONTHS:
-            errors["notice_months"] = f"Предизвестие: от 0 до {MAX_NOTICE_MONTHS} месеца"
+            errors["notice_months"] = f"Предизвестие: от 0 до {MAX_NOTICE_MONTHS} {months_bg(MAX_NOTICE_MONTHS)}"
         elif cm is not None and cm >= 1 and nm > cm:
             errors["notice_months"] = "Предизвестие: не може да е по-дълго от срока на договора"
     if data.get("leave_days") is not None and data["leave_days"] < MIN_LEAVE_DAYS:
-        errors["leave_days"] = (f"Платен годишен отпуск: поне {MIN_LEAVE_DAYS} дни (Кодекс на труда, чл. 155)")
+        errors["leave_days"] = (f"Платен годишен отпуск: поне {MIN_LEAVE_DAYS} {days_bg(MIN_LEAVE_DAYS)} "
+                                f"(Кодекс на труда, чл. 155)")
     if data.get("extra_leave_days") is not None and data["extra_leave_days"] < 0:
         errors["extra_leave_days"] = "Допълнителен платен отпуск: не може да е отрицателен"
     salary = data.get("salary")

@@ -35,6 +35,7 @@ from pathlib import Path
 
 from . import auth, case_pipeline, importer, pipeline, schedule as sched, sm_seed
 from .db import connect, find_country, init_db
+from .grammar import years_bg
 
 APOSTILLE_COLUMN = "Дата апостил"
 
@@ -449,7 +450,7 @@ def import_sm_batch(
             if born > today:
                 row_errs.append(f"датата на раждане „{dob_raw}“ е в бъдещето")
             elif age < 18:
-                row_errs.append(f"датата на раждане „{dob_raw}“ прави работника на {age} години (под 18)")
+                row_errs.append(f"датата на раждане „{dob_raw}“ прави работника на {age} {years_bg(age)} (под 18)")
         if apostille_iso and _dt.date.fromisoformat(apostille_iso) > today:
             row_errs.append(f"датата апостил „{apostille_raw}“ е в бъдещето")
         if passport_key and passport_key in seen_passports:
