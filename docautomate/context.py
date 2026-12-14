@@ -24,6 +24,11 @@ class Blank(str):
     def __bool__(self):
         return False
 
+    def __reduce__(self):
+        # pickled for the generation child process (render.fill_docx_bounded): str's own reduce would call
+        # Blank(text), which __new__ does not take
+        return (Blank, ())
+
 
 def _v(value):
     """Normalise a value for templates: None/'' -> Blank()."""

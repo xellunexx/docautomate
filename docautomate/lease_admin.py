@@ -688,15 +688,20 @@ def worker(cid):
 
 
 def _store_photo(cid: int, upload) -> str:
-    """Re-encode as JPEG: whatever was uploaded, what is served is a plain picture without hidden data."""
-    from PIL import Image, UnidentifiedImageError
-    try:
-        img = Image.open(upload.stream)
-        img.load()
-    except (UnidentifiedImageError, OSError) as exc:
-        raise ValueError("Снимка: файлът не е снимка (JPG или PNG)") from exc
-    img = img.convert("RGB")
-    img.thumbnail((800, 800))
+    """Re-encode as JPEG: whatever was uploaded, what is served is a plain picture without hidden data. The
+    upload is decoded in a bounded child process (mrz.open_image), never in the web process."""
+    import tempfile
+
+    from . import mrz
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        src = Path(tmp) / "upload"
+        upload.save(str(src))
+        try:
+            img = mrz.open_image(src, 800)
+        except mrz.MrzError as exc:
+            if exc.kind in ("format", "damaged"):
+                raise ValueError("Снимка: файлът не е снимка (JPG или PNG)") from exc
+            raise ValueError(f"Снимка: {exc}") from exc
     name = f"{cid}-photo-{secrets.token_hex(8)}.jpg"
     img.save(files_dir() / name, "JPEG", quality=85)
     return name

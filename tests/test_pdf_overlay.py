@@ -107,7 +107,8 @@ def test_map_uses_only_known_placeholders():
 
 
 def test_every_pdfium_caller_holds_the_shared_lock():
-    """pdfium is not thread-safe: every module that imports pypdfium2 does it under the one lock."""
+    """pdfium is not thread-safe: every module that imports pypdfium2 does it under the one lock - except the
+    decode child's page render (mrz._render_pdf_page), which runs in its own process (round 6)."""
     pkg = ROOT / "docautomate"
     callers = []
     for f in pkg.glob("*.py"):
@@ -120,9 +121,11 @@ def test_every_pdfium_caller_holds_the_shared_lock():
                 body = ast.unparse(node)
                 if "PdfDocument" in body or "raw.FPDF" in body:
                     callers.append(f"{f.name}:{node.name}")
+                    if f"{f.name}:{node.name}" == "mrz.py:_render_pdf_page":
+                        continue
                     assert "PDFIUM_LOCK" in body, f"{f.name}:{node.name} uses pdfium without PDFIUM_LOCK"
-    assert {"render.py:trim_trailing_blank_pages", "mrz.py:_image_from_file", "app.py:attachment_thumb"} <= set(
-        callers), callers
+    assert {"render.py:trim_trailing_blank_pages", "mrz.py:_render_pdf_page"} <= set(callers), callers
+    assert "app.py:attachment_thumb" not in callers and "mrz.py:_image_from_file" not in callers, callers
     assert any(c.startswith("pdf_overlay.py") for c in callers)
 
 

@@ -14,8 +14,9 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from flask import (Flask, abort, flash, jsonify, redirect, render_template, request,
+from flask import (Flask, abort, jsonify, redirect, render_template, request,
                    send_file, session, url_for)
+from flask import flash as _flask_flash
 from werkzeug.exceptions import HTTPException
 from werkzeug.utils import secure_filename
 
@@ -31,6 +32,33 @@ from .db import get_db
 from . import pdf_overlay
 
 ROOT = Path(__file__).resolve().parent.parent
+# A flash message travels in the signed session cookie, and the browser drops a cookie over ~4 KB - with the
+# message in it, so the user sees nothing. Error texts reach flashes one per template (a template's own error is
+# up to render.MAX_ERROR_TEXT characters): a list of them is summed up by _issues (the first FLASH_ISSUES, each
+# cut to FLASH_ISSUE_CHARS, and how many more; the full texts stay in the generation history), and no flash of
+# this module is longer than MAX_FLASH characters. Cyrillic that does not compress takes ~1.6 cookie bytes a
+# character (measured: 2000 characters, a 3112-byte cookie), so two capped flashes still fit.
+MAX_FLASH = 800
+FLASH_ISSUES = 3
+FLASH_ISSUE_CHARS = 200
+
+
+def flash(message, category="message"):
+    """flask.flash, the message cut to MAX_FLASH characters."""
+    text = str(message)
+    _flask_flash(text if len(text) <= MAX_FLASH else text[:MAX_FLASH - 1] + "…", category)
+
+
+def _issues(errors) -> str:
+    """A list of error texts for a flash: the first FLASH_ISSUES (each at most FLASH_ISSUE_CHARS characters) and
+    the number of the others."""
+    shown = [e if len(e) <= FLASH_ISSUE_CHARS else e[:FLASH_ISSUE_CHARS - 1] + "…"
+             for e in map(str, errors[:FLASH_ISSUES])]
+    more = len(errors) - len(shown)
+    return "; ".join(shown) + (f"; … и още {more} (подробностите са в историята на генерираните документи)"
+                               if more > 0 else "")
+
+
 # Starting values of a new case (contract terms): one source in case_pipeline, shared with sm_import and sm_seed.
 CASE_DEFAULTS = case_pipeline.CASE_DEFAULTS
 CONTRACT_MONTHS = case_pipeline.CONTRACT_MONTHS
@@ -133,7 +161,7 @@ def install_masters(conn, templates_dir: Path) -> None:
         shutil.copy2(src, templates_dir / fname)
         # a PDF overlay master brings its field map; its placeholders are the keys the map reads
         used = (pdf_overlay.install_map(src, templates_dir) if pdf_overlay.is_overlay_master(src)
-                else render.check_template(src).used)
+                else render.check_template(src, test_fill=False).used)
         tid = conn.execute(
             "INSERT INTO doc_template (name, filename, is_master, master_key, sort_order, placeholders,"
             " countries, exclude_countries, for_interview) VALUES (?,?,?,?,?,?,?,?,?)",
@@ -153,7 +181,7 @@ def install_masters(conn, templates_dir: Path) -> None:
                     continue
                 dst = templates_dir / t["filename"]
                 shutil.copy2(sm_file, dst)
-                chk = render.check_template(dst)
+                chk = render.check_template(dst, test_fill=False)
                 conn.execute("UPDATE doc_template SET placeholders=? WHERE id=?",
                              (",".join(sorted(chk.used)), t["id"]))
     # One time (a1): databases that already passed the older template-set migration still need the
@@ -1108,7 +1136,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         if gen_id is None:
             return False, errors[0] if errors else "Нищо не е генерирано."
         if errors:
-            return False, "Част от документите не са готови: " + "; ".join(errors)
+            return False, f"Част от документите не са готови ({len(errors)}): " + _issues(errors)
         msg = (f"Документите са генерирани ({len(plan['templates']) - len(skipped)}). "
                "Свалете ги в „Документи за Миграция“.")
         if missing:
@@ -1167,10 +1195,10 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 p.unlink(missing_ok=True)
             raise
         if not attached:
-            return False, "Нищо не е генерирано: " + "; ".join(errors)
+            return False, "Нищо не е генерирано: " + _issues(errors)
         msg = f"Документите за интервю за виза са генерирани и прикачени в „Интервю виза“ ({len(attached)})."
         if errors:
-            msg += " Проблеми: " + "; ".join(errors)
+            msg += " Проблеми: " + _issues(errors)
         return not errors, msg
 
     @app.post("/candidates/<int:cid>/generate")
@@ -1739,17 +1767,9 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             ext = Path(a["original_name"]).suffix.lower()
             (Path(dbm.data_dir()) / "thumbs" / f"{aid}.jpg").unlink(missing_ok=True)   # old id-keyed cache
             try:
+                # decoded in a bounded child process (mrz.open_image): never in the web process
                 if ext == ".pdf":
-                    import pypdfium2 as pdfium
-
-                    from .pdf_overlay import PDFIUM_LOCK
-                    with PDFIUM_LOCK:     # pdfium is not thread-safe (one lock for every caller)
-                        doc = pdfium.PdfDocument(str(src))
-                        try:
-                            page = doc[0]
-                            img = page.render(scale=480 / max(page.get_size())).to_pil()
-                        finally:
-                            doc.close()
+                    img = mrz.open_pdf_page(src, 480)
                 elif ext in THUMB_EXT:
                     img = mrz.open_image(src, 480)      # picture formats only, pixel cap, file closed
                 else:
@@ -2119,7 +2139,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         if step.generate:
             gen_id, errors, skipped = generate_case(case_id)
             if gen_id is None or errors:
-                msg = "; ".join(errors) if errors else "няма бланки за този вид случай"
+                msg = _issues(errors) if errors else "няма бланки за този вид случай"
                 flash(f"Етапът остава „{step.current}“, защото документите не се генерираха: {msg}", "error")
                 return redirect(back)
             if skipped:
@@ -2225,7 +2245,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         if gen_id is None:
             flash(errors[0] if errors else "Нищо не е генерирано: няма бланки за този вид случай.", "error")
         elif errors:
-            flash("Част от документите не са готови: " + "; ".join(errors), "error")
+            flash(f"Част от документите не са готови ({len(errors)}): " + _issues(errors), "error")
         else:
             flash("Документите са генерирани. Отворете ги по-долу, в „История на генерираните документи“.", "ok")
         return redirect(url_for("case_view", case_id=case_id))
@@ -2281,6 +2301,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             errors, made, used_names, skipped = [], [], set(), []
             rows = []   # (template_name, pdf_name, docx_name, error), written after the files are made
             made_pdf = False
+            busy = None     # once a fill got no slot, the rest are not started: one wait per run, not per template
             for t in tpls:
                 used = set(filter(None, (t["placeholders"] or "").split(",")))
                 if text_missing(used, missing_fields(ctx, used)):
@@ -2305,9 +2326,19 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                         rows.append((t["name"], None, None, str(exc)))
                     continue
                 out = folder / "docx" / f"{base}.docx"
+                if busy is not None:
+                    errors.append(f"{t['name']}: {busy}")
+                    rows.append((t["name"], None, None, busy))
+                    continue
                 try:
-                    render.fill_docx(_template_path(t), ctx, out)
+                    # in a child process with a time (and on Linux memory) limit: the real data may reach a
+                    # branch of an uploaded template that the upload check never filled
+                    render.fill_docx_bounded(_template_path(t), ctx, out)
                     made.append((t, out))
+                except render.FillBusy as exc:
+                    busy = str(exc)
+                    errors.append(f"{t['name']}: {exc}")
+                    rows.append((t["name"], None, None, busy))
                 except Exception as exc:
                     errors.append(f"{t['name']}: {exc}")
                     rows.append((t["name"], None, None, str(exc)))
