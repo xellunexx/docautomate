@@ -1,6 +1,7 @@
 """Справки (График): statuses, delay thresholds and the computed "Addition info" values (задание 03, 06, 07)."""
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 
 from .grammar import parse_date
@@ -141,26 +142,35 @@ APP_ONLY = frozenset({"visa_date", "arrival_date", "migration_reg_date", "lk_sub
 RESIDENCE_BANDS = (("red", 0, 60), ("orange", 61, 90), ("yellow", 91, 120))
 
 
+# A stored value is the day, optionally followed by a time: [T or space]HH:MM[:SS[.ffffff]][Z|±HH[:]MM].
+# The day part has no space and no „T“; it goes to grammar.parse_date, which holds every day rule.
+_DAY_TIME = re.compile(
+    r"(?P<day>[^\sT]+)"
+    r"(?:[T ](?P<h>\d{2}):(?P<m>\d{2})(?::(?P<s>\d{2})(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}(?::?\d{2})?)?)?")
+
+
 def _day(value) -> date | None:
-    """A stored date as a day, for Справки and the process (pipeline). Reads an ISO timestamp (with or without
-    time) and every form grammar.parse_date accepts at input (dd.mm.yyyy, dd/mm/yyyy, dd-mm-yyyy, yyyy-mm-dd,
-    a trailing dot), also with a time after the day. It reuses parse_date, so the two cannot drift apart, but
-    never raises: a value parse_date refuses is None here. Other date readers still exist (reports.parse_day,
-    the insurance reader). None when empty or unreadable."""
+    """A stored date as a day, for Справки and the process (pipeline). The text must be a day in a form
+    grammar.parse_date accepts at input (dd.mm.yyyy, dd/mm/yyyy, dd-mm-yyyy, yyyy-mm-dd, a trailing dot),
+    optionally followed by a time ([T or space]HH:MM[:SS[.ffffff]][zone]) - an ISO timestamp is one such
+    form. The day itself is read only by parse_date (year >= 1900, four-digit year, a real calendar day), so
+    the two cannot drift apart; anything else after the day is refused, never cut off. Never raises: what is
+    refused is None here. Other date readers still exist (reports.parse_day, the insurance reader). None when
+    empty or unreadable."""
     if not value:
         return None
     if isinstance(value, datetime):
         return value.date()
     if isinstance(value, date):
         return value
-    text = str(value).strip()
+    match = _DAY_TIME.fullmatch(str(value).strip())
+    if not match:
+        return None
+    if match["h"] is not None and not (int(match["h"]) < 24 and int(match["m"]) < 60
+                                       and (match["s"] is None or int(match["s"]) < 60)):
+        return None
     try:
-        return datetime.fromisoformat(text[:19]).date()
-    except ValueError:
-        pass
-    head = text.split()[0] if text else ""   # the day; a time after a space is not part of it
-    try:
-        iso = parse_date(head)
+        iso = parse_date(match["day"])
     except ValueError:
         return None
     return date.fromisoformat(iso) if iso else None

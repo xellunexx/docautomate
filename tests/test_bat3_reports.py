@@ -150,6 +150,25 @@ def test_rev_reports_b_day_reads_every_form_the_input_parser_accepts():
         assert sched._day(bad) is None, bad
 
 
+def test_r4_reports_b_day_reads_only_a_day_and_an_optional_time():
+    # R4-REPORTS-B: the ISO path is held to the same rules as parse_date: the whole text is the day plus an
+    # optional time ([T ]HH:MM[:SS[.ffffff]][zone]); anything else after the day is refused, never cut off
+    good = ("2026-12-01", "2026-12-01 08:00", "2026-12-01T08:00", "2026-12-01 08:00:59",
+            "2026-12-01T08:00:59.123456", "2026-12-01T08:00:59.5", "2026-12-01T08:00:59Z",
+            "2026-12-01T08:00:59+02:00", "2026-12-01 08:00:59.123456-0530", "  2026-12-01 08:00  ",
+            "01.12.2026 08:00", "01.12.2026 08:00:59", "01/12/2026 23:59")
+    for text in good:
+        assert sched._day(text) == date(2026, 12, 1), text
+    bad = ("2026-12-01T08:00:00garbage", "2026-12-01 08:00:00 garbage", "2026-12-01garbage",
+           "2026-12-01 garbage", "2026-12-01T", "2026-12-01 8", "2026-12-01 25:00", "2026-12-01 08:60",
+           "2026-12-01 08:00:61", "2026-12-01T08:00:00.1234567", "01.12.2026 junk", "01.12.2026 08:00 junk",
+           "1899-12-31", "1899-12-31 08:00:00", "1899-12-31T08:00:00", "31.12.1899", "0202-12-01")
+    for text in bad:
+        assert sched._day(text) is None, text
+    # the first allowed year is read, timestamps included
+    assert sched._day("1900-01-01T00:00:00") == date(1900, 1, 1)
+
+
 def test_rev_reports_a_xlsx_help_says_when_the_button_is_grey():
     from docautomate import help as hp
     text = next(c["text"] for c in hp.for_user("insurance", True)["controls"] if c["key"] == "ins-xlsx")
