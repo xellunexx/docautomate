@@ -10,7 +10,6 @@ import re
 import shutil
 import string
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -28,6 +27,7 @@ from jinja2.utils import _PassArg
 from jinja2.sandbox import SandboxedEnvironment, SecurityError
 from docxtpl import DocxTemplate
 
+from . import childproc
 from .context import PLACEHOLDERS, sample_context
 from .pdf_overlay import PDFIUM_LOCK
 
@@ -54,11 +54,11 @@ CHECK_TIMEOUT = 20
 CHECK_MEMORY = 1 << 30
 MAX_ERROR_TEXT = 2000
 MAX_RESULT_BYTES = 64_000       # the capped text JSON-escaped (\U0001xxxx: 12 bytes a character) fits
-_STDERR_TAIL = 2000
+_STDERR_TAIL = childproc.STDERR_TAIL
 # At most FILL_CHILDREN fill children run at once in this process (waitress serves 4 requests at a time and
 # every upload check / generated document starts one); a fill that gets no slot within FILL_SLOT_WAIT seconds
 # (by then a running child has finished or been stopped, unless others took the slot first) is answered
-# "busy, try again" instead of queuing without end.
+# "busy, try again" instead of queuing without end. Picture decoding has its own slots (mrz.IMAGE_CHILDREN).
 FILL_CHILDREN = 2
 FILL_SLOT_WAIT = CHECK_TIMEOUT
 _FILL_SLOTS = threading.BoundedSemaphore(FILL_CHILDREN)
@@ -538,7 +538,7 @@ def check_template(path: Path, test_fill: bool = True) -> TemplateCheck:
 # by the parent into its own private temporary folder; the child is our own code.
 _CHILD_CODE = ("import sys; sys.path.insert(0, sys.argv[1]); "
                "from docautomate.render import _child_main; _child_main(sys.argv[2], sys.argv[3])")
-_PKG_ROOT = Path(__file__).resolve().parent.parent
+_PKG_ROOT = childproc.PKG_ROOT
 _MSG_TIMEOUT = ("Пробното попълване на бланката продължи твърде дълго (над {:g} секунди) и беше спряно – вероятно "
                 "много дълъг цикъл в бланката. Поправете бланката в Word и я качете отново.")
 _MSG_MEMORY = ("Бланката иска твърде много памет при пробното попълване – вероятно грешка в поле или цикъл на "
@@ -574,24 +574,15 @@ class FillError(RuntimeError):
     """A generation fill (fill_docx_bounded) failed; the message is shown to the user as it is."""
 
 
+class FillBusy(FillError):
+    """No fill slot freed within FILL_SLOT_WAIT: the fill did not start. A run of several fills stops starting
+    new ones after this (the slots are taken by others for now), so it never waits FILL_SLOT_WAIT per template."""
+
+
 def _limit_child_memory() -> None:
     """Linux: the child may use CHECK_MEMORY bytes of address space more than it has now (after start-up).
     Windows has no such limit here; the time limit still holds."""
-    try:
-        import resource
-    except ImportError:
-        return
-    used = 0
-    try:
-        with open("/proc/self/statm", encoding="ascii") as f:
-            used = int(f.read().split()[0]) * os.sysconf("SC_PAGE_SIZE")
-    except (OSError, ValueError, IndexError, AttributeError):
-        pass
-    _soft, hard = resource.getrlimit(resource.RLIMIT_AS)
-    limit = used + CHECK_MEMORY
-    if hard != resource.RLIM_INFINITY:
-        limit = min(limit, hard)
-    resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
+    childproc.limit_memory(CHECK_MEMORY)
 
 
 def _cut(text: str) -> str:
@@ -651,29 +642,14 @@ def _run_child_now(tmp: Path, job: dict, what: str) -> tuple[str, str]:
     except Exception as exc:  # noqa: BLE001 - a context that cannot cross is our bug, not the template's
         log.error("%s could not start: the job cannot be written: %s: %s", what, type(exc).__name__, exc)
         return "not_run", ""
-    kw: dict = {}
-    if os.name == "nt":
-        kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    else:
-        kw["start_new_session"] = True
-    cmd = [sys.executable, "-I", "-c", _CHILD_CODE, str(_PKG_ROOT), str(job_path), str(result)]
-    with tempfile.TemporaryFile() as errf:
-        try:
-            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=errf, stderr=errf, cwd=_PKG_ROOT, **kw)
-        except OSError as exc:
-            log.error("%s could not start: %s", what, exc)
-            return "not_run", ""
-        try:
-            code = proc.wait(timeout=CHECK_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            _kill_tree(proc)
-            log.warning("%s stopped after %g s", what, CHECK_TIMEOUT)
-            return "timeout", ""
-        except BaseException:
-            _kill_tree(proc)
-            raise
-        errf.seek(max(0, errf.seek(0, os.SEEK_END) - _STDERR_TAIL))
-        err = errf.read(_STDERR_TAIL).decode("utf-8", "replace")
+    try:
+        code, err = childproc.run_python(_CHILD_CODE, [str(job_path), str(result)], CHECK_TIMEOUT)
+    except OSError as exc:
+        log.error("%s could not start: %s", what, exc)
+        return "not_run", ""
+    if code is None:
+        log.warning("%s stopped after %g s", what, CHECK_TIMEOUT)
+        return "timeout", ""
     try:
         size = result.stat().st_size
     except OSError:
@@ -725,6 +701,8 @@ def fill_docx_bounded(template: Path, ctx: dict, out: Path) -> Path:
         if outcome == "ok" and not part.is_file():
             log.error("generation fill of %s reported success without a file", Path(template).name)
             outcome = "not_run"
+        if outcome == "busy":
+            raise FillBusy(_GEN_BUSY)
         if outcome != "ok":
             raise FillError({"template": text, "memory": _GEN_MEMORY, "timeout": _GEN_TIMEOUT.format(CHECK_TIMEOUT),
                              "died": _GEN_DIED, "not_run": _GEN_NOT_RUN, "busy": _GEN_BUSY,
@@ -916,25 +894,7 @@ def pdf_is_readable(pdf: Path) -> bool:
         return False
 
 
-def _kill_tree(proc: subprocess.Popen) -> None:
-    """Kill a child and every process it started (soffice -> oosplash -> soffice.bin, the template test fill)."""
-    try:
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=False)
-        else:
-            import signal
-            os.killpg(proc.pid, signal.SIGKILL)   # its own session: the group id is the launcher's pid
-    except (OSError, subprocess.SubprocessError) as exc:
-        log.warning("could not kill the converter's process tree: %s", exc)
-    try:
-        proc.kill()
-    except OSError:
-        pass
-    try:
-        proc.wait(timeout=10)
-    except subprocess.TimeoutExpired:
-        log.warning("converter process %s did not exit after kill", proc.pid)
+_kill_tree = childproc.kill_tree
 
 
 def _run_converter(cmd: list[str], timeout: float) -> tuple[int, str]:

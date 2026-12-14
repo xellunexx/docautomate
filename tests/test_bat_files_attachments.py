@@ -85,8 +85,9 @@ def test_thumbnail_refuses_an_image_over_the_pixel_cap(client, app, monkeypatch)
 
 
 def test_large_phone_jpeg_still_gets_a_preview(client, app, monkeypatch):
-    """JPEG is decoded at a reduced scale, so a photo far over the cap still previews."""
-    monkeypatch.setattr(mrz, "MAX_PIXELS", 1_000_000, raising=False)
+    """JPEG is decoded at a reduced scale, so a photo far over the decode count at full size still previews
+    (MAX_PIXELS holds for the original size since round 6)."""
+    monkeypatch.setattr(mrz, "MAX_DECODE_BYTES", mrz._decode_peak(3000, 2000, "RGB", 480, "JPEG") - 1)
     (a,) = _workers(app, 1)
     aid = _upload(client, app, a, _jpeg((3000, 2000)), "photo.jpg")
     r = client.get(f"/attachments/{aid}/thumb")

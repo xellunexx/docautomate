@@ -136,7 +136,8 @@ from PIL import Image
 from docautomate import mrz
 base = peak()
 try:
-    mrz.open_image(Path(sys.argv[2]), 1000)
+    # the decode as the decode child runs it (round 6: open_image only starts that child)
+    mrz._decode(Path(sys.argv[2]), 1000, mrz.MAX_PIXELS, mrz.MAX_DECODE_BYTES)
     ok = "opened"
 except mrz.MrzError:
     ok = "refused"

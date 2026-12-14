@@ -207,6 +207,8 @@ def test_alpha_pictures_are_made_opaque_before_the_shrink(tmp_path, monkeypatch)
     for mode in ("RGBA", "LA"):
         p = tmp_path / f"{mode}.png"
         Image.new(mode, (400, 200)).save(p, "PNG")
+        # the decode itself (since round 6 it runs in the decode child: called here to watch it)
+        assert mrz._decode(p, 100, mrz.MAX_PIXELS, mrz.MAX_DECODE_BYTES).mode == "RGB"
         assert mrz.open_image(p, 100).mode == "RGB"
     assert seen == ["RGB", "L"], seen
 

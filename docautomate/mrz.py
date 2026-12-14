@@ -7,9 +7,17 @@ corrects it on the form before saving.
 from __future__ import annotations
 
 import datetime as _dt
+import json
+import logging
 import re
+import tempfile
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from . import childproc
+
+log = logging.getLogger(__name__)
 
 _WEIGHTS = (7, 3, 1)
 
@@ -174,7 +182,13 @@ def ocr_available() -> bool:
 
 
 class MrzError(RuntimeError):
-    """A failure whose text is written for the operator (Bulgarian, no server paths): shown as it is."""
+    """A failure whose text is written for the operator (Bulgarian, no server paths): shown as it is. `kind`
+    tells callers with their own wording what happened: "format" (not a picture we read), "damaged",
+    "too_big", "busy", "timeout" or "failed" (the decoding itself did not work: an administrator's matter)."""
+
+    def __init__(self, message: str = "", kind: str = "damaged"):
+        super().__init__(message)
+        self.kind = kind
 
 
 # Uploaded files are decoded only by these Pillow readers: never by every format Pillow knows (an EPS named
@@ -268,10 +282,67 @@ def _webp_size(head: bytes) -> tuple[int, int] | None:
 
 
 def _too_big(w: int, h: int) -> MrzError:
-    return MrzError(f"Изображението е твърде голямо ({w}x{h} точки). Качете го в по-малък размер.")
+    return MrzError(f"Изображението е твърде голямо ({w}x{h} точки). Качете го в по-малък размер.", "too_big")
 
 
-def _check_webp_header(path: Path, max_side: int) -> None:
+_JPEG_SOF = frozenset((0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF))
+_JPEG_NO_LENGTH = frozenset((0x01, *range(0xD0, 0xDA)))
+
+
+def _jpeg_size(f) -> tuple[int, int] | None:
+    """The size a JPEG's first frame header (SOFn) declares, found by stepping over the segments before it
+    (a few reads, no decoding); None when there is none before the scan data."""
+    f.seek(2)
+    for _ in range(1000):
+        b = f.read(1)
+        while b == b"\xff":                    # fill bytes before a marker
+            b = f.read(1)
+        if not b:
+            return None
+        marker = b[0]
+        if marker in _JPEG_NO_LENGTH:
+            continue
+        if marker == 0xDA:                      # start of scan: no frame header before it
+            return None
+        seg = f.read(2)
+        if len(seg) < 2:
+            return None
+        length = int.from_bytes(seg, "big")
+        if marker in _JPEG_SOF:
+            body = f.read(5)
+            return (int.from_bytes(body[3:5], "big"), int.from_bytes(body[1:3], "big")) if len(body) == 5 else None
+        if length < 2:
+            return None
+        f.seek(length - 2, 1)
+        if f.read(1) != b"\xff":
+            return None
+    return None
+
+
+def _header_size(path: Path) -> tuple[int, int] | None:
+    """The size a picture's header declares, read from its first bytes (JPEG: its segment headers) without
+    Pillow; None for a format it does not read here (TIFF, ...) or a header it cannot make out: the child
+    decides about those."""
+    with open(path, "rb") as f:
+        head = f.read(32)
+        if head.startswith(b"\x89PNG\r\n\x1a\n") and head[12:16] == b"IHDR":
+            return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+        if head[:4] in (b"GIF8",) and len(head) >= 10:
+            return int.from_bytes(head[6:8], "little"), int.from_bytes(head[8:10], "little")
+        if head[:2] == b"BM" and len(head) >= 26:
+            if int.from_bytes(head[14:18], "little") == 12:     # OS/2 header: 16-bit sides
+                return int.from_bytes(head[18:20], "little"), int.from_bytes(head[20:22], "little")
+            return (abs(int.from_bytes(head[18:22], "little", signed=True)),
+                    abs(int.from_bytes(head[22:26], "little", signed=True)))
+        if head.startswith(b"RIFF") and head[8:12] == b"WEBP":
+            return _webp_size(head[:30])
+        if head[:2] == b"\xff\xd8":
+            return _jpeg_size(f)
+    return None
+
+
+def _check_webp_header(path: Path, max_side: int, max_pixels: int | None = None,
+                       max_decode_bytes: int | None = None) -> None:
     """Pillow's WEBP reader makes libwebp's two full-size canvases inside Image.open, before open_image can
     look at the size: a WEBP is measured from its header first, by its smallest count (RGB; the decoded mode
     is checked again after the open)."""
@@ -283,28 +354,178 @@ def _check_webp_header(path: Path, max_side: int) -> None:
     if size is None:
         raise MrzError("Изображението е повредено и не може да се прочете.")
     w, h = size
-    if w * h > MAX_PIXELS or _decode_peak(w, h, "RGB", max_side, "WEBP") > MAX_DECODE_BYTES:
+    max_pixels = MAX_PIXELS if max_pixels is None else max_pixels
+    max_decode_bytes = MAX_DECODE_BYTES if max_decode_bytes is None else max_decode_bytes
+    if w * h > max_pixels or _decode_peak(w, h, "RGB", max_side, "WEBP") > max_decode_bytes:
         raise _too_big(w, h)
 
 
+# Every uploaded picture (and the first page of an uploaded PDF) is decoded in a child process, never in the
+# web process: what one decoder allocates on its own (libwebp's canvases, a progressive JPEG's coefficient
+# buffer, a single-strip TIFF's strip) cannot be made complete by counting, reader after reader. The child
+# (`python -I`, see childproc) opens the file with the RASTER_FORMATS readers only, applies MAX_PIXELS and the
+# MAX_DECODE_BYTES count, shrinks to max_side and writes the result as a plain PPM of at most max_side² pixels,
+# which the parent loads after checking its size. The child is stopped after IMAGE_TIMEOUT seconds (its whole
+# process tree is killed) and on Linux may use at most IMAGE_MEMORY bytes of address space more than it needs
+# to start. The parent first reads the size the file's header declares (_header_size: no Pillow) and refuses a
+# picture over MAX_PIXELS by its original size, so a plain bomb never starts a child.
+# At most IMAGE_CHILDREN decode children run at once, apart from the FILL_CHILDREN fill children (render.py): a
+# record card asks for several previews at once, and they must neither wait behind 20-second template fills nor
+# make generation "busy". Together that is 4 children at most, the same as waitress's 4 request threads.
+IMAGE_CHILDREN = 2
+IMAGE_TIMEOUT = 20
+IMAGE_SLOT_WAIT = IMAGE_TIMEOUT
+IMAGE_MEMORY = 1 << 30
+MAX_IMAGE_ERROR = 500                   # characters of the child's error text the parent takes back
+MAX_IMAGE_RESULT_BYTES = 4_000          # result.json: the capped text JSON-escaped fits
+_IMAGE_SLOTS = threading.BoundedSemaphore(IMAGE_CHILDREN)
+_IMAGE_CHILD_CODE = ("import sys; sys.path.insert(0, sys.argv[1]); "
+                     "from docautomate.mrz import _image_child_main; _image_child_main(sys.argv[2], sys.argv[3])")
+_MSG_FORMAT = "Файлът не е изображение, което може да се прочете (JPG, PNG, WEBP, GIF, BMP, TIFF) или PDF."
+_MSG_DAMAGED = "Изображението е повредено и не може да се прочете."
+_MSG_MEMORY = "Изображението е твърде голямо за обработка. Качете го в по-малък размер."
+_MSG_TIMEOUT = ("Обработката на изображението продължи твърде дълго и беше спряна. "
+                "Качете го в по-малък размер.")
+_MSG_BUSY = "Сървърът обработва други изображения в момента. Опитайте отново след малко."
+_MSG_FAILED = "Изображението не можа да бъде обработено – обработката не работи. Обадете се на администратора."
+
+
+def _check_header(path: Path, max_side: int) -> None:
+    """The parent's first line: the size the header declares, over MAX_PIXELS (or, for a WEBP, over the
+    decode count) is refused without starting a child."""
+    _check_webp_header(path, max_side)
+    size = _header_size(path)
+    if size and size[0] * size[1] > MAX_PIXELS:
+        raise _too_big(*size)
+
+
 def open_image(path: Path, max_side: int):
-    """An uploaded picture as RGB, its longest side at most max_side. Only RASTER_FORMATS are decoded, and a
-    picture over MAX_PIXELS is refused before its pixels are decoded; a smaller one is decoded once and
-    shrunk. The file is closed on every path."""
+    """An uploaded picture as RGB, its longest side at most max_side, decoded in a bounded child process (see
+    above). Raises MrzError with the text to show."""
+    try:
+        _check_header(path, max_side)
+    except OSError as exc:
+        raise MrzError(_MSG_DAMAGED) from exc
+    return _decode_in_child({"kind": "raster", "path": str(Path(path).resolve()), "max_side": max_side,
+                             "max_pixels": MAX_PIXELS, "max_decode_bytes": MAX_DECODE_BYTES}, max_side)
+
+
+def open_pdf_page(path: Path, max_side: int, dpi: int | None = None):
+    """The first page of an uploaded PDF as RGB, rendered at `dpi` (None: as large as max_side allows) and
+    never past max_side, in the same bounded child process. Raises MrzError with the text to show."""
+    return _decode_in_child({"kind": "pdf", "path": str(Path(path).resolve()), "max_side": max_side, "dpi": dpi},
+                            max_side)
+
+
+def _decode_in_child(job: dict, max_side: int):
+    if not _IMAGE_SLOTS.acquire(timeout=IMAGE_SLOT_WAIT):
+        log.warning("picture not decoded: %d decode children already running for %g s", IMAGE_CHILDREN,
+                    IMAGE_SLOT_WAIT)
+        raise MrzError(_MSG_BUSY, "busy")
+    try:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            return _run_decode(Path(tmp), job, max_side)
+    finally:
+        _IMAGE_SLOTS.release()
+
+
+def _run_decode(tmp: Path, job: dict, max_side: int):
+    what = f"decoding of {Path(job['path']).name}"
+    job_path, result = tmp / "job.json", tmp / "result.json"
+    job_path.write_text(json.dumps({**job, "memory": IMAGE_MEMORY}), encoding="utf-8")
+    try:
+        code, err = childproc.run_python(_IMAGE_CHILD_CODE, [str(job_path), str(tmp)], IMAGE_TIMEOUT)
+    except OSError as exc:
+        log.error("%s could not start: %s", what, exc)
+        raise MrzError(_MSG_FAILED, "failed") from exc
+    if code is None:
+        log.warning("%s stopped after %g s", what, IMAGE_TIMEOUT)
+        raise MrzError(_MSG_TIMEOUT, "timeout")
+    try:
+        if result.stat().st_size > MAX_IMAGE_RESULT_BYTES:
+            log.error("%s wrote an oversized result: not read", what)
+            raise MrzError(_MSG_FAILED, "failed")
+        error = json.loads(result.read_text(encoding="utf-8"))["error"]
+    except (OSError, ValueError, KeyError, TypeError):
+        # killed by a signal (the OOM killer, an abort when memory ran out) or a MemoryError it could not report
+        if code < 0 or "MemoryError" in err:
+            log.warning("%s ran out of memory (exit %s): %s", what, code, err)
+            raise MrzError(_MSG_MEMORY, "too_big") from None
+        log.error("%s could not run (exit %s): %s", what, code, err)
+        raise MrzError(_MSG_FAILED, "failed") from None
+    if error is not None:
+        kind = str(error.get("kind"))
+        if kind == "memory":
+            log.warning("%s ran out of memory: %s", what, err)
+            raise MrzError(_MSG_MEMORY, "too_big")
+        if kind in ("format", "damaged", "too_big"):
+            raise MrzError(str(error.get("text") or _MSG_DAMAGED)[:MAX_IMAGE_ERROR], kind)
+        log.error("%s failed: %s %s", what, str(error.get("text"))[:MAX_IMAGE_ERROR], err)
+        raise MrzError(_MSG_FAILED, "failed")
+    return _load_result(tmp / "image.ppm", max_side, what)
+
+
+def _load_result(ppm: Path, max_side: int, what: str):
+    """The child's picture: a PPM of at most max_side x max_side RGB pixels, checked before it is loaded."""
     from PIL import Image, UnidentifiedImageError
     try:
-        _check_webp_header(path, max_side)
+        if ppm.stat().st_size > max_side * max_side * 3 + 64:
+            raise ValueError("oversized result")
+        im = Image.open(ppm, formats=("PPM",))
+        if im.mode != "RGB" or max(im.size) > max_side:
+            im.close()
+            raise ValueError(f"result {im.mode} {im.size}")
+        im.load()                       # a single-frame file opened by name is closed once loaded
+    except (OSError, ValueError, UnidentifiedImageError) as exc:
+        log.error("%s returned an unusable picture: %s", what, exc)
+        raise MrzError(_MSG_FAILED, "failed") from exc
+    return im
+
+
+def _image_child_main(job_path: str, out_dir: str) -> None:
+    """Runs in the decode child: decode the job's file, write image.ppm and result.json
+    ({"error": null | {"kind": "format" | "damaged" | "too_big" | "memory" | "failed", "text": ...}})."""
+    out = Path(out_dir)
+    error: dict | None
+    try:
+        job = json.loads(Path(job_path).read_text(encoding="utf-8"))
+        childproc.limit_memory(int(job["memory"]))
+        if job["kind"] == "pdf":
+            img = _render_pdf_page(Path(job["path"]), int(job["max_side"]), job.get("dpi"))
+        else:
+            img = _decode(Path(job["path"]), int(job["max_side"]), int(job["max_pixels"]),
+                          int(job["max_decode_bytes"]))
+        img.save(out / "image.ppm", "PPM")
+        error = None
+    except MrzError as exc:
+        error = {"kind": exc.kind, "text": str(exc)[:MAX_IMAGE_ERROR]}
+    except MemoryError:
+        error = {"kind": "memory", "text": ""}
+    except Exception as exc:  # noqa: BLE001 - reported to the parent, which logs it
+        error = {"kind": "failed", "text": f"{type(exc).__name__}: {exc}"[:MAX_IMAGE_ERROR]}
+    (out / "result.json").write_text(json.dumps({"error": error}), encoding="utf-8")
+
+
+def _decode(path: Path, max_side: int, max_pixels: int, max_decode_bytes: int):
+    """In the decode child: the picture as RGB, its longest side at most max_side. Only RASTER_FORMATS are
+    decoded; a picture over max_pixels (its original size) or whose counted peak is over max_decode_bytes is
+    refused before its pixels are decoded; a smaller one is decoded once and shrunk."""
+    from PIL import Image, UnidentifiedImageError
+    try:
+        _check_webp_header(path, max_side, max_pixels, max_decode_bytes)
         with Image.open(path, formats=RASTER_FORMATS) as im:
+            w, h = im.size
+            if w * h > max_pixels:
+                raise _too_big(w, h)
             # JPEG decodes at 1/2..1/8 scale when that is enough. Ask for the box the picture fits with its
             # proportions kept (as thumbnail does): draft picks the scale from the side reduced least, so a
             # square box would never reduce a 9248x6936 phone photo for a 4000 box.
-            w, h = im.size
             r = max(w, h) / max_side
             if r > 1:
                 im.draft("RGB", (max(1, int(w / r)), max(1, int(h / r))))
             w, h = im.size
             smooth = _SMOOTH_MODE.get(im.mode)
-            if w * h > MAX_PIXELS or _decode_peak(w, h, im.mode, max_side, im.format) > MAX_DECODE_BYTES:
+            if _decode_peak(w, h, im.mode, max_side, im.format) > max_decode_bytes:
                 raise _too_big(w, h)
             # decode once and shrink in place (every format), so the RGB copy is working size
             if smooth:
@@ -317,32 +538,38 @@ def open_image(path: Path, max_side: int):
     except MrzError:
         raise
     except (UnidentifiedImageError, Image.DecompressionBombError) as exc:
-        raise MrzError("Файлът не е изображение, което може да се прочете (JPG, PNG, WEBP, GIF, BMP, TIFF) "
-                       "или PDF.") from exc
+        raise MrzError(_MSG_FORMAT, "format") from exc
     except (OSError, ValueError, SyntaxError) as exc:   # truncated or damaged file
-        raise MrzError("Изображението е повредено и не може да се прочете.") from exc
+        raise MrzError(_MSG_DAMAGED) from exc
+    return img
+
+
+def _render_pdf_page(path: Path, max_side: int, dpi: int | None):
+    """In the decode child: the first page of a PDF as RGB, never past max_side."""
+    import pypdfium2 as pdfium
+    try:
+        pdf = pdfium.PdfDocument(str(path))
+    except pdfium.PdfiumError as exc:
+        raise MrzError("PDF файлът е повреден и не може да се прочете.") from exc
+    try:
+        if len(pdf) == 0:
+            raise MrzError("PDF файлът няма страници.")
+        page = pdf[0]
+        # the page size comes from the file, not from paper: never past max_side
+        scale = max_side / max(max(page.get_size()), 1)
+        if dpi:
+            scale = min(dpi / 72, scale)
+        img = page.render(scale=scale).to_pil().convert("RGB")
+    finally:
+        pdf.close()
+    if max(img.size) > max_side:        # rounding of the rendered size
+        img.thumbnail((max_side, max_side))
     return img
 
 
 def _image_from_file(path: Path):
     if path.suffix.lower() == ".pdf":
-        import pypdfium2 as pdfium
-
-        from .pdf_overlay import PDFIUM_LOCK
-        with PDFIUM_LOCK:             # pdfium is not thread-safe (one lock for every caller)
-            try:
-                pdf = pdfium.PdfDocument(str(path))
-            except pdfium.PdfiumError as exc:
-                raise MrzError("PDF файлът е повреден и не може да се прочете.") from exc
-            try:
-                if len(pdf) == 0:
-                    raise MrzError("PDF файлът няма страници.")
-                page = pdf[0]
-                # 300 dpi, but never past MAX_WORK_SIDE: the page size comes from the file, not from paper
-                scale = min(PDF_DPI / 72, MAX_WORK_SIDE / max(max(page.get_size()), 1))
-                return page.render(scale=scale).to_pil().convert("RGB")
-            finally:
-                pdf.close()
+        return open_pdf_page(path, MAX_WORK_SIDE, PDF_DPI)
     return open_image(path, MAX_WORK_SIDE)
 
 

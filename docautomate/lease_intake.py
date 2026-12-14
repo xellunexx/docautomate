@@ -106,17 +106,25 @@ def notify_email_address(conn) -> str:
 
 
 def _store_intake_image(intake_id: int, kind: str, upload) -> tuple[str, str, int, str]:
-    from PIL import Image, UnidentifiedImageError
+    import tempfile
+
+    from . import mrz
     raw = upload.read()
     if not raw or len(raw) > MAX_IMAGE_BYTES:
         raise ValueError(f"{kind}: image missing or larger than 10 MB")
-    try:
-        img = Image.open(io.BytesIO(raw))
-        img.load()
-    except (UnidentifiedImageError, OSError) as exc:
-        raise ValueError(f"{kind}: upload a valid JPG or PNG image") from exc
-    img = img.convert("RGB")
-    img.thumbnail((1200, 1200))
+    # decoded in a bounded child process (mrz.open_image), never in the web process
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        src = Path(tmp) / "upload"
+        src.write_bytes(raw)
+        del raw
+        try:
+            img = mrz.open_image(src, 1200)
+        except mrz.MrzError as exc:
+            raise ValueError({"too_big": f"{kind}: the image is too large, upload a smaller one",
+                              "busy": f"{kind}: the server is busy, try again in a moment",
+                              "timeout": f"{kind}: the image is too large, upload a smaller one",
+                              "failed": f"{kind}: the image could not be processed, try again later",
+                              }.get(exc.kind, f"{kind}: upload a valid JPG or PNG image")) from exc
     out_buf = io.BytesIO()
     img.save(out_buf, "JPEG", quality=85)
     jpeg_bytes = out_buf.getvalue()

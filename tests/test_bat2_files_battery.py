@@ -32,7 +32,8 @@ def test_portrait_photo_is_reduced_too(tmp_path, monkeypatch):
     from PIL import Image
     p = tmp_path / "portrait.jpg"
     Image.new("RGB", (1734, 2312)).save(p, "JPEG")          # the 6936x9248 case at 1/4 size
-    monkeypatch.setattr(mrz, "MAX_PIXELS", 2312 * 1734 - 1)  # refused unless JPEG decoding reduces it
+    # refused unless JPEG decoding reduces it (MAX_PIXELS holds for the original size since round 6: the count)
+    monkeypatch.setattr(mrz, "MAX_DECODE_BYTES", mrz._decode_peak(1734, 2312, "RGB", 1000, "JPEG") - 1)
     img = mrz.open_image(p, 1000)
     assert max(img.size) <= 1000 and img.size[1] > img.size[0]
 
