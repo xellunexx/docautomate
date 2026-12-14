@@ -166,7 +166,10 @@ def test_the_interview_date_column_decides_who_is_listed_whatever_the_status(app
     conn.commit()
     group = next(g for g in ins.pending(conn) if g["employer"] and g["employer"]["id"] == emp)
     conn.close()
-    assert {r["id"] for r in group["rows"]} == {ids["permit_future"], ids["passed_future"], ids["today"]}
+    # listed = in the file (complete data) or warned about a data gap (REP-7: these synthetic workers have no
+    # birth date, passport or citizenship, so they are listed as incomplete)
+    listed = group["rows"] + group["incomplete"]
+    assert {r["id"] for r in listed} == {ids["permit_future"], ids["passed_future"], ids["today"]}
     assert [r["id"] for r in group["missing"]] == [ids["no_date_status"]]
 
 

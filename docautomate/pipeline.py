@@ -11,7 +11,7 @@ tables are plain data, so a default is changed in one place.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from . import schedule as sched
 
@@ -87,12 +87,23 @@ def instance_family() -> str:
     return FAMILY_SM if sched.sm_instance() else FAMILY_SC
 
 
+def family_for(status: str, visa_type: str, family: str | None = None) -> str:
+    """The path family of one worker: the running instance's (or the given) family when the worker's status is on
+    that path, else Стаф Консултинг. On SM a worker can still be in „Изпратен легализация“, which only the SC path
+    has (REP-1). The dashboard and the worker profile both use this, so they show the same next step."""
+    family = family_key(family or instance_family())
+    return family if (status or "") in path_for(visa_type or "", family) else FAMILY_SC
+
+
 def stalled(rows, today: date | None = None, family: str | None = None) -> list[dict]:
     """Workers without movement for STALL_DAYS or more, longest first (dashboard list). The path is the one of
-    the running instance unless `family` is given, so SM's „Подаден за апостил“ has its next step (D8-09)."""
-    family = family_key(family or instance_family())
-    out = [{"r": r, "days": n, "next": next_status(r["status"], r["visa_type"], family)}
-           for r in rows if (n := stalled_days(dict(r), today, family=family)) is not None]
+    the running instance unless `family` is given, so SM's „Подаден за апостил“ has its next step (D8-09); a
+    status that path does not have falls back to the SC path (family_for)."""
+    out = []
+    for r in rows:
+        fam = family_for(r["status"], r["visa_type"], family)
+        if (n := stalled_days(dict(r), today, family=fam)) is not None:
+            out.append({"r": r, "days": n, "next": next_status(r["status"], r["visa_type"], fam)})
     return sorted(out, key=lambda x: -x["days"])
 
 
@@ -152,6 +163,17 @@ def next_status(status: str, visa_type: str, family: str = FAMILY_SC) -> str | N
     return path[i + 1] if i + 1 < len(path) else None
 
 
+def _any_day(value) -> date | None:
+    """A stored date in ISO or in Bulgarian dd.mm.yyyy form (REP-4: a future dd.mm.yyyy date is not proof)."""
+    d = sched._day(value)
+    if d is None and value:
+        try:
+            d = datetime.strptime(str(value).strip()[:10], "%d.%m.%Y").date()
+        except ValueError:
+            return None
+    return d
+
+
 def _filled(w, key) -> bool:
     return bool((w.get(key) or "").strip()) if isinstance(w.get(key), str) else w.get(key) is not None
 
@@ -182,7 +204,7 @@ def plan_step(w: dict, *, attachments: set, doc_plan: dict | None, position: dic
     def happened(key, label, hard=True, auto=False):
         """A date that proves a past event: filled in and not in the future (a planned date is not proof)."""
         link = f"#s-{key}" if key in sched.EDITABLE else "#schedule"
-        d = sched._day(w.get(key))
+        d = _any_day(w.get(key))
         ok = _filled(w, key) and (d is None or d <= today)
         miss = (f"Датата „{label}“ е в бъдещето – събитието още не е станало" if _filled(w, key)
                 else f"Не е попълнено: {label}")
