@@ -1,8 +1,9 @@
 """One web address for two programs: Docautomate and Synchro (the office ERP: orders, contracts, accounting).
 
-Opened through the internet link (Cloudflare tunnel), the start page asks where to go. The choice is kept in a
-cookie. In Synchro mode every request is passed to the local Synchro server (SYNCHRO_URL, default
-http://127.0.0.1:4810), so one tunnel serves both. /portal is always the chooser, from either program.
+Opened from the internet (a web server on this machine for the PORTAL_HOSTS addresses, e.g. Caddy, or a Cloudflare
+tunnel declared with DOCAUTOMATE_TRUST_CF=1), the start page asks where to go. The choice is kept in a cookie. In
+Synchro mode every request is passed to the local Synchro server (SYNCHRO_URL, default http://127.0.0.1:4810), so one
+public address serves both. /portal is always the chooser, from either program.
 """
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from flask import Response, make_response, redirect, render_template, request
+from flask import Response, current_app, make_response, redirect, render_template, request
 
 COOKIE = "portal"
 # headers that belong to one connection and are never passed on
@@ -118,6 +119,40 @@ def via_tunnel() -> bool:
     if _on_portal_host():
         return True
     return _cloudflare_marks_trusted() and bool(request.headers.get("Cf-Connecting-Ip") or request.headers.get("Cf-Ray"))
+
+
+def https_visitor() -> bool:
+    """The browser reached this address over https, so a cookie set now may be Secure (a browser drops a Secure
+    cookie set over plain http). Direct https, or a trusted relay on this machine (via_tunnel: the web server for a
+    PORTAL_HOSTS address, the gateway in front, a declared Cloudflare tunnel) that did not say X-Forwarded-Proto:
+    http. The gateway relays an office browser on plain http with Cf-Connecting-Ip (so via_tunnel is True behind
+    it) and X-Forwarded-Proto: http; that browser must get a cookie without Secure. A browser's own
+    X-Forwarded-Proto is never believed: the peer must be a trusted relay first."""
+    if request.is_secure:
+        return True
+    if not via_tunnel():
+        return False
+    proto = (request.headers.get("X-Forwarded-Proto") or "").split(",")[-1].strip().lower()
+    return proto != "http"
+
+
+_cf_warned = False
+
+
+def _warn_untrusted_cloudflare() -> None:
+    """One WARNING per process when the gateway gets a request from this machine carrying Cf-Ray while
+    DOCAUTOMATE_TRUST_CF is unset (and not for a PORTAL_HOSTS address): most likely a Cloudflare tunnel nobody
+    declared. Then every internet visitor counts as 127.0.0.1 (one shared sign-in limit, no Secure cookies, the
+    instance behind sees local requests). Only a warning: the marks stay untrusted until the operator says so."""
+    global _cf_warned
+    if _cf_warned or not request.headers.get("Cf-Ray") or not _from_this_machine() or _on_portal_host():
+        return
+    if os.environ.get("DOCAUTOMATE_TRUST_CF", "").strip() == "1":
+        return
+    _cf_warned = True
+    current_app.logger.warning("portal: a request from this machine carries Cf-Ray but DOCAUTOMATE_TRUST_CF is not"
+                               " set; if a Cloudflare tunnel (cloudflared) serves this gateway, set"
+                               " DOCAUTOMATE_TRUST_CF=1, else every internet visitor counts as 127.0.0.1")
 
 
 def visitor_ip() -> str:
@@ -244,6 +279,7 @@ def register(app) -> None:
 
     @app.before_request
     def _portal():
+        _warn_untrusted_cloudflare()
         path = request.path
         sc_url = stafconsult_url()
         if sc_url and (path == LEASE_PREFIX or path.startswith(LEASE_PREFIX + "/")):
@@ -273,7 +309,7 @@ def register(app) -> None:
                 return redirect("/portal")
             resp = redirect("/")
             # readable by Synchro's page, so it can show the way back; not a secret
-            resp.set_cookie(COOKIE, target, max_age=180 * 86400, samesite="Lax", secure=request.is_secure or via_tunnel())
+            resp.set_cookie(COOKIE, target, max_age=180 * 86400, samesite="Lax", secure=https_visitor())
             return resp
         mode = request.cookies.get(COOKIE)
         # /static/ is Docautomate's own (the chooser's styles); Synchro serves its files from /assets/

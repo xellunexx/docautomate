@@ -221,7 +221,7 @@ def test_account_right_password_still_changes_it(app, clock):
                                  "password2": "nova-parola-1"}, environ_base={"REMOTE_ADDR": "198.51.100.10"})
     assert r.status_code == 302
     assert _row(app, "user", "u2|198.51.100.10") is None
-    assert _row(app, "ip", "198.51.100.10")[0] == 0
+    assert _row(app, "ip", "198.51.100.10") is None  # the row this attempt made is gone again
 
 
 # ---------------------------------------------------------------- AUTH-5 a refused attempt only reads
@@ -260,3 +260,175 @@ def test_the_lock_is_checked_again_inside_the_write(app, monkeypatch, clock):
         monkeypatch.setattr(auth, "_wait_seconds", stale_first)
     monkeypatch.setattr(auth, "_wait_seconds", stale_first)
     assert _login(c, "boss", "parola-123", ip="198.51.100.12").status_code == 429
+
+
+# ---------------------------------------------------------------- review round 3
+
+def _full_row(app, kind, key):
+    conn = connect(Path(app.config["DATABASE"]))
+    try:
+        row = conn.execute("SELECT failures, last_at, locked_until FROM login_throttle WHERE kind=? AND key=?",
+                           (kind, key)).fetchone()
+        return tuple(row) if row else None
+    finally:
+        conn.close()
+
+
+def test_a_good_sign_in_past_the_address_limit_locks_nobody_and_keeps_the_forget_window(app, clock):
+    """REV-AUTH-1: at IP_FAILS or more with the lock expired, a good sign-in leaves the address counter exactly as it
+    found it (no new lock, last_at not moved), so the next colleague with the right password goes straight in."""
+    office = "198.51.100.8"
+    make_user(app, "boris")
+    make_user(app, "vesela")
+    for i in range(auth.IP_FAILS):  # colleagues' typos, other names
+        _login(app.test_client(), f"typo{i}", "x", ip=office)
+    clock[0] += auth.LOCK_BASE + 1  # the lock of the last typo is over
+    before = _full_row(app, "ip", office)
+    assert before[0] == auth.IP_FAILS and before[2] < clock[0]
+    assert _login(app.test_client(), "boris", "parola-123", ip=office).status_code == 302
+    assert _full_row(app, "ip", office) == before  # before the fix: (20, now, now+30) and last_at = now
+    clock[0] += 5
+    assert _login(app.test_client(), "vesela", "parola-123", ip=office).status_code == 302  # before the fix: 429
+    assert _full_row(app, "ip", office) == before
+    # good sign-ins never renew the forget window: an hour after the last typo the typos are forgotten
+    for _ in range(3):
+        clock[0] += auth.FORGET_AFTER / 4
+        assert _login(app.test_client(), "boris", "parola-123", ip=office).status_code == 302
+    clock[0] = before[1] + auth.FORGET_AFTER + 1
+    _login(app.test_client(), "typo-late", "x", ip=office)
+    assert _full_row(app, "ip", office)[0] == 1
+
+
+def test_a_good_sign_in_alone_leaves_no_counter_behind(app, clock):
+    make_user(app, "boris")
+    assert _login(app.test_client(), "boris", "parola-123", ip="198.51.100.30").status_code == 302
+    assert _full_row(app, "ip", "198.51.100.30") is None
+    assert _full_row(app, "acct", "boris") is None
+
+
+def test_an_attempt_counted_during_a_good_sign_in_stays_counted(app, monkeypatch, clock):
+    """Another attempt counted between this one's count and its take-back keeps its own count."""
+    office = "198.51.100.31"
+    make_user(app, "boris")
+    for i in range(3):
+        _login(app.test_client(), f"typo{i}", "x", ip=office)
+    real = auth.check_password_hash
+    raced = []
+
+    def racing(h, pw):
+        if pw == "parola-123" and not raced:
+            raced.append(1)
+            _login(app.test_client(), "typo-race", "x", ip=office)
+        return real(h, pw)
+    monkeypatch.setattr(auth, "check_password_hash", racing)
+    assert _login(app.test_client(), "boris", "parola-123", ip=office).status_code == 302
+    assert raced and _full_row(app, "ip", office)[0] == 4
+
+
+def _attack_past_ceiling(app):
+    for a in range(auth.ACCT_FAILS + 5):
+        _login(app.test_client(), "boss", "wrong", ip=f"198.51.100.{a + 1}")
+
+
+def test_a_new_password_voids_every_known_browser_mark(app, clock):
+    """REV-AUTH-2: the mark is signed together with a digest of the password hash and the active flag."""
+    from werkzeug.security import generate_password_hash
+    make_user(app, "boss", is_super=True)
+    old = app.test_client()
+    assert _login(old, "boss", "parola-123", ip="192.0.2.10").status_code == 302
+    conn = connect(Path(app.config["DATABASE"]))
+    try:  # however the password changes (/users, /account, a script), the stored hash is what changes
+        conn.execute("UPDATE app_user SET password_hash=? WHERE username='boss'",
+                     (generate_password_hash("nova-parola-1"),))
+        conn.commit()
+    finally:
+        conn.close()
+    _attack_past_ceiling(app)
+    assert _login(old, "boss", "nova-parola-1", ip="192.0.2.11").status_code == 429  # before the fix: 302
+
+
+def test_a_stopped_user_s_mark_no_longer_counts(app):
+    make_user(app, "boss", is_super=True)
+    c = app.test_client()
+    assert _login(c, "boss", "parola-123", ip="192.0.2.10").status_code == 302
+    mark = c.get_cookie(app.config["SESSION_COOKIE_NAME"] + portal.KNOWN_SUFFIX).value
+    conn = connect(Path(app.config["DATABASE"]))
+    try:
+        u = dict(conn.execute("SELECT * FROM app_user WHERE username='boss'").fetchone())
+    finally:
+        conn.close()
+    cookie = f"{app.config['SESSION_COOKIE_NAME']}{portal.KNOWN_SUFFIX}={mark}"
+    with app.test_request_context("/login", headers={"Cookie": cookie}):
+        assert auth._known_browser(u)
+        assert not auth._known_browser(dict(u, is_active=0))
+        assert not auth._known_browser(dict(u, id=u["id"] + 1))
+
+
+def test_changing_your_own_password_keeps_this_browser_known(app, clock):
+    make_user(app, "boss", is_super=True)
+    c = app.test_client()
+    assert _login(c, "boss", "parola-123", ip="192.0.2.10").status_code == 302
+    r = c.post("/account", data={"old_password": "parola-123", "password": "nova-parola-1",
+                                 "password2": "nova-parola-1"}, environ_base={"REMOTE_ADDR": "192.0.2.10"})
+    assert r.status_code == 302
+    c.post("/logout")
+    _attack_past_ceiling(app)
+    assert _login(c, "boss", "nova-parola-1", ip="192.0.2.12").status_code == 302
+
+
+def test_cf_ray_on_the_gateway_without_trust_cf_is_warned_once(app, monkeypatch, caplog):
+    """REV-AUTH-3: a Cloudflare tunnel in front of a gateway that was not told about it fails open (every visitor is
+    127.0.0.1); the operator gets one WARNING naming DOCAUTOMATE_TRUST_CF."""
+    monkeypatch.setattr(portal, "_cf_warned", False)
+    c = app.test_client()
+    hdr = {"Cf-Ray": "abc", "Cf-Connecting-Ip": "198.51.100.4"}
+    with caplog.at_level("WARNING"):
+        c.get("/login", headers=hdr, environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        c.get("/login", headers=hdr, environ_base={"REMOTE_ADDR": "127.0.0.1"})
+    assert sum("DOCAUTOMATE_TRUST_CF" in m for m in caplog.messages) == 1
+
+
+@pytest.mark.parametrize("env,addr,hdr", [
+    ({"DOCAUTOMATE_TRUST_CF": "1"}, "127.0.0.1", {"Cf-Ray": "abc"}),  # declared tunnel
+    ({}, "192.168.1.5", {"Cf-Ray": "abc"}),  # a browser on the network sending the header
+    ({}, "127.0.0.1", {}),  # local use, no tunnel
+])
+def test_no_cf_warning_where_nothing_is_wrong(app, monkeypatch, caplog, env, addr, hdr):
+    monkeypatch.setattr(portal, "_cf_warned", False)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    with caplog.at_level("WARNING"):
+        app.test_client().get("/login", headers=hdr, environ_base={"REMOTE_ADDR": addr})
+    assert not any("DOCAUTOMATE_TRUST_CF" in m for m in caplog.messages)
+
+
+@pytest.mark.parametrize("proto,secure", [("http", False), ("https", True)])
+def test_the_known_mark_is_secure_only_over_https(app, monkeypatch, proto, secure):
+    """REV-AUTH-4: behind the gateway an office browser on plain http is relayed with Cf-Connecting-Ip (via_tunnel
+    is True), but X-Forwarded-Proto says http; a Secure cookie would be dropped by the browser."""
+    monkeypatch.setenv("DOCAUTOMATE_PORTAL_KEY", "stafconsult")
+    make_user(app, "boss", is_super=True)
+    r = app.test_client().post("/login", data={"username": "boss", "password": "parola-123"},
+                               headers={"Cf-Connecting-Ip": "192.168.1.5", "Cf-Ray": "docautomate",
+                                        "X-Forwarded-Proto": proto},
+                               environ_base={"REMOTE_ADDR": "127.0.0.1"})
+    assert r.status_code == 302
+    known = [h for h in r.headers.getlist("Set-Cookie")
+             if h.startswith(app.config["SESSION_COOKIE_NAME"] + portal.KNOWN_SUFFIX)]
+    assert known and ("Secure" in known[0]) is secure
+
+
+def test_https_visitor_follows_the_relayed_scheme(app, monkeypatch):
+    from docautomate import lease_portal
+    monkeypatch.setenv("DOCAUTOMATE_PORTAL_KEY", "stafconsult")
+    relay = {"Cf-Connecting-Ip": "192.168.1.5", "Cf-Ray": "docautomate"}
+    for proto, want in (("http", False), ("https", True)):
+        with app.test_request_context("/naem/x", headers=dict(relay, **{"X-Forwarded-Proto": proto}),
+                                      environ_base={"REMOTE_ADDR": "127.0.0.1"}):
+            assert portal.https_visitor() is want and lease_portal._secure() is want
+    # a browser on the network cannot claim https: its X-Forwarded-Proto is not believed
+    with app.test_request_context("/", headers={"X-Forwarded-Proto": "https"},
+                                  environ_base={"REMOTE_ADDR": "192.168.1.5"}):
+        assert portal.https_visitor() is False
+    with app.test_request_context("https://x.example/", environ_base={"REMOTE_ADDR": "192.168.1.5"}):
+        assert portal.https_visitor() is True

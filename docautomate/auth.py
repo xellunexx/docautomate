@@ -79,10 +79,12 @@ CREATE TABLE IF NOT EXISTS login_throttle (
 # most LOCK_MAX. The name lock is per address, so a stranger guessing a name locks only their own address, never the
 # owner signing in elsewhere. Attempts are forgotten after FORGET_AFTER seconds without a new one. A good sign-in
 # clears its name|address counter and takes back only its own attempt from the address counter, so one known account
-# cannot reset the count for guessing the others.
+# cannot reset the count for guessing the others; it puts that counter back as it found it (no new lock, the forget
+# window not renewed).
 # Guessing one name from many addresses: past ACCT_FAILS attempts at that name (from anywhere, within FORGET_AFTER), a
 # browser that has not signed in to that user before waits ACCT_DELAY seconds after the last attempt at the name. It
-# is never a lock: a browser a good sign-in marked (KNOWN_DAYS, signed cookie) goes straight on.
+# is never a lock: a browser a good sign-in marked (KNOWN_DAYS, signed cookie) goes straight on. The mark holds the
+# user id and a digest of the password hash and the active flag, so a new password or stopping the user voids it.
 USER_FAILS, IP_FAILS = 5, 20
 LOCK_BASE, LOCK_MAX, FORGET_AFTER = 30, 15 * 60, 60 * 60
 ACCT_FAILS, ACCT_DELAY, KNOWN_DAYS = 30, 30, 180
@@ -179,20 +181,28 @@ def _known_signer():
     return URLSafeTimedSerializer(current_app.secret_key, salt="docautomate-known-browser")
 
 
+def _known_stamp(u) -> list:
+    """What the mark is signed for: the user and the state of the account it was earned on. A new password hash or a
+    change of the active flag gives another digest, so every mark made before no longer matches."""
+    digest = hashlib.sha256(f"{u['password_hash']}|{int(bool(u['is_active']))}".encode()).hexdigest()[:16]
+    return [u["id"], digest]
+
+
 def _known_browser(u) -> bool:
-    """This browser signed in as `u` before (the signed cookie a good sign-in leaves, at most KNOWN_DAYS old)."""
+    """This browser signed in as `u`, in the account's present state, before (the signed cookie a good sign-in leaves,
+    at most KNOWN_DAYS old)."""
     raw = request.cookies.get(_known_name())
     if not u or not raw:
         return False
     try:
-        return _known_signer().loads(raw, max_age=KNOWN_DAYS * 86400) == u["id"]
+        return _known_signer().loads(raw, max_age=KNOWN_DAYS * 86400) == _known_stamp(u)
     except BadData:
         return False
 
 
-def _mark_known(resp, uid: int):
-    resp.set_cookie(_known_name(), _known_signer().dumps(uid), max_age=KNOWN_DAYS * 86400, httponly=True,
-                    samesite="Lax", secure=request.is_secure or portal.via_tunnel())
+def _mark_known(resp, u):
+    resp.set_cookie(_known_name(), _known_signer().dumps(_known_stamp(u)), max_age=KNOWN_DAYS * 86400, httponly=True,
+                    samesite="Lax", secure=portal.https_visitor())
     return resp
 
 
@@ -225,26 +235,32 @@ def _lock_for(kind: str, n: int, at: float) -> float:
     return at + min(LOCK_MAX, LOCK_BASE * 2 ** (n - limit)) if n >= limit else 0
 
 
-def _reserve_attempt(d, keys, known: bool = False) -> int:
-    """Before the password check: the seconds still to wait, or 0 after counting this attempt as a failure.
+def _reserve_attempt(d, keys, known: bool = False) -> tuple[int, dict]:
+    """Before the password check: (the seconds still to wait, {}), or (0, what was counted) after counting this
+    attempt as a failure. What was counted, per counter: the row before (or None) and the row this attempt left, so
+    a good sign-in can put the counter back as it found it (_forgive).
     A refused attempt only reads (no write lock: a flood of refused attempts does not hold up the staff's saves).
     Otherwise check and count happen in one write transaction, so requests arriving together cannot all pass the
-    check before any of them is counted. A good sign-in takes its count back afterwards (_forgive)."""
+    check before any of them is counted."""
     now = _now()
     wait = _wait_seconds(d, keys, now, known)
     if wait:
         if d.in_transaction:
             d.commit()
-        return wait
+        return wait, {}
     _begin_write(d)
     try:
         wait = _wait_seconds(d, keys, now, known)
         if wait:
             d.commit()
-            return wait
+            return wait, {}
+        counted = {}
         for kind, key in keys:
-            row = d.execute("SELECT failures, last_at FROM login_throttle WHERE kind=? AND key=?", (kind, key)).fetchone()
-            n = 1 if row is None or now - row[1] > FORGET_AFTER else row[0] + 1
+            row = d.execute("SELECT failures, last_at, locked_until FROM login_throttle WHERE kind=? AND key=?",
+                            (kind, key)).fetchone()
+            fresh = row is None or now - row[1] > FORGET_AFTER
+            n = 1 if fresh else row[0] + 1
+            counted[(kind, key)] = (None if fresh else tuple(row), (n, now))
             d.execute("INSERT INTO login_throttle (kind, key, failures, last_at, locked_until) VALUES (?,?,?,?,?)"
                       " ON CONFLICT(kind, key) DO UPDATE SET failures=excluded.failures, last_at=excluded.last_at,"
                       " locked_until=excluded.locked_until", (kind, key, n, now, _lock_for(kind, n, now)))
@@ -252,23 +268,34 @@ def _reserve_attempt(d, keys, known: bool = False) -> int:
                 current_app.logger.warning("login: %s attempts at user=%r within %ss, unknown browsers now wait %ss"
                                            " per attempt", n, key, FORGET_AFTER, ACCT_DELAY)
         d.commit()
-        return 0
+        return 0, counted
     except BaseException:
         d.rollback()
         raise
 
 
-def _forgive(d, keys) -> None:
+def _forgive(d, counted: dict) -> None:
     """After a good password: the name|address counter goes; the address and the name-anywhere counters lose only
-    this attempt's own count, so a good sign-in never wipes what others' guessing added there."""
+    this attempt's own count, so a good sign-in never wipes what others' guessing added there.
+    Nothing counted there since this attempt: the counter goes back exactly as this attempt found it (the same
+    failures, last_at and lock; no row if it made the row), so a good sign-in neither locks anyone nor renews the
+    forget window. Another attempt counted meanwhile: that one keeps its count, time and the lock it earned."""
     _begin_write(d)
     try:
-        for kind, key in keys:
+        for (kind, key), (before, mine) in counted.items():
             if kind == "user":
                 d.execute("DELETE FROM login_throttle WHERE kind=? AND key=?", (kind, key))
                 continue
             row = d.execute("SELECT failures, last_at FROM login_throttle WHERE kind=? AND key=?", (kind, key)).fetchone()
-            if row:
+            if row is None:
+                continue
+            if tuple(row) == mine:
+                if before is None:
+                    d.execute("DELETE FROM login_throttle WHERE kind=? AND key=?", (kind, key))
+                else:
+                    d.execute("UPDATE login_throttle SET failures=?, last_at=?, locked_until=? WHERE kind=? AND key=?",
+                              (*before, kind, key))
+            else:
                 n = max(0, row[0] - 1)
                 d.execute("UPDATE login_throttle SET failures=?, locked_until=? WHERE kind=? AND key=?",
                           (n, _lock_for(kind, n, row[1]), kind, key))
@@ -283,14 +310,14 @@ def _password_attempt(d, name: str, u, password: str) -> tuple[int, bool, list]:
     refused while a wait is on. Returns (seconds to wait, good, the counters). Good only for an active user with the
     right password; then this attempt's count is taken back."""
     keys = _throttle_keys(name)
-    wait = _reserve_attempt(d, keys, known=_known_browser(u))
+    wait, counted = _reserve_attempt(d, keys, known=_known_browser(u))
     if wait:
         return wait, False, keys
     # always one password check, also for an unknown or stopped name: the answer time tells nothing
     ok = check_password_hash(u["password_hash"] if u else _dummy_hash(), password)
     good = bool(u and u["is_active"] and ok)
     if good:
-        _forgive(d, keys)
+        _forgive(d, counted)
     return 0, good, keys
 
 
@@ -462,7 +489,7 @@ def register(app):
                 return render_template("login.html", error=_wait_text(wait)), 429
             if good:
                 _start_session(d, u["id"])
-                return _mark_known(redirect(safe_next(request.args.get("next")) or url_for("home")), u["id"])
+                return _mark_known(redirect(safe_next(request.args.get("next")) or url_for("home")), u)
             current_app.logger.warning("login failed user=%r ip=%s", name, keys[1][1])
             error = "Грешно име или парола, или потребителят е спрян."
         return render_template("login.html", error=error)
@@ -546,7 +573,9 @@ def register(app):
                 _end_other_sessions(get_db(), u["id"])  # other browsers signed in as this user are out; this one stays
                 get_db().commit()
                 flash("Паролата е сменена.", "ok")
-                return redirect(url_for("home"))
+                # the new password voids every known-browser mark; this browser proved it and keeps its own
+                fresh = get_db().execute("SELECT * FROM app_user WHERE id=?", (u["id"],)).fetchone()
+                return _mark_known(redirect(url_for("home")), fresh)
         return render_template("account.html")
 
     @app.get("/history")
