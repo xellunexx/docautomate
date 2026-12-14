@@ -124,7 +124,7 @@ def test_d8_08_send_hour_port_and_security_are_checked_on_save(app):
     # an out-of-range hour that came from elsewhere (.env) falls back to 8 instead of never sending
     c.execute("UPDATE setting SET value='24' WHERE key='send_hour'")
     c.commit()
-    assert [k for k, _ in mailer.due(c, datetime(2027, 2, 9, 9, 0))] == ["delays"]
+    assert ("delays", "2027-02-09") in mailer.due(c, datetime(2027, 2, 9, 9, 0))   # weekly/monthly catch up (D8-02)
     c.close()
 
 

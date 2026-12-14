@@ -19,8 +19,8 @@ def _db(app):
 
 
 def _setup(client, app):
-    eid = _id_from(client.post("/employers/new", data=_employer("ВИКТОРИ ЕООД", eik="200000501")))
-    other = _id_from(client.post("/employers/new", data=_employer("ДРУГ ЕООД", eik="200000502")))
+    eid = _id_from(client.post("/employers/new", data=_employer("ВИКТОРИ ЕООД", eik="200000511")))
+    other = _id_from(client.post("/employers/new", data=_employer("ДРУГ ЕООД", eik="200000529")))
     pid = _id_from(client.post(f"/employers/{eid}/positions/new", data={"title": "Работник кухня", "nkpd": "94120001"}))
     c = _db(app)
     kgz = c.execute("SELECT id FROM country WHERE iso3='KGZ'").fetchone()[0]

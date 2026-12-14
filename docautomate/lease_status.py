@@ -103,6 +103,7 @@ class Status:
     until: date | None = None      # end of the current assignment / of the hold
     arrival: date | None = None    # expected arrival while documents are in preparation
     busy: tuple = ()               # (start, end|None) of current and future assignments, for the period check
+    held: bool = False             # a pending reservation by an employer holds the worker (battery S6-07)
 
 
 def effective_end(end, terminated_on):
@@ -140,9 +141,11 @@ def derive(*, today: date, gender: str = "", stage: str = "", arrival=None, resi
         s, e = current
         until = None if free_from is None else free_from - timedelta(days=1)
         label = f"На работа до {bg(until)}" if until else "На работа"
-        return Status("working", label, fits is not None and not held, free_from=fits, until=until, busy=busy)
+        return Status("working", label, fits is not None and not held, free_from=fits, until=until, busy=busy,
+                      held=held)
     if held:
-        return Status("reserved", f"{word('reserved', gender)} до {bg(hold)}", False, until=hold, busy=busy)
+        return Status("reserved", f"{word('reserved', gender)} до {bg(hold)}", False, until=hold, busy=busy,
+                      held=True)
     if busy:
         s, e = busy[0]
         label = f"{word('planned', gender)} от {bg(s)}" + (f" до {bg(e)}" if e else "")

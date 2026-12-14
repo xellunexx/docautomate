@@ -185,8 +185,10 @@ def test_the_address_is_not_taken_from_a_header_the_visitor_sent(lapp, monkeypat
     conn = db(lapp)
     ips = [r[0] for r in conn.execute("SELECT ip FROM a3_portal_session ORDER BY id")]
     conn.close()
-    # behind the web server: the address it appended; through the tunnel: Cloudflare's; otherwise the socket's
-    assert ips == ["203.0.113.5", "198.51.100.10", "127.0.0.1"]
+    # behind the web server: the address it appended; through the tunnel: Cloudflare's; a loopback request with
+    # Cf-Connecting-Ip and no PORTAL_HOSTS address is the gateway in front (proxy() sets it, the browser's copy is
+    # dropped): its value, as portal.visitor_ip() and the staff login limits take it (S1-05)
+    assert ips == ["203.0.113.5", "198.51.100.10", "198.51.100.11"]
 
 
 # ------------------------------------------------------------------------------- S9-03, S9-04, S9-09

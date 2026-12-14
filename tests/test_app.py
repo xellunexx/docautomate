@@ -25,14 +25,14 @@ def _id_from(resp):
 
 def _employer(name, **extra):
     """The six fields the задание makes required for an employer."""
-    return {"name": name, "eik": "200000099", "address": "гр. София", "rep_name": "Иван Иванов Иванов",
+    return {"name": name, "eik": "200000098", "address": "гр. София", "rep_name": "Иван Иванов Иванов",
             "phone": "+359111", "email": "x@example.bg", **extra}
 
 
 def _setup_case(client, app):
     r = client.post("/employers/new", data={
-        "name": "ТЕСТ ЕООД", "eik": "200 000 001", "address": "гр. София, ул. Тестова 1",
-        "rep_name": "Мария Иванова Петрова", "rep_role": "управител", "rep_gender": "F", "rep_egn": "0000000000",
+        "name": "ТЕСТ ЕООД", "eik": "200 000 002", "address": "гр. София, ул. Тестова 1",
+        "rep_name": "Мария Иванова Петрова", "rep_role": "управител", "rep_gender": "F", "rep_egn": "7501010010",
         "phone": "+359000", "email": "test@example.bg"})
     assert r.status_code == 302
     eid = _id_from(r)
@@ -126,7 +126,7 @@ def test_generate_pdfs_and_keep_history(client, app):
     assert "гражданка на Република Узбекистан, родена на 05.06.1990" in text
     assert "гражданка Республики Узбекистан, родилась 05.06.1990" in text
     assert "Мария Иванова Петрова в качеството ѝ на управител" in text
-    assert "ТЕСТ ЕООД" in text and "200000001" in text  # spaces stripped from ЕИК
+    assert "ТЕСТ ЕООД" in text and "200000002" in text  # spaces stripped from ЕИК
 
     # download routes
     assert client.get(f"/generated/{gen['id']}/{td['pdf_name']}").data[:4] == b"%PDF"

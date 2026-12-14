@@ -300,6 +300,48 @@ def check_candidate(data: dict, today=None) -> dict:
     return errors
 
 
+def _same(value: str, stored, key: str) -> bool:
+    """The record already holds this value (spaces ignored)."""
+    if not stored or key not in stored.keys():
+        return False
+    return value == re.sub(r"\s+", "", stored[key] or "")
+
+
+def check_employer(data: dict, stored=None) -> tuple[dict, list[str]]:
+    """ЕИК and ЕГН of the МОЛ go into the signed declarations: a wrong number is refused (battery D6-09), with the
+    check-digit rules of the Staff Management import (sm_import.eik_valid / egn_valid). Spaces are taken out
+    (stored without them). Returns (errors, warnings); a warning (the МОЛ's gender against the ЕГН) does not stop
+    the save. An empty ЕГН stays allowed. A number the record already holds (`stored`: an import reports a wrong
+    check digit as a warning and keeps it) is not refused again; only a new or changed one is."""
+    from .sm_import import egn_gender, egn_valid, eik_valid
+    errors, warnings = {}, []
+    eik = data["eik"] = re.sub(r"\s+", "", data.get("eik") or "")
+    if eik and not _same(eik, stored, "eik"):
+        if not re.fullmatch(r"\d{9}|\d{13}", eik):
+            errors["eik"] = "ЕИК: трябва да е 9 цифри (или 13 за клон)"
+        elif not eik_valid(eik):
+            errors["eik"] = "ЕИК: контролната цифра не съвпада – проверете ЕИК"
+    egn = data["rep_egn"] = re.sub(r"\s+", "", data.get("rep_egn") or "")
+    if egn and not _same(egn, stored, "rep_egn"):
+        if not re.fullmatch(r"\d{10}", egn):
+            errors["rep_egn"] = "ЕГН на МОЛ: трябва да е 10 цифри"
+        elif not egn_valid(egn):
+            errors["rep_egn"] = "ЕГН на МОЛ: невалидно ЕГН (датата или контролната цифра не съвпада)"
+    if egn and egn_valid(egn) and data.get("rep_gender") and egn_gender(egn) != data["rep_gender"]:
+        warnings.append("Полът на МОЛ не съвпада с ЕГН – проверете пола (от него зависи „Долуподписаният/ата“).")
+    return errors, warnings
+
+
+def check_position(data: dict, stored=None) -> dict:
+    """The НКПД code is 8 digits, as the field's help says (battery D6-09). Spaces are taken out; empty is allowed;
+    a code the position already holds (`stored`) is not refused again."""
+    errors = {}
+    nkpd = data["nkpd"] = re.sub(r"\s+", "", data.get("nkpd") or "")
+    if nkpd and not _same(nkpd, stored, "nkpd") and not re.fullmatch(r"\d{8}", nkpd):
+        errors["nkpd"] = "Код по НКПД: трябва да е 8 цифри (напр. 96220001)"
+    return errors
+
+
 _MONEY = re.compile(r"\d+(?:[.,]\d{1,2})?")
 
 
@@ -398,4 +440,12 @@ def column_labels() -> dict:
                 # a1_case_progress.status of a Стаф Мениджмънт case (case_pipeline.set_status): its own name, so
                 # it is not read as the free-text „status“ note of the case
                 "stage": "Етап на случая (Стаф Мениджмънт)"})
+    # one column name, two meanings (battery D7-10): „entity.field“ names a form field whose label differs from the
+    # plain name above, e.g. case.status is the free-text note of a case, not the worker's status. The history page
+    # looks for „entity.field“ first.
+    for entity, lst in (("candidate", CANDIDATE), ("employer", EMPLOYER), ("position", POSITION), ("case", CASE),
+                        ("country", COUNTRY)):
+        for f in lst:
+            if out.get(f.name) != f.label:
+                out[f"{entity}.{f.name}"] = f.label
     return out
