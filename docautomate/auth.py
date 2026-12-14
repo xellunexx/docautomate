@@ -6,15 +6,19 @@ manage users. The very first start asks for the first super user instead of ship
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import math
+import secrets
+import time
 from datetime import timedelta
 from functools import wraps
 from urllib.parse import urlsplit
 
-from flask import abort, flash, g, redirect, render_template, request, session, url_for
+from flask import abort, current_app, flash, g, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from . import lease_db
+from . import lease_db, portal
 from .db import get_db
 
 SCHEMA = """
@@ -45,7 +49,34 @@ CREATE TABLE IF NOT EXISTS audit_log (
 );
 CREATE INDEX IF NOT EXISTS ix_audit_entity ON audit_log(entity, entity_id);
 CREATE INDEX IF NOT EXISTS ix_audit_at ON audit_log(at);
+
+-- Signed-in browsers. The cookie carries a random token; only its hash is kept here. Signing out removes the row,
+-- a new password removes the user's other rows, so a copied cookie stops working (the cookie alone is not enough).
+CREATE TABLE IF NOT EXISTS app_session (
+    sid_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS ix_app_session_user ON app_session(user_id);
+
+-- Failed sign-ins, per user name (kind 'user') and per visitor address (kind 'ip'): after too many, a wait.
+CREATE TABLE IF NOT EXISTS login_throttle (
+    kind TEXT NOT NULL,
+    key TEXT NOT NULL,
+    failures INTEGER NOT NULL DEFAULT 0,
+    last_at REAL NOT NULL DEFAULT 0,        -- unix time of the last failure
+    locked_until REAL NOT NULL DEFAULT 0,   -- unix time; no sign-in for this name/address before it
+    PRIMARY KEY (kind, key)
+);
 """
+
+# Sign-in throttling: after USER_FAILS failures for one name, or IP_FAILS from one address, each further failure
+# makes the wait longer: LOCK_BASE seconds, doubled per failure, at most LOCK_MAX. Failures are forgotten after
+# FORGET_AFTER seconds without a new one. A good sign-in clears the name's counter (never the address's: one
+# known account must not reset the count for guessing others).
+USER_FAILS, IP_FAILS = 5, 20
+LOCK_BASE, LOCK_MAX, FORGET_AFTER = 30, 15 * 60, 60 * 60
+SESSION_MAX_DAYS = 30  # a sign-in older than this ends even if the browser kept using it
 
 ENTITY_LABELS = {"candidate": "Работник", "employer": "Работодател", "position": "Длъжност", "case": "Случай",
                  "attachment": "Прикачен файл", "a2_employment_history": "Предишна работа",
@@ -85,6 +116,80 @@ def safe_next(value: str | None) -> str | None:
     if parts.scheme or parts.netloc or not value.startswith("/") or value[1:2] == "/":
         return None
     return value
+
+
+def _now() -> float:
+    return time.time()
+
+
+_DUMMY_HASH: str | None = None
+
+
+def _dummy_hash() -> str:
+    """A hash no password matches, checked when the name is unknown, so an unknown name takes as long as a known."""
+    global _DUMMY_HASH
+    if _DUMMY_HASH is None:
+        _DUMMY_HASH = generate_password_hash(secrets.token_hex(16))
+    return _DUMMY_HASH
+
+
+def _sid_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _start_session(d, uid: int) -> None:
+    """Sign this browser in: a fresh token in the cookie, its hash in app_session."""
+    token = secrets.token_urlsafe(32)
+    d.execute("INSERT INTO app_session (sid_hash, user_id) VALUES (?,?)", (_sid_hash(token), uid))
+    d.execute("DELETE FROM app_session WHERE created_at < datetime('now','localtime',?)", (f"-{SESSION_MAX_DAYS} days",))
+    d.commit()
+    session.clear()
+    session.permanent = True
+    session["uid"] = uid
+    session["sid"] = token
+
+
+def _end_other_sessions(d, uid: int) -> None:
+    """Every sign-in of `uid` except this browser's (after a new password, or when the user is stopped)."""
+    d.execute("DELETE FROM app_session WHERE user_id=? AND sid_hash<>?", (uid, _sid_hash(session.get("sid") or "")))
+
+
+def _throttle_keys(name: str) -> list[tuple[str, str]]:
+    return [("user", name.lower()[:128]), ("ip", portal.visitor_ip()[:64])]
+
+
+def _wait_seconds(d, keys) -> int:
+    now, wait = _now(), 0.0
+    for kind, key in keys:
+        row = d.execute("SELECT locked_until FROM login_throttle WHERE kind=? AND key=?", (kind, key)).fetchone()
+        if row:
+            wait = max(wait, row[0] - now)
+    return math.ceil(wait) if wait > 0 else 0
+
+
+def _begin_write(d) -> None:
+    """Take SQLite's write lock now, so a check and the write after it cannot interleave with another request."""
+    if d.in_transaction:
+        d.commit()
+    d.execute("BEGIN IMMEDIATE")
+
+
+def _record_failure(d, keys) -> None:
+    now = _now()
+    _begin_write(d)  # two failures at once both count
+    try:
+        for kind, key in keys:
+            limit = USER_FAILS if kind == "user" else IP_FAILS
+            row = d.execute("SELECT failures, last_at FROM login_throttle WHERE kind=? AND key=?", (kind, key)).fetchone()
+            n = 1 if row is None or now - row[1] > FORGET_AFTER else row[0] + 1
+            locked = now + min(LOCK_MAX, LOCK_BASE * 2 ** (n - limit)) if n >= limit else 0
+            d.execute("INSERT INTO login_throttle (kind, key, failures, last_at, locked_until) VALUES (?,?,?,?,?)"
+                      " ON CONFLICT(kind, key) DO UPDATE SET failures=excluded.failures, last_at=excluded.last_at,"
+                      " locked_until=excluded.locked_until", (kind, key, n, now, locked))
+        d.commit()
+    except BaseException:
+        d.rollback()
+        raise
 
 
 def username() -> str:
@@ -181,9 +286,12 @@ def register(app):
     @app.before_request
     def _load_user():
         g.user = None
-        uid = session.get("uid")
+        uid, sid = session.get("uid"), session.get("sid")
         if uid:
-            g.user = get_db().execute("SELECT * FROM app_user WHERE id=? AND is_active=1", (uid,)).fetchone()
+            if sid:  # the signed cookie alone is not enough: the sign-in must still be on record (app_session)
+                g.user = get_db().execute(
+                    "SELECT u.* FROM app_user u JOIN app_session s ON s.user_id=u.id"
+                    " WHERE u.id=? AND u.is_active=1 AND s.sid_hash=?", (uid, _sid_hash(sid))).fetchone()
             if g.user is None:
                 session.clear()
         if request.endpoint in PUBLIC_ENDPOINTS or request.endpoint is None or \
@@ -209,14 +317,24 @@ def register(app):
             return redirect(url_for("login"))
         errors = {}
         if request.method == "POST":
-            errors = _user_form_errors(request.form, new=True)
-            if not errors:
-                uid = _create_user(request.form, is_super=True)
-                session.clear()
-                session.permanent = True
-                session["uid"] = uid
-                flash("Създаден е първият потребител (супер юзър). Добавете колегите от меню „Потребители“.", "ok")
-                return redirect(url_for("home"))
+            # check and create in one write transaction: two first starts at once make one super user, not two
+            _begin_write(d)
+            try:
+                if d.execute("SELECT 1 FROM app_user").fetchone():
+                    d.rollback()
+                    return redirect(url_for("login"))
+                errors = _user_form_errors(request.form, new=True)
+                if errors:
+                    d.rollback()
+                else:
+                    uid = _create_user(request.form, is_super=True)  # commits
+                    _start_session(d, uid)
+                    flash("Създаден е първият потребител (супер юзър). Добавете колегите от меню „Потребители“.", "ok")
+                    return redirect(url_for("home"))
+            except BaseException:
+                if d.in_transaction:
+                    d.rollback()
+                raise
         return render_template("setup.html", errors=errors, values=request.form)
 
     @app.route("/login", methods=["GET", "POST"])
@@ -226,18 +344,32 @@ def register(app):
             return redirect(url_for("setup"))
         error = ""
         if request.method == "POST":
-            u = d.execute("SELECT * FROM app_user WHERE username=?",
-                          (request.form.get("username", "").strip(),)).fetchone()
-            if u and u["is_active"] and check_password_hash(u["password_hash"], request.form.get("password", "")):
-                session.clear()
-                session.permanent = True
-                session["uid"] = u["id"]
+            name = request.form.get("username", "").strip()
+            keys = _throttle_keys(name)
+            wait = _wait_seconds(d, keys)
+            if wait:
+                current_app.logger.warning("login refused (throttled %ss) user=%r ip=%s", wait, name, keys[1][1])
+                return render_template("login.html", error=(
+                    "Твърде много неуспешни опити. Опитайте отново след "
+                    f"{math.ceil(wait / 60)} мин.")), 429
+            u = d.execute("SELECT * FROM app_user WHERE username=?", (name,)).fetchone()
+            # always one password check, also for an unknown or stopped name: the answer time tells nothing
+            ok = check_password_hash(u["password_hash"] if u else _dummy_hash(), request.form.get("password", ""))
+            if u and u["is_active"] and ok:
+                d.execute("DELETE FROM login_throttle WHERE kind='user' AND key=?", (keys[0][1],))
+                _start_session(d, u["id"])
                 return redirect(safe_next(request.args.get("next")) or url_for("home"))
+            _record_failure(d, keys)
+            current_app.logger.warning("login failed user=%r ip=%s", name, keys[1][1])
             error = "Грешно име или парола, или потребителят е спрян."
         return render_template("login.html", error=error)
 
     @app.post("/logout")
     def logout():
+        if session.get("sid"):  # this sign-in is over on the server too: a copy of the cookie no longer works
+            d = get_db()
+            d.execute("DELETE FROM app_session WHERE sid_hash=?", (_sid_hash(session["sid"]),))
+            d.commit()
         session.clear()
         flash("Излязохте от програмата.", "ok")
         return redirect(url_for("login"))
@@ -273,12 +405,15 @@ def register(app):
         d.execute("UPDATE app_user SET full_name=?, email=?, is_super=?, is_active=? WHERE id=?",
                   (request.form.get("full_name", "").strip(), request.form.get("email", "").strip(),
                    is_super, is_active, uid))
+        if not is_active:
+            _end_other_sessions(d, uid)
         pw = request.form.get("password", "")
         if pw:
             if len(pw) < 8:
                 flash("Паролата трябва да е поне 8 знака. Другите промени са записани.", "error")
             else:
                 d.execute("UPDATE app_user SET password_hash=? WHERE id=?", (generate_password_hash(pw), uid))
+                _end_other_sessions(d, uid)  # whoever had the old password is out
         d.commit()
         flash(f"Потребителят „{u['username']}“ е записан.", "ok")
         return redirect(url_for("users"))
@@ -297,6 +432,7 @@ def register(app):
             else:
                 get_db().execute("UPDATE app_user SET password_hash=? WHERE id=?",
                                  (generate_password_hash(request.form["password"]), u["id"]))
+                _end_other_sessions(get_db(), u["id"])  # other browsers signed in as this user are out; this one stays
                 get_db().commit()
                 flash("Паролата е сменена.", "ok")
                 return redirect(url_for("home"))
