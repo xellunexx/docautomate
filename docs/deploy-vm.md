@@ -99,26 +99,59 @@ Roman and Arial). Passport OCR: `requirements-ocr.txt` is installed.
 ## Everyday commands (on the VM)
 
 ```
-sudo systemctl status docautomate docautomate-synchro
+sudo systemctl status docautomate docautomate-stafconsult
 sudo journalctl -u docautomate -n 50
+sudo journalctl -u docautomate-stafconsult -n 50
 sudo systemctl restart docautomate
+sudo systemctl restart docautomate-stafconsult
 ```
+
+Docautomate is two services: `docautomate` (Staff Consulting and the gateway) and `docautomate-stafconsult`
+(Стаф Мениджмънт, leasing and the employer portal `/naem/`). They run the same code folder, so they are always
+checked and restarted together. `docautomate-synchro` is looked at only when Synchro itself is the subject, and
+`synchro.service` (the other, older Synchro) is never touched from here.
 
 ## Updating the code
 
-Pack the changed code on a development PC (never `data/`, `.env`, `.venv`, `node_modules`), copy it to the VM,
-unpack it over `/opt/docautomate/app` as user `docautomate`, run `.venv/bin/pip install -r requirements.txt`
-(and `npm ci --omit=dev` in `synchro/` when its packages changed), then restart both Docautomate services
-together, the gateway first, then Стаф Мениджмънт (and Synchro):
+The steps the recorded deploys follow (CHANGELOG, 11.12 and 13.12.2026), on the VM as user `docautomate` in
+`/opt/docautomate/app` (`<tag>` = a short name of the change plus the time, e.g. `hint-20261213-232247`):
 
-```
-sudo systemctl restart docautomate
-sudo systemctl restart docautomate-stafconsult docautomate-synchro
-```
+1. **Compare first.** Check that the server's copies of the files to be replaced are the ones the change was made
+   from (`sha256sum` on the VM against the same files of the base commit on the PC). A difference means someone
+   changed the server: stop and ask.
+2. **Back up** into `data/code-backups/`: the files to be replaced (`code-before-<tag>.tgz`) and both databases
+   (`docautomate-before-<tag>.db`, `stafconsult-before-<tag>.db`); each database copy must pass
+   `PRAGMA integrity_check` (answer `ok`). The CHANGELOG records the names and the check, not the copy command;
+   SQLite's online backup (`.backup` of the `sqlite3` tool, or `Connection.backup` in Python) is safe while the
+   services run, a plain file copy of a database in use is not. Whether the `sqlite3` tool is installed on the VM
+   is not verified here.
+3. **Copy** only the changed files (never `data/`, `data-stafconsult/`, `.env`, `.venv`, `node_modules`) and check
+   that their fingerprints (`sha256sum`) on the VM equal the ones on the PC.
+4. **Packages** only when `requirements.txt` changed: `.venv/bin/pip install -r requirements.txt`. The lock
+   `requirements-lock.txt` records the versions the tests passed with on the development PC (Windows); the server's
+   own versions have not been compared with it yet (`.venv/bin/pip freeze`), so it is not used on the server until
+   that comparison is done and the operator agrees.
+5. **Restart both Docautomate services**, the gateway first, then Стаф Мениджмънт:
 
-Back up `data/` and `data-stafconsult/` first. The gateway goes first because since the front-door rule (below) it
-tells Стаф Мениджмънт which address the browser used; a new Стаф Мениджмънт behind an old gateway would refuse
-posts from browsers that send no `Sec-Fetch-Site` until the gateway is restarted too.
+   ```
+   sudo systemctl restart docautomate
+   sudo systemctl restart docautomate-stafconsult
+   ```
+
+   Restart `docautomate-synchro` only when `synchro/` itself changed (after `npm ci --omit=dev` in `synchro/` when
+   its packages changed). Never `synchro.service`.
+6. **Check**: `systemctl is-active docautomate docautomate-stafconsult`; `curl -s -o /dev/null -w '%{http_code}'
+   http://127.0.0.1:5000/login` and the same for port 5001 give `200`; `journalctl -u docautomate -u
+   docautomate-stafconsult --since "5 min ago"` shows no error or traceback.
+
+**Rollback**: unpack the code copy over the folder
+(`tar xzf data/code-backups/code-before-<tag>.tgz`) and restart the two services as in step 5. The database copies
+are put back only when the change also changed data, and only with the operator's agreement (they hide everything
+the office typed since the copy).
+
+The gateway goes first because since the front-door rule (below) it tells Стаф Мениджмънт which address the
+browser used; a new Стаф Мениджмънт behind an old gateway would refuse posts from browsers that send no
+`Sec-Fetch-Site` until the gateway is restarted too.
 
 ## Front-door rule (forged requests)
 

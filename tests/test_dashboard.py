@@ -261,3 +261,18 @@ def test_calendar_includes_filed_date_event_and_filter(client, app):
     filtered = client.get("/?kind=filed_date").get_data(as_text=True)
     assert "cal-card ev-filed_date" in filtered
     assert "cal-card ev-filed_date" not in client.get("/?kind=arrival_date").get_data(as_text=True)
+
+
+def test_mail_settings_are_for_the_super_user_only(client, app):
+    """The help text says only the super user sets up the e-mail reports (battery D9-04): a plain user gets 403
+    on the page and on a save, and the saved settings stay as they were."""
+    from conftest import make_user
+    client.post("/settings/mail", data={"smtp_host": "smtp.example.test", "smtp_port": "465"})
+    before = mailer.settings(_db(app))
+    assert before["smtp_host"] == "smtp.example.test"
+    make_user(app, "plain", "Обикновен")
+    plain = app.test_client()
+    assert plain.post("/login", data={"username": "plain", "password": "parola-123"}).status_code == 302
+    assert plain.get("/settings/mail").status_code == 403
+    assert plain.post("/settings/mail", data={"smtp_host": "evil.example.test", "smtp_port": "25"}).status_code == 403
+    assert mailer.settings(_db(app)) == before

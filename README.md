@@ -74,7 +74,9 @@ Synchro е отделна програма в папка `synchro\` до таз�
 ```
 .venv\Scripts\python scripts\make_demo.py
 ```
-Създава папка `demo-data` с един измислен случай и генерира всички PDF.
+Създава папка `demo-data` с един измислен случай и генерира всички PDF (нужен е LibreOffice или Microsoft Word
+с pywin32; без тях Word файловете се правят, а скриптът съобщава грешка за PDF и завършва с код 1). Скриптът
+не пуска имейл рапортите и четенето от Airtable. Има тест за него (`tests/test_bat_kit_scripts.py`).
 
 ## За разработчици
 
@@ -83,9 +85,25 @@ python -m pip install -r requirements-dev.txt -r requirements-ocr.txt
 python -m pytest
 ```
 
+- Тестовете винаги вървят без Microsoft Word (`tests/conftest.py` слага `DOCAUTOMATE_NO_PDF_COM=1`, каквото и да
+  е зададено в конзолата; Word се допуска само с изричното `DOCAUTOMATE_TEST_ALLOW_COM=1`). `DOCAUTOMATE_NO_AIRTABLE`
+  и `AIRTABLE_TOKEN` от конзолата не стигат до тестовете: всеки тест, на който трябва Airtable, слага свой измислен
+  ключ, а истинска мрежова заявка към Airtable проваля теста.
+- Бързият режим на тестовете (паролите с бърз hash, базата без запис на диска при всяка транзакция) не важи за
+  тестовете с маркер `production_settings` (`tests/test_bat_kit_env.py`): те проверяват истинския hash на паролите
+  (`scrypt`) и истинския журнал на SQLite (`delete`), както е на сървъра.
+- Точните версии на пакетите, с които са минали тестовете, са в `requirements-lock.txt` (само пакетите от
+  `requirements.txt` и това, което те изискват). Правят се отново с
+  `.venv\Scripts\python scripts\lock_requirements.py`; `--check` казва дали файлът съвпада с инсталираното.
+  Ползва се като ограничение: `python -m pip install -r requirements.txt -c requirements-lock.txt`. Сървърът
+  засега не се инсталира с него (вж. `docs/deploy-vm.md`).
+- Проверка преди пускане: `DOCAUTOMATE_RELEASE=1` с `DOCAUTOMATE_PII_FILE` (местен списък с истински имена, никога
+  в репото) – без файла тестът за имена се проваля, вместо да се пропусне.
+
 - `docautomate/app.py` уеб страници, `ai_text.py` обосновка и ДХ (Claude или готови изречения), `auth.py` вход и история, `dashboard.py` табло и рапорти, `context.py` данните за бланките (списъкът `PLACEHOLDERS` е единственият източник), `render.py` проверка/попълване/PDF, `mrz.py` паспорт, `importer.py` Airtable.
 - База: SQLite в `data/docautomate.db`. Папката `data/` не се качва в git (лични данни).
-- Реални попълнени документи **не се качват** в репото. Бланките в `masters/` са без лични данни (има тест за това).
+- Реални попълнени документи **не се качват** в репото. Бланките в `masters/` и подпапките ѝ (`masters/sm/` за Стаф
+  Мениджмънт) са без лични данни и без име на човек в свойствата на файла (има тестове за това).
 
 ## Документи
 

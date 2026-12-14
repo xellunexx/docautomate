@@ -170,3 +170,38 @@ def test_profile_generate_records_the_case_change_in_the_history(client, app):
     row = _db(app).execute("SELECT old_value, new_value FROM audit_log WHERE entity='case' AND entity_id=?"
                            " AND field='position_id'", (case_id,)).fetchone()
     assert row is not None and (row[0], row[1]) == (str(pid), str(pid2))
+
+
+# ---------------------------------------------------------------- every super-user-only page (battery D9-04)
+# Pages whose help text or menu says "only the super user": dropping @super_required from one of them must fail here.
+SUPER_ONLY_PAGES = {"/users", "/history", "/settings/mail", "/schedule/sync", "/schedule/sync/ack"}
+
+
+def _super_only_rules(app):
+    """Every route whose view is guarded by auth.super_required, found by the guard's own code object (the
+    wrapper is the same function for every guarded view), also below other decorators."""
+    from docautomate import auth
+    guard = auth.super_required(lambda: None).__code__
+    found = []
+    for rule in app.url_map.iter_rules():
+        fn = app.view_functions.get(rule.endpoint)
+        while fn is not None:
+            if getattr(fn, "__code__", None) is guard:
+                found.append(rule)
+                break
+            fn = getattr(fn, "__wrapped__", None)
+    return found
+
+
+def test_every_super_user_page_refuses_a_plain_user(client, app):
+    rules = _super_only_rules(app)
+    assert SUPER_ONLY_PAGES <= {r.rule for r in rules}
+    make_user(app, "obikn", "Обикновен")
+    plain, r = _login(app, "obikn")
+    assert r.status_code == 302
+    adapter = app.url_map.bind("localhost")
+    for rule in rules:
+        url = adapter.build(rule.endpoint, {a: 1 for a in rule.arguments})
+        for method in sorted(rule.methods & {"GET", "POST"}):
+            got = plain.open(url, method=method).status_code
+            assert got == 403, (method, url, got)
