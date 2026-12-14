@@ -62,7 +62,7 @@
   <div class="in-err" role="alert"><strong>Please check the following:</strong><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
   {% endif %}
 
-  <form method="post" enctype="multipart/form-data" data-intake-form>
+  <form method="post" enctype="multipart/form-data" data-intake-form data-max-year="{{ max_year }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
 
     <section class="in-card">
@@ -115,9 +115,37 @@
             {% for ed in education_levels %}<option value="{{ ed }}" {{ 'selected' if d3.get('highest_education') == ed }}>{{ ed }}</option>{% endfor %}
           </select></div>
         <div class="in-field"><label for="f-school">Name of school or institute</label><input id="f-school" type="text" name="school_name" value="{{ d3.get('school_name', '') }}"></div>
-        <div class="in-field"><label for="f-yr">Year finished</label><input id="f-yr" type="text" name="year_finished" value="{{ d3.get('year_finished', '') }}" placeholder="e.g. 2018"></div>
+        <div class="in-field"><label for="f-yr">Year finished</label><input id="f-yr" type="text" name="year_finished" data-year-field value="{{ d3.get('year_finished', '') }}" placeholder="e.g. 2018 (max {{ max_year }})"></div>
       </div>
-      <div class="in-field"><label for="f-crs">Courses or certificates (e.g. cook course, forklift licence, safety training)</label><textarea id="f-crs" name="courses" rows="2">{{ d3.get('courses', '') }}</textarea></div>
+      <div class="in-field">
+        <label>Do you have any courses or certificates?</label>
+        <label><input type="radio" name="has_courses" value="no" {{ 'checked' if not d3.get('has_courses') }}> No</label> &nbsp;
+        <label><input type="radio" name="has_courses" value="yes" {{ 'checked' if d3.get('has_courses') }}> Yes</label>
+      </div>
+      <div data-courses-wrap {{ 'hidden' if not d3.get('has_courses') }}>
+        <div data-courses-list>
+          {% set clist = d3.get('courses_list') or ([d3.get('courses')] if d3.get('courses') else ['']) %}
+          {% for cdesc in clist %}
+          <div class="in-job" data-course-card>
+            <div class="in-job-hd"><span>Course / Certificate <span data-course-num>#{{ loop.index }}</span></span><button type="button" class="in-btn small" data-remove-course hidden>Remove</button></div>
+            <div class="in-grid">
+              <div class="in-field"><label>Course or certificate description</label><input type="text" name="course_desc" value="{{ cdesc }}" placeholder="e.g. Cook course, forklift licence, safety training"></div>
+              <div class="in-field"><label>Upload certificate (PDF / JPG / PNG, optional)</label><input type="file" name="course_cert_file" accept="application/pdf,image/jpeg,image/png"></div>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        <template data-course-tpl>
+          <div class="in-job" data-course-card>
+            <div class="in-job-hd"><span>Course / Certificate <span data-course-num></span></span><button type="button" class="in-btn small" data-remove-course>Remove</button></div>
+            <div class="in-grid">
+              <div class="in-field"><label>Course or certificate description</label><input type="text" name="course_desc" placeholder="e.g. Cook course, forklift licence, safety training"></div>
+              <div class="in-field"><label>Upload certificate (PDF / JPG / PNG, optional)</label><input type="file" name="course_cert_file" accept="application/pdf,image/jpeg,image/png"></div>
+            </div>
+          </div>
+        </template>
+        <p><button type="button" class="in-btn small" data-add-course>+ Add another course / certificate</button></p>
+      </div>
     </section>
 
     <section class="in-card">
@@ -130,8 +158,8 @@
             <div class="in-field"><label>Job title</label><input type="text" name="job_title" value="{{ job.get('job_title', '') }}"></div>
             <div class="in-field"><label>Company / employer name</label><input type="text" name="job_company" value="{{ job.get('company', '') }}"></div>
             <div class="in-field"><label>Country</label><input type="text" name="job_country" value="{{ job.get('country', '') }}"></div>
-            <div class="in-field"><label>From (month/year)</label><input type="text" name="job_from" value="{{ job.get('from_date', '') }}" placeholder="MM/YYYY"></div>
-            <div class="in-field"><label>To (month/year)</label><input type="text" name="job_to" value="{{ '' if job.get('still_working') else job.get('to_date', '') }}" placeholder="MM/YYYY">
+            <div class="in-field"><label>From (month/year)</label><input type="text" name="job_from" data-year-field value="{{ job.get('from_date', '') }}" placeholder="MM/YYYY (max {{ max_year }})"></div>
+            <div class="in-field"><label>To (month/year)</label><input type="text" name="job_to" data-year-field value="{{ '' if job.get('still_working') else job.get('to_date', '') }}" placeholder="MM/YYYY (max {{ max_year }})">
               <label style="font-weight:400;margin-top:4px;"><input type="checkbox" name="job_still" value="{{ loop.index0 }}" {{ 'checked' if job.get('still_working') }}> Still working</label></div>
           </div>
           <div class="in-field"><label>Main duties</label><textarea name="job_duties" rows="2">{{ job.get('duties', '') }}</textarea></div>
@@ -145,8 +173,8 @@
             <div class="in-field"><label>Job title</label><input type="text" name="job_title"></div>
             <div class="in-field"><label>Company / employer name</label><input type="text" name="job_company"></div>
             <div class="in-field"><label>Country</label><input type="text" name="job_country"></div>
-            <div class="in-field"><label>From (month/year)</label><input type="text" name="job_from" placeholder="MM/YYYY"></div>
-            <div class="in-field"><label>To (month/year)</label><input type="text" name="job_to" placeholder="MM/YYYY">
+            <div class="in-field"><label>From (month/year)</label><input type="text" name="job_from" data-year-field placeholder="MM/YYYY (max {{ max_year }})"></div>
+            <div class="in-field"><label>To (month/year)</label><input type="text" name="job_to" data-year-field placeholder="MM/YYYY (max {{ max_year }})">
               <label style="font-weight:400;margin-top:4px;"><input type="checkbox" name="job_still" value="0"> Still working</label></div>
           </div>
           <div class="in-field"><label>Main duties</label><textarea name="job_duties" rows="2"></textarea></div>
@@ -193,8 +221,12 @@
         <div class="in-field"><label for="f-dcat">Which category?</label><input id="f-dcat" type="text" name="driving_category" value="{{ d6.get('driving_category', '') }}" placeholder="e.g. B, C, Forklift"></div>
       </div>
       <div class="in-field sm-cream-card" style="padding:10px 12px;border-radius:8px;" data-licence-upload {{ 'hidden' if not d6.get('driving_licence') }}>
-        <label for="f-lic">Please upload a photo of your driving licence (JPG / PNG)</label>
-        <input id="f-lic" type="file" name="licence_photo" accept="image/jpeg,image/png">
+        <div class="in-grid">
+          <div class="in-field" style="margin-bottom:0;"><label for="f-lic-front">Driving licence — Upload Front (JPG / PNG)</label>
+            <input id="f-lic-front" type="file" name="licence_front" accept="image/jpeg,image/png"></div>
+          <div class="in-field" style="margin-bottom:0;"><label for="f-lic-back">Driving licence — Upload Back (JPG / PNG)</label>
+            <input id="f-lic-back" type="file" name="licence_back" accept="image/jpeg,image/png"></div>
+        </div>
       </div>
       <div class="in-field">
         <label>Are you healthy and fit for physical work?</label>

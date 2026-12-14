@@ -50,8 +50,17 @@
   <strong>Шофьорска книжка:</strong> {{ ('Да (' ~ answers.get('skills', {}).get('driving_category', '') ~ ')') if answers.get('skills', {}).get('driving_licence') else 'Не' }} · <strong>Здрав и годен:</strong> {{ 'Да' if answers.get('skills', {}).get('healthy_fit') else 'Не' }}</p>
   <p><strong>За кандидата:</strong> {{ answers.get('skills', {}).get('bio') or '—' }}</p>
   <p><strong>Потвърждение и съгласие:</strong> {{ 'Да (' ~ answers.get('confirmation', {}).get('confirmed_at', '') ~ ')' if answers.get('confirmation', {}).get('agreed') else 'Не' }} · Медийно съгласие: {{ 'Да' if answers.get('confirmation', {}).get('media_consent') else 'Не' }}</p>
-  {% if files %}<ul>{% for f in files %}
-    <li>[{{ f.kind }}] <a href="{{ url_for('lease_admin.intake_file', iid=row.id, kind='att', fid=f.id) }}" data-help="in-att" title="Отваря качения файл">{{ f.original_name or f.stored_name }}</a></li>
+  {% if files %}
+  {% set kind_labels = {
+    'photo': 'Снимка',
+    'licence_front': 'Шофьорска книжка (лице)',
+    'licence_back': 'Шофьорска книжка (гръб)',
+    'licence': 'Шофьорска книжка',
+    'certificate': 'Сертификат / курс',
+    'recommendation': 'Препоръка'
+  } %}
+  <ul>{% for f in files %}
+    <li>[{{ kind_labels.get(f.kind, f.kind) }}] <a href="{{ url_for('lease_admin.intake_file', iid=row.id, kind='att', fid=f.id) }}" data-help="in-att" title="Отваря качения файл">{{ f.original_name or f.stored_name }}</a></li>
   {% endfor %}</ul>{% endif %}
 </section>
 {% else %}

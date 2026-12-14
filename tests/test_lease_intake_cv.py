@@ -62,7 +62,9 @@ def test_intake_full_submission_cv_generation_privacy_and_office_approve(lapp, s
             "highest_education": "Vocational training",
             "school_name": "Kathmandu Culinary Academy",
             "year_finished": "2016",
-            "courses": "Food Hygiene Level 2",
+            "has_courses": "yes",
+            "course_desc": ["Food Hygiene Level 2", "HACCP Safety"],
+            "course_cert_file": [(io.BytesIO(pdf_doc), "hygiene.pdf")],
             "job_title": ["Line Cook", "Kitchen Assistant"],
             "job_company": ["Everest Grill", "Himalaya Bistro"],
             "job_country": ["Qatar", "Nepal"],
@@ -78,7 +80,8 @@ def test_intake_full_submission_cv_generation_privacy_and_office_approve(lapp, s
             "other_languages": "Nepali (Native)",
             "driving_licence": "yes",
             "driving_category": "B",
-            "licence_photo": (io.BytesIO(_fake_jpg()), "licence.jpg"),
+            "licence_front": (io.BytesIO(_fake_jpg()), "licence_front.jpg"),
+            "licence_back": (io.BytesIO(_fake_jpg()), "licence_back.jpg"),
             "healthy_fit": "yes",
             "bio": "Dedicated cook with 6 years of commercial kitchen experience.",
             "recommendations": [
@@ -107,7 +110,7 @@ def test_intake_full_submission_cv_generation_privacy_and_office_approve(lapp, s
     assert row["status"] == "submitted" and row["generated_cv_file"]
     files = conn.execute("SELECT kind FROM a3_worker_intake_file WHERE intake_id=?", (iid,)).fetchall()
     kinds = sorted(f[0] for f in files)
-    assert kinds == ["licence", "photo", "recommendation", "recommendation"]
+    assert kinds == ["certificate", "licence_back", "licence_front", "photo", "recommendation", "recommendation"]
 
     # Decompress ReportLab page streams ([/ASCII85Decode /FlateDecode]) + /ToUnicode CMaps
     import base64
@@ -225,3 +228,101 @@ def test_gateway_relays_intake_to_stafconsult(tmp_path, monkeypatch):
     assert recorded[0][0] == "http://127.0.0.1:5001"
     assert recorded[0][1]["req_cookies"] == set()
     assert recorded[0][1]["set_cookies"] == set()
+
+
+def test_intake_blocks_years_after_current_and_invalid_ranges(lapp):  # noqa: F811
+    from datetime import date
+    ns_conn = db(lapp)
+    iid, tok = lease_intake.create_invite(ns_conn, candidate_id=None, email="v@example.com", created_by="Admin")
+    ns_conn.commit()
+    ns_conn.close()
+
+    pub = lapp.test_client()
+    html = pub.get(f"/intake/{tok}").get_data(as_text=True)
+    csrf = re.search(r'name="csrf" value="([^"]+)"', html).group(1)
+    assert f'data-max-year="{date.today().year}"' in html
+    assert 'name="licence_front"' in html and 'name="licence_back"' in html
+    assert 'name="has_courses"' in html and 'data-add-course' in html
+
+    bad_year = str(date.today().year + 2)
+    r_bad = pub.post(
+        f"/intake/{tok}",
+        data={
+            "csrf": csrf,
+            "positions": ["Cook"],
+            "first_name": "Test",
+            "surname": "User",
+            "year_finished": bad_year,
+            "job_title": ["Cook"],
+            "job_company": ["Kitchen"],
+            "job_country": ["Nepal"],
+            "job_from": [bad_year],
+            "job_to": [str(date.today().year + 3)],
+            "confirm_agreed": "1",
+        },
+        content_type="multipart/form-data",
+    )
+    assert r_bad.status_code == 200
+    body = r_bad.get_data(as_text=True)
+    assert f"after {date.today().year}" in body
+    ns_conn = db(lapp)
+    assert ns_conn.execute("SELECT status FROM a3_worker_intake WHERE id=?", (iid,)).fetchone()[0] == "pending"
+    ns_conn.close()
+
+
+def test_portal_proxy_streams_206_range_without_full_buffer(tmp_path, monkeypatch):
+    """HTTP 206 video Range responses stream via generator rather than buffering full body before headers."""
+    import io as pyio
+    from urllib.request import _opener as _unused  # noqa: F401
+    from docautomate import portal as portal_mod
+    from docautomate.app import create_app
+
+    monkeypatch.setenv("DOCAUTOMATE_PORTAL_KEY", "docautomate")
+    monkeypatch.setenv("STAFCONSULT_URL", "http://127.0.0.1:5001")
+    monkeypatch.setenv("DOCAUTOMATE_NO_AIRTABLE", "1")
+    monkeypatch.setenv("DOCAUTOMATE_NO_MAILER", "1")
+
+    class _Hdrs:
+        def __init__(self, pairs):
+            self._pairs = pairs
+            self._d = {k.lower(): v for k, v in pairs}
+
+        def items(self):
+            return list(self._pairs)
+
+        def get(self, k, default=None):
+            return self._d.get(k.lower(), default)
+
+        def get_all(self, k):
+            return [v for kk, v in self._pairs if kk.lower() == k.lower()]
+
+    class _FakeUp:
+        status = 206
+        code = 206
+        def __init__(self):
+            self.headers = _Hdrs([
+                ("Content-Type", "video/mp4"),
+                ("Content-Length", "10"),
+                ("Content-Range", "bytes 0-9/100"),
+                ("Accept-Ranges", "bytes"),
+            ])
+            self._buf = pyio.BytesIO(b"0123456789")
+            self.closed = False
+
+        def read(self, n=-1):
+            if n == -1:
+                raise AssertionError("Must not call full upstream.read() on streaming video 206!")
+            return self._buf.read(n)
+
+        def close(self):
+            self.closed = True
+
+    fake_up = _FakeUp()
+    monkeypatch.setattr(portal_mod._opener, "open", lambda req, timeout=60: fake_up)
+
+    gw = create_app(data_dir=tmp_path / "gw", testing=True)
+    res = gw.test_client().get("/naem/rabotnik/2/video", headers={"Range": "bytes=0-9"})
+    assert res.status_code == 206
+    assert res.data == b"0123456789"
+    assert res.headers.get("Content-Range") == "bytes 0-9/100"
+    assert fake_up.closed is True

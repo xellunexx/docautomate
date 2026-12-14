@@ -168,12 +168,26 @@ def proxy(
     body = request.get_data() if request.method not in ("GET", "HEAD") else None
     req = urllib.request.Request(base + target, data=body, headers=headers, method=request.method)
     upstream = None
+    stream_body = False
     try:
         try:
             upstream = _opener.open(req, timeout=60)
         except urllib.error.HTTPError as e:  # 4xx/5xx and redirects are answers too
             upstream = e
-        data = upstream.read()
+        resp_status = upstream.status if hasattr(upstream, "status") else upstream.code
+        up_ctype = (upstream.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        up_len_hdr = upstream.headers.get("Content-Length") or ""
+        up_len = int(up_len_hdr) if up_len_hdr.isdigit() else 0
+        stream_body = (
+            request.method != "HEAD"
+            and (
+                resp_status == 206
+                or up_ctype.startswith(("video/", "audio/"))
+                or up_len > 2 * 1024 * 1024
+            )
+        )
+        if not stream_body:
+            data = upstream.read()
     except (urllib.error.URLError, http.client.HTTPException, OSError):  # incl. a cut-off body or a read timeout
         # 503, not 502: Cloudflare replaces an origin's 502 with its own "Bad gateway / Host Error" page,
         # so the visitor would never see this page or its way back to Docautomate.
@@ -181,9 +195,23 @@ def proxy(
         resp.headers["Retry-After"] = "60"
         return resp
     finally:
-        if upstream is not None:
+        if not stream_body and upstream is not None:
             upstream.close()
-    resp = Response(data, status=upstream.status if hasattr(upstream, "status") else upstream.code)
+
+    if stream_body:
+        def _stream(up):
+            try:
+                while True:
+                    chunk = up.read(65536)
+                    if not chunk:
+                        break
+                    yield chunk
+            finally:
+                up.close()
+
+        resp = Response(_stream(upstream), status=resp_status, direct_passthrough=True)
+    else:
+        resp = Response(data, status=resp_status)
     drop = _drop(upstream.headers.get_all("Connection") or [])
     for k, v in upstream.headers.items():
         if k.lower() not in drop and k.lower() != "set-cookie":

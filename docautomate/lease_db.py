@@ -178,7 +178,7 @@ CREATE INDEX IF NOT EXISTS ix_a3_worker_intake_cand ON a3_worker_intake(candidat
 CREATE TABLE IF NOT EXISTS a3_worker_intake_file (
     id INTEGER PRIMARY KEY,
     intake_id INTEGER NOT NULL REFERENCES a3_worker_intake(id) ON DELETE CASCADE,
-    kind TEXT NOT NULL CHECK (kind IN ('photo', 'licence', 'recommendation')),
+    kind TEXT NOT NULL CHECK (kind IN ('photo', 'licence', 'licence_front', 'licence_back', 'certificate', 'recommendation')),
     stored_name TEXT NOT NULL,
     original_name TEXT NOT NULL DEFAULT '',
     mime TEXT NOT NULL DEFAULT '',
@@ -518,6 +518,27 @@ def init(conn) -> None:
     ):
         if col not in w_cols:
             conn.execute(f"ALTER TABLE a3_worker ADD COLUMN {col} {ddl}")
+    f_sql = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='a3_worker_intake_file'").fetchone()
+    if f_sql and "licence_front" not in (f_sql[0] or ""):
+        conn.executescript(
+            """
+            CREATE TABLE a3_worker_intake_file_new (
+                id INTEGER PRIMARY KEY,
+                intake_id INTEGER NOT NULL REFERENCES a3_worker_intake(id) ON DELETE CASCADE,
+                kind TEXT NOT NULL CHECK (kind IN ('photo', 'licence', 'licence_front', 'licence_back', 'certificate', 'recommendation')),
+                stored_name TEXT NOT NULL,
+                original_name TEXT NOT NULL DEFAULT '',
+                mime TEXT NOT NULL DEFAULT '',
+                size INTEGER NOT NULL DEFAULT 0,
+                sha256 TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+            );
+            INSERT INTO a3_worker_intake_file_new SELECT * FROM a3_worker_intake_file;
+            DROP TABLE a3_worker_intake_file;
+            ALTER TABLE a3_worker_intake_file_new RENAME TO a3_worker_intake_file;
+            CREATE INDEX IF NOT EXISTS ix_a3_intake_file_intake ON a3_worker_intake_file(intake_id, kind);
+            """
+        )
     stop_left_open_links(conn)
 
 

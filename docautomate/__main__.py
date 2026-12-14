@@ -27,7 +27,7 @@ def main():
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
     try:
         from waitress import serve  # optional, quieter production server
-        serve(app, host=args.host, port=args.port)
+        serve(app, host=args.host, port=args.port, threads=12)
     except ImportError:
         app.run(host=args.host, port=args.port, debug=False)
 

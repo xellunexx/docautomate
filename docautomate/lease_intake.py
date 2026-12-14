@@ -12,8 +12,9 @@ import hashlib
 import hmac
 import io
 import json
+import re
 import secrets
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from flask import (Blueprint, abort, current_app, make_response, render_template, request, send_from_directory)
@@ -178,8 +179,39 @@ def _parse_work_experience(form) -> list[dict]:
     return jobs
 
 
+def _parse_ym(raw: str) -> tuple[int, int] | None:
+    s = (raw or "").strip()
+    if not s:
+        return None
+    m = re.fullmatch(r"(\d{4})", s)
+    if m:
+        return int(m.group(1)), 0
+    m = re.fullmatch(r"(\d{1,2})[./-](\d{4})", s)
+    if m:
+        return int(m.group(2)), int(m.group(1))
+    m = re.fullmatch(r"(\d{4})[./-](\d{1,2})", s)
+    if m:
+        return int(m.group(1)), int(m.group(2))
+    return (-1, -1)
+
+
+def _validate_date_str(raw: str, label: str, max_year: int) -> tuple[tuple[int, int] | None, str | None]:
+    ym = _parse_ym(raw)
+    if ym is None:
+        return None, None
+    y, mo = ym
+    if y == -1:
+        return None, f"{label}: Use YYYY or MM/YYYY format."
+    if y < 1950 or y > max_year:
+        return None, f"{label}: Year cannot be after {max_year} (or before 1950)."
+    if mo != 0 and not (1 <= mo <= 12):
+        return None, f"{label}: Month must be between 01 and 12."
+    return ym, None
+
+
 def build_answers_from_request(form) -> tuple[dict, list[str]]:
     errors: list[str] = []
+    max_year = date.today().year
     positions = [p for p in form.getlist("positions") if p in POSITIONS]
     pos_other = (form.get("position_other") or "").strip()
     first = (form.get("first_name") or "").strip()
@@ -196,6 +228,39 @@ def build_answers_from_request(form) -> tuple[dict, list[str]]:
         errors.append("Section 2: Please enter a valid email address.")
     if not agreed:
         errors.append("Section 7: Please confirm that the information is true and agree to CV sharing.")
+
+    year_fin = (form.get("year_finished") or "").strip()
+    if year_fin:
+        _ym_fin, err_fin = _validate_date_str(year_fin, "Section 3 (Year finished)", max_year)
+        if err_fin:
+            errors.append(err_fin)
+
+    raw_courses_flag = (form.get("has_courses") or "").strip().lower()
+    course_descs = [c.strip() for c in form.getlist("course_desc") if c.strip()]
+    legacy_courses = (form.get("courses") or "").strip()
+    if raw_courses_flag:
+        has_courses = raw_courses_flag == "yes"
+    else:
+        has_courses = bool(course_descs or legacy_courses)
+    if has_courses:
+        courses_list = course_descs if course_descs else ([legacy_courses] if legacy_courses else [])
+        courses_joined = "; ".join(courses_list)
+    else:
+        courses_list = []
+        courses_joined = ""
+
+    jobs = _parse_work_experience(form)
+    for idx, job in enumerate(jobs, start=1):
+        ym_fr, err_fr = _validate_date_str(job["from_date"], f"Section 4 (Employer #{idx} From)", max_year)
+        if err_fr:
+            errors.append(err_fr)
+        ym_to = None
+        if not job.get("still_working"):
+            ym_to, err_to = _validate_date_str(job["to_date"], f"Section 4 (Employer #{idx} To)", max_year)
+            if err_to:
+                errors.append(err_to)
+        if ym_fr and ym_to and (ym_fr[0] * 100 + (ym_fr[1] or 1)) > (ym_to[0] * 100 + (ym_to[1] or 12)):
+            errors.append(f"Section 4 (Employer #{idx}): 'From' date cannot be after 'To' date.")
 
     has_licence = (form.get("driving_licence") or "no").strip().lower() == "yes"
     answers = {
@@ -222,10 +287,12 @@ def build_answers_from_request(form) -> tuple[dict, list[str]]:
         "education": {
             "highest_education": (form.get("highest_education") or "").strip(),
             "school_name": (form.get("school_name") or "").strip(),
-            "year_finished": (form.get("year_finished") or "").strip(),
-            "courses": (form.get("courses") or "").strip(),
+            "year_finished": year_fin,
+            "has_courses": has_courses,
+            "courses_list": courses_list,
+            "courses": courses_joined,
         },
-        "work_experience": _parse_work_experience(form),
+        "work_experience": jobs,
         "visa_refused_eu": (form.get("visa_refused_eu") or "no").strip().lower() == "yes",
         "visa_refused_note": (form.get("visa_refused_note") or "").strip(),
         "skills": {
@@ -254,8 +321,9 @@ def generate_cv_for_intake(conn, intake_id: int, answers: dict, files_dir: Path)
         (intake_id,),
     ).fetchall()
     photo_rel = next((r["stored_name"] for r in rows if r["kind"] == "photo"), "")
-    has_licence = any(r["kind"] == "licence" for r in rows)
+    has_licence = any(r["kind"] in ("licence", "licence_front", "licence_back") for r in rows)
     rec_count = sum(1 for r in rows if r["kind"] == "recommendation")
+    cert_count = sum(1 for r in rows if r["kind"] == "certificate")
     photo_path = lease_video.clean_rel_path(files_dir, photo_rel) if photo_rel else None
 
     cv_dir = files_dir / "cv"
@@ -266,6 +334,7 @@ def generate_cv_for_intake(conn, intake_id: int, answers: dict, files_dir: Path)
         answers,
         photo_path=photo_path,
         recommendation_count=rec_count,
+        certificate_count=cert_count,
         licence_verified=has_licence,
         out_path=cv_out,
     )
@@ -417,14 +486,31 @@ def form(token):
             except ValueError as exc:
                 errors.append(str(exc))
 
+        if answers["education"]["has_courses"]:
+            certs = [f for f in request.files.getlist("course_cert_file") if f and f.filename]
+            if len(certs) > MAX_RECOMMENDATIONS:
+                errors.append(f"Section 3: Please upload at most {MAX_RECOMMENDATIONS} certificates.")
+            else:
+                for cf in certs:
+                    try:
+                        rel, mime, sz, digest = _store_recommendation_file(row["id"], cf)
+                        files_saved.append(("certificate", rel, cf.filename, mime, sz, digest))
+                    except ValueError as exc:
+                        errors.append(str(exc))
+
         if answers["skills"]["driving_licence"]:
-            lic = request.files.get("licence_photo")
-            if lic and lic.filename:
-                try:
-                    rel, mime, sz, digest = _store_intake_image(row["id"], "licence", lic)
-                    files_saved.append(("licence", rel, lic.filename, mime, sz, digest))
-                except ValueError as exc:
-                    errors.append(str(exc))
+            for field_name, kind_name in (
+                ("licence_front", "licence_front"),
+                ("licence_back", "licence_back"),
+                ("licence_photo", "licence"),
+            ):
+                lic = request.files.get(field_name)
+                if lic and lic.filename:
+                    try:
+                        rel, mime, sz, digest = _store_intake_image(row["id"], kind_name, lic)
+                        files_saved.append((kind_name, rel, lic.filename, mime, sz, digest))
+                    except ValueError as exc:
+                        errors.append(str(exc))
 
         recs = [f for f in request.files.getlist("recommendations") if f and f.filename]
         if len(recs) > MAX_RECOMMENDATIONS:
@@ -494,6 +580,7 @@ def form(token):
         education_levels=EDUCATION_LEVELS,
         language_levels=LANGUAGE_LEVELS,
         position_skills=POSITION_SKILLS,
+        max_year=date.today().year,
     )
 
 

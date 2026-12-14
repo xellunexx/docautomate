@@ -104,6 +104,7 @@ def generate_worker_cv(
     *,
     photo_path: Path | None = None,
     recommendation_count: int = 0,
+    certificate_count: int = 0,
     licence_verified: bool = False,
     out_path: Path | None = None,
 ) -> bytes:
@@ -275,7 +276,10 @@ def generate_worker_cv(
         edu_line.append(f"<b>Year:</b> {_esc(p3['year_finished'])}")
     draw_para(" &nbsp;·&nbsp; ".join(edu_line) if edu_line else "No formal education specified.")
     if p3.get("courses"):
-        draw_para(f"<b>Courses &amp; certificates:</b> {_esc(p3['courses'])}", style_muted)
+        extra_c = f" (verified certificates on file: {certificate_count})" if certificate_count else ""
+        draw_para(f"<b>Courses &amp; certificates:</b> {_esc(p3['courses'])}{_esc(extra_c)}", style_muted)
+    elif certificate_count:
+        draw_para(f"<b>Courses &amp; certificates:</b> Verified certificates attached ({certificate_count})", style_muted)
 
     # Section 4: Work Experience (NO visa refusal leaked!)
     section_heading("4. Work Experience")
