@@ -39,6 +39,13 @@ def _cookie_name(set_cookie: str) -> str:
     return set_cookie.split("=", 1)[0].strip()
 
 
+def _host_only(set_cookie: str) -> str:
+    """An upstream cookie as this address may set it: without a Domain attribute, so it stays with this host and
+    can never be widened to a parent domain shared with other sites."""
+    first, *attrs = set_cookie.split(";")
+    return ";".join([first] + [a for a in attrs if a.split("=", 1)[0].strip().lower() != "domain"])
+
+
 def _drop(values: list[str]) -> set[str]:
     """The fixed hop-by-hop headers plus any header the Connection header names (RFC 9110, 7.6.1)."""
     return HOP | {t.strip().lower() for v in values for t in v.split(",") if t.strip()}
@@ -75,6 +82,22 @@ def via_tunnel() -> bool:
     if request.headers.get("Cf-Connecting-Ip") or request.headers.get("Cf-Ray"):
         return True
     return (request.host or "").split(":")[0].lower() in portal_hosts()
+
+
+def visitor_ip() -> str:
+    """The visitor's address, as far as it can be trusted.
+    - Through the web server on this machine (a PORTAL_HOSTS address, e.g. Caddy): the right-most X-Forwarded-For
+      entry, the one that server adds itself. A Cf-Connecting-Ip there came from the browser and is ignored.
+    - Through the Cloudflare tunnel, or from the gateway of the Docautomate instance in front (proxy() below):
+      Cf-Connecting-Ip, which they set and a browser cannot (proxy() drops the browser's copy).
+    - Anything else: the address of the connection itself."""
+    remote = request.remote_addr or ""
+    if not remote.startswith(("127.", "::1", "::ffff:127.")):
+        return remote
+    if (request.host or "").split(":")[0].lower() in portal_hosts():
+        hops = [h.strip() for v in request.headers.getlist("X-Forwarded-For") for h in v.split(",") if h.strip()]
+        return hops[-1] if hops else remote
+    return (request.headers.get("Cf-Connecting-Ip") or "").strip() or remote
 
 
 def synchro_alive(timeout: float = 0.8) -> bool:
@@ -133,7 +156,7 @@ def proxy(
         headers["X-Docautomate-Host"] = browser_host
     local = (request.remote_addr or "").startswith(("127.", "::1", "::ffff:127."))
     if via_tunnel():  # upstream needs the visitor's address (login limits) and that it is public (no first setup)
-        headers["Cf-Connecting-Ip"] = request.headers.get("Cf-Connecting-Ip") or request.remote_addr
+        headers["Cf-Connecting-Ip"] = visitor_ip()
         headers["Cf-Ray"] = request.headers.get("Cf-Ray") or "docautomate"
         headers["X-Forwarded-Proto"] = "https"
     else:
@@ -167,7 +190,7 @@ def proxy(
             resp.headers[k] = v
     for c in upstream.headers.get_all("Set-Cookie") or []:
         if _cookie_name(c) in allow_set:
-            resp.headers.add("Set-Cookie", c)
+            resp.headers.add("Set-Cookie", _host_only(c))
     ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
     if safe_api_attachments and request.path.startswith("/api/") and ctype and ctype not in INLINE_OK:
         disp = resp.headers.get("Content-Disposition", "")
