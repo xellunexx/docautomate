@@ -2231,7 +2231,12 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
     def _case_type_ids(values):
         """The ticked case types that exist: anything else in the form (not a number, an unknown id) is left out."""
         known = {r[0] for r in get_db().execute("SELECT id FROM case_type")}
-        return sorted({int(v) for v in values if str(v).strip().isdigit() and int(v) in known})
+        ids = set()
+        for v in values:
+            s = str(v).strip()
+            if s.isascii() and s.isdigit() and int(s) in known:   # '²' is isdigit() but int() refuses it
+                ids.add(int(s))
+        return sorted(ids)
 
     def _docx_unpacked_too_big(path):
         """A .docx is a zip: refuse one whose parts unpack past TEMPLATE_UNZIPPED_MAX before any part is read
@@ -2276,24 +2281,31 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             if not check.ok:
                 return render_template("template_check.html", check=check, filename=upload.filename,
                                        placeholders=PLACEHOLDERS), 422
+            # everything that can refuse the upload runs before the file is copied in
+            old = _one("SELECT * FROM doc_template WHERE id=?", replace_id) if replace_id else None
+            case_type_ids = [] if replace_id else _case_type_ids(request.form.getlist("case_types"))
             stem = secure_filename(Path(upload.filename).stem) or "blanka"
             fname = f"{datetime.now():%Y%m%d%H%M%S}-{secrets.token_hex(4)}-{stem}.docx"
+            dest = Path(dbm.data_dir()) / "templates" / fname
             # exclusive create: never overwrite an existing template file
-            with open(p, "rb") as src, open(Path(dbm.data_dir()) / "templates" / fname, "xb") as dst:
+            with open(p, "rb") as src, open(dest, "xb") as dst:
                 shutil.copyfileobj(src, dst)
         d = get_db()
-        if replace_id:
-            old = _one("SELECT * FROM doc_template WHERE id=?", replace_id)
-            # keep the old file on disk (history); point the record to the new one
-            d.execute("UPDATE doc_template SET filename=?, placeholders=?, uploaded_at=datetime('now','localtime'),"
-                      " name=? WHERE id=?", (fname, ",".join(sorted(check.used)), name or old["name"], replace_id))
-            tid = replace_id
-        else:
-            tid = d.execute("INSERT INTO doc_template (name, filename, placeholders) VALUES (?,?,?)",
-                            (name or Path(upload.filename).stem, fname, ",".join(sorted(check.used)))).lastrowid
-            for ct in _case_type_ids(request.form.getlist("case_types")):
-                d.execute("INSERT OR IGNORE INTO case_type_template VALUES (?,?)", (ct, tid))
-        d.commit()
+        try:
+            if replace_id:
+                # keep the old file on disk (history); point the record to the new one
+                d.execute("UPDATE doc_template SET filename=?, placeholders=?, uploaded_at=datetime('now','localtime'),"
+                          " name=? WHERE id=?", (fname, ",".join(sorted(check.used)), name or old["name"], replace_id))
+            else:
+                tid = d.execute("INSERT INTO doc_template (name, filename, placeholders) VALUES (?,?,?)",
+                                (name or Path(upload.filename).stem, fname, ",".join(sorted(check.used)))).lastrowid
+                for ct in case_type_ids:
+                    d.execute("INSERT OR IGNORE INTO case_type_template VALUES (?,?)", (ct, tid))
+            d.commit()
+        except BaseException:
+            d.rollback()                    # no record points to the new file: do not leave it behind
+            dest.unlink(missing_ok=True)
+            raise
         flash(f"Бланката е качена. Намерени полета: {len(check.used)}.", "ok")
         return redirect(url_for("templates"))
 
