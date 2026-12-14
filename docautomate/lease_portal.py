@@ -463,11 +463,22 @@ def _matches(c, q, f_prof, f_status, f_by, f_rated) -> bool:
         return False
     if f_status and f_status not in ("soon", "working") and c["status_key"] != f_status:
         return False
-    if f_by and (not c["reservable"] or c["free_from"] is None or c["free_from"] > f_by):
+    if f_by and (_can_start(c) is None or _can_start(c) > f_by):
         return False
     if f_rated and not (c["rating"] and c["rating"] >= 4):
         return False
     return True
+
+
+def _can_start(c):
+    """The first day the worker can start WORK, for „Кога ви трябва работник?“ and the date filter. Not
+    `free_from`: a worker still preparing documents can be reserved today (a preliminary reservation, so
+    `free_from` is today) but starts only on arrival; without an arrival date there is no day yet (None)."""
+    if not c["reservable"]:
+        return None
+    if c["status_key"] == "preparing":
+        return c["arrival"]
+    return c["free_from"]
 
 
 def _when_stops(today: date) -> list:
@@ -510,6 +521,7 @@ def _runway_card(c) -> dict:
         "profession": c["profession"], "country": c["country"], "status_key": c["status_key"],
         "status_label": c["status_label"], "reservable": bool(c["reservable"]), "preliminary": bool(c["preliminary"]),
         "free_from": c["free_from"].isoformat() if c["free_from"] else "", "soon": bool(c["soon"]),
+        "can_start": _can_start(c).isoformat() if _can_start(c) else "",
         "rating": round(c["rating"], 2) if c["rating"] else None, "employers_rated": c["employers_rated"],
         "docs_valid_to": c["docs_valid_to"], "experience": c["experience"], "languages": c["languages"],
         "in_bg_since": c["in_bg_since"], "arrival": c["arrival"].strftime("%d.%m.%Y") if c["arrival"] else "",

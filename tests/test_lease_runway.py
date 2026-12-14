@@ -47,7 +47,7 @@ def test_runway_json_is_an_allow_list_without_assignment_or_rater(lapp, staff):
     assert any(card["previous"] for card in data["cards"])             # the history is there, only trimmed
     allowed = {"id", "name", "initials", "born", "profession", "country", "status_key", "status_label", "reservable",
                "preliminary", "free_from", "soon", "rating", "employers_rated", "docs_valid_to", "experience",
-               "languages", "in_bg_since", "arrival", "reserve_label", "avail", "photo", "url", "previous"}
+               "languages", "in_bg_since", "arrival", "reserve_label", "avail", "photo", "url", "previous", "can_start"}
     assert data["cards"] and all(set(card) == allowed for card in data["cards"])
     for card in data["cards"]:
         for h in card["previous"]:
@@ -118,3 +118,30 @@ def test_reservation_from_the_runway_form_reserves_the_whole_team(lapp, staff):
     held = {row[0] for row in conn.execute("SELECT candidate_id FROM a3_reservation")}
     conn.close()
     assert {ns.anil, ns.ramesh} <= held
+
+
+def test_a_worker_still_preparing_documents_counts_only_from_the_arrival_date(lapp, staff):
+    """„Кога ви трябва работник?“ and the date filter mean „can start work by“: a worker whose documents are in
+    preparation can be reserved today (preliminary) but starts on arrival; without an arrival date, only „По-късно“."""
+    ns = seed(lapp)
+    c = portal(lapp, ns.ta)
+    today = date.today()
+    arrival = today + timedelta(days=40)                                 # Mohammed: preparing, arrives in 40 days
+    for by, shown in [(today, False), (today + timedelta(days=39), False), (arrival, True)]:
+        page = c.get(f"/naem/?by={by.isoformat()}").get_data(as_text=True)
+        assert ("Mohammed Islam" in page) is shown, by
+    page = c.get("/naem/").get_data(as_text=True)
+    counts = dict(re.findall(r'data-rw-stop="(\w+)".*?data-rw-stop-count>(\d+)<', page, re.S))
+    for key, by in [("now", today), ("week", today + timedelta(days=7))]:
+        cells = c.get(f"/naem/?by={by.isoformat()}").get_data(as_text=True).count('data-rw-cell')
+        assert int(counts[key]) == cells
+    mo = next(x for x in runway_data(page)["cards"] if x["id"] == ns.mohammed)
+    assert mo["can_start"] == arrival.isoformat()                        # what the page script compares
+    conn = db(lapp)
+    conn.execute("UPDATE candidate SET arrival_date=NULL WHERE id=?", (ns.mohammed,))
+    conn.commit()
+    conn.close()
+    assert "Mohammed Islam" not in c.get("/naem/?by=2099-12-31").get_data(as_text=True)
+    page = c.get("/naem/").get_data(as_text=True)
+    assert "Mohammed Islam" in page                                     # still listed under „По-късно“
+    assert next(x for x in runway_data(page)["cards"] if x["id"] == ns.mohammed)["can_start"] == ""

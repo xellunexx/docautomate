@@ -125,7 +125,7 @@
     var cur = parseFloat(stage.style.getPropertyValue("--stageH")) || 0;
     if (Math.abs(h - cur) > 2) stage.style.setProperty("--stageH", Math.round(h) + "px");
   }
-  function fitSoon() { clearTimeout(fitT); fitT = setTimeout(function () { fit(); schedule(); }, 360); }
+  function fitSoon() { clearTimeout(fitT); fitT = setTimeout(function () { fit(); schedule(); clearTray(); }, 360); }
 
   track.addEventListener("scroll", schedule, { passive: true });
   window.addEventListener("resize", function () { fit(); schedule(); });
@@ -185,7 +185,9 @@
     if (suppressClick) { e.preventDefault(); e.stopPropagation(); return; }
     var cell = e.target.closest("[data-rw-cell]");
     if (!cell) return;
-    if (+cell.getAttribute("data-id") !== active) { e.preventDefault(); go(cell); return; }
+    /* „which card is in the centre“ is read from the geometry now: `active` follows the scroll one frame later */
+    if (cell !== nearest()) { e.preventDefault(); go(cell); return; }
+    if (+cell.getAttribute("data-id") !== active) setActive(cell);
     var id = active;
     if (e.target.closest("[data-rw-peek]")) { e.preventDefault(); openDossier(id); }
     else if (e.target.closest("[data-rw-reserve]")) { e.preventDefault(); openForm([id]); }
@@ -208,7 +210,7 @@
     if (f.status === "soon" && !c.soon) return false;
     if (f.status === "working" && c.status_key !== "working" && c.status_key !== "planned") return false;
     if (f.status && f.status !== "soon" && f.status !== "working" && c.status_key !== f.status) return false;
-    if (by && (!c.reservable || !c.free_from || c.free_from > by)) return false;
+    if (by && (!c.can_start || c.can_start > by)) return false;   /* lease_portal._can_start() */
     if (f.rated && !(c.rating && c.rating >= 4)) return false;
     return true;
   }
@@ -340,6 +342,18 @@
     team.slice(0, 4).forEach(function (m) { minis.appendChild(el("span", "", m.initials)); });
     if (team.length > 4) minis.appendChild(el("span", "more", "+" + (team.length - 4)));
     $("[data-t-label]", tray).textContent = "Избран екип · " + team.length;
+    clearTray();
+  }
+  /* the tray is fixed at the bottom of the screen: never let it cover the centred card's buttons. The page has
+     room below for this while the tray is shown (body.lp-rw-has-tray), so scroll just enough. */
+  function clearTray() {
+    if (!tray || tray.hidden) return;
+    var a = cells.filter(function (c) { return c.classList.contains("is-active") && !c.hidden; })[0];
+    var acts = a && a.querySelector(".lp-rw-acts");
+    if (!acts) return;
+    var trayTop = window.innerHeight - (parseFloat(getComputedStyle(tray).bottom) || 0) - tray.offsetHeight;
+    var over = acts.getBoundingClientRect().bottom + 12 - trayTop;   /* the tray's resting place, not mid-animation */
+    if (over > 0) window.scrollBy({ top: Math.ceil(over), behavior: RM ? "auto" : "smooth" });
   }
   function setTeamBtn(b, on) {
     b.setAttribute("aria-pressed", String(on));
