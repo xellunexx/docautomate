@@ -199,14 +199,18 @@ def overlapping(conn, cid: int, start: date, end: date | None, exclude_id: int |
     return None
 
 
-def pending_reservation(conn, cid: int, start: date, end: date | None, today: date, exclude_id: int | None = None):
+def pending_reservation(conn, cid: int, start: date, end: date | None, today: date, exclude_id: int | None = None,
+                        except_employer: int | None = None):
     """A pending, unexpired reservation of the worker whose reserved period intersects [start, end] (end None =
     open), with the employer's name; or None. A new or longer assignment must not silently take a worker an
-    employer is still holding (battery S4-06)."""
+    employer is still holding (battery S4-06). `except_employer`: that employer's own reservations do not count
+    (battery X5: a client extending its own worker is not blocked by its own hold)."""
     for r in conn.execute("SELECT r.*, e.name AS employer FROM a3_reservation r JOIN employer e ON e.id=r.employer_id"
                           " WHERE r.candidate_id=? AND r.status='pending' AND r.hold_until>=?",
                           (cid, today.isoformat())):
         if exclude_id is not None and r["id"] == exclude_id:
+            continue
+        if except_employer is not None and r["employer_id"] == except_employer:
             continue
         s, e = period_of(r)
         if (end is None or s <= end) and e >= start:

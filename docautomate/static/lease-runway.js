@@ -327,7 +327,8 @@
     var c = cards[id];
     if (!c || !c.reservable || D.preview) return;
     if (inTeam(id)) team = team.filter(function (m) { return m.id !== id; });
-    else team.push({ id: c.id, name: c.name, initials: c.initials, profession: c.profession, free_from: c.free_from });
+    else team.push({ id: c.id, name: c.name, initials: c.initials, profession: c.profession, free_from: c.free_from,
+                     can_start: c.can_start });
     saveTeam();
   }
   function saveTeam() {
@@ -480,13 +481,18 @@
     if (!formIds.length) return;
     var holder = $("[data-f-workers]", panel), list = $("[data-f-members]", panel);
     holder.textContent = ""; list.textContent = "";
-    var latest = "";
+    /* the start is the latest day any of them can start (a preparing worker: his arrival), never before the
+       server's default (tomorrow): lease_portal.start_default, so the form as filled in is one the check accepts */
+    var start = panel.querySelector('input[name="start"]');
+    if (start && !start.hasAttribute("data-f-default")) start.setAttribute("data-f-default", start.value);
+    var latest = start ? start.getAttribute("data-f-default") || "" : "";
     formIds.forEach(function (id) {
       var m = cards[id] || team.filter(function (t) { return t.id === id; })[0] || { id: id, name: "", initials: "", profession: "" };
       var inp = document.createElement("input");
       inp.type = "hidden"; inp.name = "worker"; inp.value = String(id);
       holder.appendChild(inp);
-      if (m.free_from && m.free_from > latest) latest = m.free_from;
+      var can = cards[id] ? cards[id].can_start : (m.can_start !== undefined ? m.can_start : m.free_from);
+      if (can && can > latest) latest = can;
       var li = el("li");
       li.appendChild(el("span", "lp-rw-mono", m.initials));
       var mi = el("div", "mi");
@@ -510,8 +516,7 @@
       : "Избран екип · " + formIds.length;
     $("[data-f-sub]", panel).textContent = one ? (one.profession || "") : "Една заявка за всички в списъка.";
     $("[data-f-submit]", panel).textContent = formIds.length > 1 ? "Резервирай екипа · " + formIds.length : "Резервирай";
-    var start = panel.querySelector('input[name="start"]');
-    if (start && latest && (!start.value || start.value < latest)) start.value = latest;
+    if (start && latest) start.value = latest;
     open(panel);
     setTimeout(function () { if (start) start.focus(); }, 40);
   }

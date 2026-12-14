@@ -695,14 +695,16 @@ def margin_report(conn, months: list[str], today: date) -> dict:
 
 
 def freeing(conn, today: date, days_: int) -> list:
-    """Workers at work whose assignment ends inside the next `days_` days (spec 5.6: 30/60)."""
+    """Workers at work whose assignment ends inside the next `days_` days (spec 5.6: 30/60), as (state, the day
+    after the end). The end is the assignment's (`Status.until`, back-to-back assignments joined), not
+    `free_from`, the first day a reservation fits, which the portal uses (battery P-5)."""
     from . import lease_workers
     until = today + timedelta(days=days_)
     out = []
     for st in lease_workers.states(conn, today).values():
-        if st.status.key == "working" and st.status.free_from and st.status.free_from <= until + timedelta(days=1):
-            out.append(st)
-    return sorted(out, key=lambda s: s.status.free_from)
+        if st.status.key == "working" and st.status.until and st.status.until <= until:
+            out.append((st, st.status.until + timedelta(days=1)))
+    return sorted(out, key=lambda x: (x[1], x[0].w.id))
 
 
 def unpaid(conn, today: date) -> list[dict]:

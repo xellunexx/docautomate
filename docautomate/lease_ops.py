@@ -200,14 +200,21 @@ def _extend(conn, aid: int, new_end: date, today: date, note: str = "", who=None
     clash = lease_reserve.overlapping(conn, a["candidate_id"], a["start"], new_end, exclude_id=aid)
     if clash:
         return lease_reserve.overlap_text(clash)
-    held = lease_reserve.pending_reservation(conn, a["candidate_id"], a["start"] or today, new_end, today)
+    client = a["client_employer_id"]
+    held = lease_reserve.pending_reservation(conn, a["candidate_id"], a["start"] or today, new_end, today,
+                                             except_employer=client)
     if held is not None:                       # battery S4-06: never take a worker an employer is still holding
         return lease_reserve.reservation_text(held)
+    # battery X5: the client's own hold on its worker does not block its extension; the journal names it, so
+    # staff settle that reservation (it now overlaps the longer assignment)
+    own = lease_reserve.pending_reservation(conn, a["candidate_id"], a["start"] or today, new_end, today) \
+        if client else None
     conn.execute("UPDATE a2_assignment SET end_date=?, updated_at=datetime('now','localtime') WHERE id=?",
                  (new_end.isoformat(), aid))
     lease_db.journal(conn, "update", "a2_assignment", aid, label(a), "крайна дата (удължаване)",
                      lease_status.bg(a["end"]) if a["end"] else "", lease_status.bg(new_end)
-                     + (f" — {note}" if note else ""), who=who)
+                     + (f" — {note}" if note else "")
+                     + (f" (резервация № {own['id']} на същия работодател чака решение)" if own else ""), who=who)
     return ""
 
 

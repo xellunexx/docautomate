@@ -180,7 +180,26 @@ def _notice(text: str, level: str = "error") -> None:
     get_db().execute("UPDATE a3_portal_session SET notice=? WHERE id=?", (level + "\x1f" + text, g.portal["id"]))
 
 
+ASSET_VERSIONS: dict[str, str] = {}
+
+
+def asset_versions() -> dict[str, str]:
+    """{file: short SHA-256 of its content} for the portal's static files, computed once at start-up (P-3). The
+    pages ask for `?v=<hash>`, so the hour a browser or a shared cache may keep a file (D10-06) never serves an old
+    script to a new page: a changed file is a new address."""
+    return {name: hashlib.sha256((STATIC / name).read_bytes()).hexdigest()[:10]
+            for name in sorted(STATIC_FILES) if (STATIC / name).is_file()}
+
+
+def lp_asset(name: str) -> str:
+    """The versioned address of a portal static file, for the templates."""
+    return url_for("lease_portal.asset", name=name, v=ASSET_VERSIONS.get(name) or None)
+
+
 def register(app) -> None:
+    ASSET_VERSIONS.clear()
+    ASSET_VERSIONS.update(asset_versions())
+    app.jinja_env.globals["lp_asset"] = lp_asset
     app.register_blueprint(bp)
 
 
@@ -285,9 +304,13 @@ def enter(token):
         if not hmac.compare_digest(request.form.get("csrf", ""), cur["csrf"]):
             return _closed(400, "Формулярът е остарял. Отворете линка отново.")
         db.execute("DELETE FROM a3_portal_session WHERE id=?", (cur["id"],))   # „ще излезете от сегашния вход“
+    # count and insert in one write transaction (P-1), as code_send does: a parallel open waits here and then
+    # sees this one's row, so a burst cannot pass the hourly limit
+    lease_reserve.begin(db)
     recent = db.execute("SELECT count(*) FROM a3_portal_session WHERE link_id=? AND ip=? AND created_at>=?",
                         (link["id"], _ip(), stamp(datetime.now() - timedelta(hours=1)))).fetchone()[0]
     if recent >= SESSIONS_PER_HOUR:
+        db.rollback()
         return _closed(429, "Линкът е отварян твърде много пъти. Опитайте пак след час.")
     db.execute("DELETE FROM a3_portal_session WHERE verified_at IS NULL AND created_at < ?",
                (stamp(datetime.now() - timedelta(days=1)),))
@@ -518,6 +541,18 @@ def _can_start(c):
     return c["free_from"]
 
 
+def start_default(cards, today: date) -> date:
+    """The start the reservation form is filled in with (battery M-1/X2): the latest day any of these workers can
+    start (`_can_start`: a preparing worker's arrival), never before tomorrow, so the form as shown is one the
+    reservation check accepts. lease-runway.js applies the same rule to the workers put in one form."""
+    days = [today + timedelta(days=1)]
+    for c in cards:
+        day = _can_start(c) if c["reservable"] else c["free_from"]
+        if day is not None:
+            days.append(day)
+    return max(days)
+
+
 def _when_stops(today: date) -> list:
     """„Кога ви трябва работник?“: now, within 7 days, by the end of this month, any time (no `by`). In the last
     week of a month its end comes before „До 7 дни“: the third stop is then the end of the next month (S6-08), so
@@ -583,7 +618,7 @@ def worker(cid):
     if cid not in vis:
         abort(404)
     card = lease_workers.portal_cards(db, vis, today, with_cv=True, preview=_card_mode(db))[0]
-    start = max(card["free_from"] or today, today + timedelta(days=1))
+    start = start_default([card], today)
     video = video_embed(card["video_url"])
     if video:   # this page, and only it, may load the one player or video server the card needs
         g.lp_csp = {("frame-src" if video["kind"] == "youtube" else "media-src"): ["'self'", video["origin"]]}
