@@ -2,10 +2,27 @@
    and the few extra pieces of the staff pages (/leasing). Loaded after style.css. */
 
 /* ---------------------------------------------------------------- staff pages */
-.lease-tabs, .lease-subtabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px; }
-.lease-tabs a, .lease-subtabs a { padding: 6px 12px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line);
-  color: var(--ink-2); text-decoration: none; font-weight: 500; font-size: .92rem; }
+.lease-tabs, .lease-subtabs { display: flex; flex-wrap: wrap; gap: 5px; margin: 0 0 18px; }
+.lease-tabs a, .lease-subtabs a { padding: 5px 10px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line);
+  color: var(--ink-2); text-decoration: none; font-weight: 500; font-size: .85rem; white-space: nowrap; }
 .lease-tabs a.on, .lease-subtabs a.on { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+.lease-kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0; margin: 0 0 20px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card, var(--r-lg)); overflow: hidden; }
+.lease-kpi { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; text-decoration: none; color: var(--ink);
+  border-right: 1px solid var(--line-soft); transition: background-color var(--d-fast, .12s) var(--ease-out, ease); min-width: 0; }
+.lease-kpi:last-child { border-right: 0; }
+.lease-kpi:hover { background: var(--surface-2, var(--sunken)); color: var(--ink); }
+.lease-kpi b { font-size: 28px; line-height: 1.1; font-weight: 680; letter-spacing: -.02em; font-variant-numeric: tabular-nums;
+  color: var(--muted); }
+.lease-kpi.has-count b { color: var(--ink); }
+.lease-kpi span { font-size: 13px; font-weight: 500; color: var(--ink-2); line-height: 1.3; }
+@media (max-width: 1080px) {
+  .lease-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .lease-kpi { border-bottom: 1px solid var(--line-soft); }
+}
+@media (max-width: 640px) {
+  .lease-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .badge { display: inline-block; min-width: 1.4em; padding: 0 6px; border-radius: 999px; background: var(--err); color: var(--on-accent, #fff);
   font-size: .78rem; font-weight: 700; text-align: center; line-height: 1.5; }
 .lease-thumb { width: 96px; height: 96px; object-fit: cover; border-radius: 12px; display: block; margin: 4px 0; }

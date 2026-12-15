@@ -4,8 +4,8 @@
 {% include '_lease_nav.html' %}
 <h1>Преотдаване – известия</h1>
 <p class="intro">Какво чака действие сега: резервации за потвърждение, платени проформи за фактуриране, заявки за удължаване, несъответствия в часовете, назначения и документи, които свършват до {{ n.days }} {{ n.days|count_word('ден','дни') }}, и кодове за вход, които трябва да кажете на работодател по телефона. Списъкът се смята наново при всяко отваряне.</p>
-<div class="stats">
-  {% for key, label in labels.items() %}<div class="kpi"><strong>{{ counts.get(key, 0) }}</strong><br><span class="muted small">{{ label }}</span></div>{% endfor %}
+<div class="lease-kpis" role="region" aria-label="Статус на работниците">
+  {% for key, label in labels.items() %}{% set cnt = counts.get(key, 0) %}<a class="lease-kpi{{ ' has-count' if cnt }}" href="{{ url_for('lease_admin.workers', status=key) }}"><b>{{ cnt }}</b><span>{{ label }}</span></a>{% endfor %}
 </div>
 {% if not mail_ok %}<p class="flash warn">Няма настроена поща: известията се виждат само тук, а кодовете за вход в портала се показват по-долу, за да ги кажете на работодателя.</p>{% endif %}
 <section class="panel">

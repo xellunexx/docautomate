@@ -1526,27 +1526,27 @@ main:has(.workers-table-wrap) { max-width: 1360px; padding: 20px 32px 56px; }
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); overflow: hidden;
   align-items: stretch;
 }
-.kpi {
+.kpis > .kpi {
   background: transparent; border: 0; border-right: 1px solid var(--line-soft); border-radius: 0;
   padding: 14px 16px 12px; min-height: 136px; display: flex; flex-direction: column;
   transition: background-color var(--d-fast) var(--ease-out);
 }
-.kpi:last-child { border-right: 0; }
-.kpi:hover { background: var(--surface-2); }
-.kpi.red, .kpi.orange { border-color: var(--line-soft); }
-.kpi > summary {
+.kpis > .kpi:last-child { border-right: 0; }
+.kpis > .kpi:hover { background: var(--surface-2); }
+.kpis > .kpi.red, .kpis > .kpi.orange { border-color: var(--line-soft); }
+.kpis > .kpi > summary {
   list-style: none; display: grid; grid-template-rows: auto auto auto 1fr; gap: 2px;
   height: 100%; margin: 0; color: var(--ink); cursor: pointer;
 }
-.kpi > summary::-webkit-details-marker { display: none; }
-.kpi > summary b {
+.kpis > .kpi > summary::-webkit-details-marker { display: none; }
+.kpis > .kpi > summary b {
   font-size: 30px; line-height: 1.1; font-weight: 680; letter-spacing: -.02em;
   font-variant-numeric: tabular-nums; color: var(--ink);
 }
-.kpi > summary span:not(.kpi-spark) { font-weight: 600; color: var(--ink-2); font-size: 13.5px; line-height: 1.3; }
-.kpi > summary small { font-size: 12px; color: var(--muted); line-height: 1.35; }
-.kpi.red > summary b { color: var(--red); }
-.kpi.orange > summary b { color: var(--late); }
+.kpis > .kpi > summary span:not(.kpi-spark) { font-weight: 600; color: var(--ink-2); font-size: 13.5px; line-height: 1.3; }
+.kpis > .kpi > summary small { font-size: 12px; color: var(--muted); line-height: 1.35; }
+.kpis > .kpi.red > summary b { color: var(--red); }
+.kpis > .kpi.orange > summary b { color: var(--late); }
 .kpi-spark {
   display: flex; align-items: flex-end; gap: 3px; height: 26px; margin-top: 10px; align-self: end;
 }
@@ -1554,9 +1554,9 @@ main:has(.workers-table-wrap) { max-width: 1360px; padding: 20px 32px 56px; }
   flex: 1; min-width: 3px; border-radius: 2px 2px 0 0; background: var(--line);
 }
 .kpi-spark i.now { background: var(--accent); }
-.kpi.red .kpi-spark i.now { background: var(--red); }
-.kpi.orange .kpi-spark i.now { background: var(--late); }
-.kpi[open] { grid-column: 1 / -1; border-right: 0; border-top: 1px solid var(--line-soft); background: var(--surface); }
+.kpis > .kpi.red .kpi-spark i.now { background: var(--red); }
+.kpis > .kpi.orange .kpi-spark i.now { background: var(--late); }
+.kpis > .kpi[open] { grid-column: 1 / -1; border-right: 0; border-top: 1px solid var(--line-soft); background: var(--surface); }
 
 /* Табло calendar panel (7-day Kompas strip + month view) */
 .cal-panel { padding: 16px 18px; margin: 0 0 20px; }
@@ -1725,13 +1725,13 @@ table.list.workers-table td.run-cell .btn.small { min-height: 26px; padding: 2px
 
 @media (max-width: 1120px) {
   .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .kpi { border-bottom: 1px solid var(--line-soft); }
+  .kpis > .kpi { border-bottom: 1px solid var(--line-soft); }
   .dash-cols { grid-template-columns: 1fr; }
 }
 @media (max-width: 768px) {
   main:has(.kpis), main:has(.agrid-wrap), main:has(.workers-table-wrap) { padding: 14px 12px 48px; }
   .kpis { grid-template-columns: 1fr; }
-  .kpi { border-right: 0; border-bottom: 1px solid var(--line-soft); min-height: 0; }
+  .kpis > .kpi { border-right: 0; border-bottom: 1px solid var(--line-soft); min-height: 0; }
   .cal-panel table.cal.week { border-spacing: 0; width: 100%; margin: 0; }
   .cal-panel table.cal.week td { border-radius: 0; height: auto; background: var(--surface); border-bottom: 1px solid var(--line-soft); }
   table.list.workers-table td.run-cell { display: flex; flex-direction: column; align-items: stretch; }
