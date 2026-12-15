@@ -1,7 +1,7 @@
 // След пристигането: настаняване и сигнали (замени по гаранция, напуснали работници, оплаквания).
 import React, { useState } from 'react';
 import { api, fmtDate, fmtDateTime, fmtMoney } from '../api';
-import { Card, DeptBadge, Empty, Field, Kpi, Loader, Modal, Status, Table, Tabs, navigate, useAction, useAuth, useCan, useCurrency, useFocus, useLoad, useUser } from '../ui';
+import { Card, DateInput, DeptBadge, Empty, Field, Kpi, Loader, Modal, Status, Table, Tabs, navigate, useAction, useAuth, useCan, useCurrency, useFocus, useLoad, useUser } from '../ui';
 
 const PAID_BY: Record<string, string> = { employer: 'работодателят', agency: 'агенцията', workers: 'работниците' };
 
@@ -22,7 +22,7 @@ function HousingForm({ initial, orderId, onClose, onSaved }: { initial?: any; or
       <Field label="Адрес" full><input value={v.address || ''} onChange={set('address')} /></Field>
       <Field label="Хазяин"><input value={v.landlord || ''} onChange={set('landlord')} /></Field><Field label="Телефон"><input value={v.phone || ''} onChange={set('phone')} /></Field>
       <Field label="Кой плаща"><select value={v.paid_by} onChange={set('paid_by')}>{Object.entries(PAID_BY).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
-      <Field label="От"><input type="date" value={v.date_from || ''} onChange={set('date_from')} /></Field><Field label="До"><input type="date" value={v.date_to || ''} onChange={set('date_to')} /></Field>
+      <Field label="От"><DateInput value={v.date_from || ''} onChange={set('date_from')} /></Field><Field label="До"><DateInput value={v.date_to || ''} onChange={set('date_to')} /></Field>
       <Field label="Наем на месец"><input type="number" min="0" step="0.01" value={v.monthly_cost ?? ''} onChange={set('monthly_cost')} disabled={v.monthly_cost == null && !!initial?.id} /></Field>
       <Field label="Легла"><input type="number" min="0" value={v.beds} onChange={set('beds')} /></Field><Field label="Заети"><input type="number" min="0" value={v.occupied} onChange={set('occupied')} /></Field>
       <Field label="Бележка" full><textarea rows={2} value={v.note || ''} onChange={set('note')} /></Field>

@@ -1,7 +1,7 @@
 // Договори с работодателите: списък и панелът на договора в картона на заявката (условия, план за плащания, анекси, версии).
 import React, { useState } from 'react';
 import { api, fmtDate, fmtDateTime, fmtMoney } from '../api';
-import { Card, Empty, Field, Loader, Modal, Status, Table, navigate, useAction, useCan, useCurrency, useFilter, useLoad } from '../ui';
+import { Card, DateInput, Empty, Field, Loader, Modal, Status, Table, navigate, useAction, useCan, useCurrency, useFilter, useLoad } from '../ui';
 import { TRIGGER_LABEL } from '../labels';
 
 export function Contracts() {
@@ -30,7 +30,7 @@ function NewContract({ order, onDone }: { order: any; onDone: () => void }) {
     <div className="form c3">
       <Field label="Такса за работник (без ДДС)"><input type="number" min="0" step="0.01" value={v.fee_per_worker} onChange={e => setV({ ...v, fee_per_worker: e.target.value })} autoFocus /></Field>
       <Field label="Брой работници"><input type="number" min="1" value={v.workers} onChange={e => setV({ ...v, workers: e.target.value })} /></Field>
-      <Field label="Валиден до"><input type="date" value={v.valid_until} onChange={e => setV({ ...v, valid_until: e.target.value })} /></Field>
+      <Field label="Валиден до"><DateInput value={v.valid_until} onChange={e => setV({ ...v, valid_until: e.target.value })} /></Field>
       <Field label="Гаранция за замяна (месеци от пристигането)"><input type="number" min="0" value={v.guarantee_months} onChange={e => setV({ ...v, guarantee_months: e.target.value })} /></Field>
       <Field label="Безплатни замени в гаранцията"><input type="number" min="0" value={v.replacements_included} onChange={e => setV({ ...v, replacements_included: e.target.value })} /></Field>
       <Field label="Условия" full><textarea rows={3} value={v.terms} onChange={e => setV({ ...v, terms: e.target.value })} placeholder="срок за плащане, какво покрива таксата, неустойки…" /></Field>
@@ -54,7 +54,7 @@ function PlanEditor({ c, onClose, onSaved }: { c: any; onClose: () => void; onSa
       {rows.map((r, i) => <tr key={i}><td><input value={r.label} onChange={e => set(i, 'label', e.target.value)} aria-label="Плащане" /></td>
         <td><select value={r.trigger_stage} onChange={e => set(i, 'trigger_stage', e.target.value)} aria-label="Кога"><option value="">по дата</option>{Object.entries(TRIGGER_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></td>
         <td><input type="number" step="0.01" value={r.amount} onChange={e => set(i, 'amount', e.target.value)} aria-label="Сума" /></td>
-        <td><input type="date" value={r.due_date} onChange={e => set(i, 'due_date', e.target.value)} aria-label="Падеж" /></td>
+        <td><DateInput value={r.due_date} onChange={e => set(i, 'due_date', e.target.value)} aria-label="Падеж" /></td>
         <td><button className="ghost sm" onClick={() => setRows(x => x.filter((_, j) => j !== i))} aria-label="Махни">✕</button></td></tr>)}
     </tbody></table>
     <button className="sm" style={{ marginTop: 8 }} onClick={() => setRows(x => [...x, { label: 'Плащане', trigger_stage: '', amount: '0', due_date: '' }])}>+ ред</button>
@@ -69,7 +69,7 @@ function AmendmentForm({ c, onClose, onSaved }: { c: any; onClose: () => void; o
       <Field label="Заглавие" full><input value={v.title} onChange={e => setV({ ...v, title: e.target.value })} placeholder={`Анекс към ${c.code}`} autoFocus /></Field>
       <Field label={`Нов брой работници (сега ${c.workers})`}><input type="number" min="1" value={v.new_workers} onChange={e => setV({ ...v, new_workers: e.target.value })} /></Field>
       <Field label={`Нова такса (сега ${c.fee_per_worker})`}><input type="number" min="0" step="0.01" value={v.new_fee_per_worker} onChange={e => setV({ ...v, new_fee_per_worker: e.target.value })} /></Field>
-      <Field label="Нов срок на договора"><input type="date" value={v.new_valid_until} onChange={e => setV({ ...v, new_valid_until: e.target.value })} /></Field>
+      <Field label="Нов срок на договора"><DateInput value={v.new_valid_until} onChange={e => setV({ ...v, new_valid_until: e.target.value })} /></Field>
       <Field label="Причина" full><textarea rows={3} value={v.reason} onChange={e => setV({ ...v, reason: e.target.value })} /></Field>
     </div></Modal>;
 }
@@ -122,7 +122,7 @@ export function ContractPanel({ order, onChange }: { order: any; onChange: () =>
         <div className="form c2">
           <Field label="Такса за работник"><input type="number" step="0.01" value={edit.fee_per_worker} onChange={e => setEdit({ ...edit, fee_per_worker: e.target.value })} /></Field>
           <Field label="Брой работници"><input type="number" min="1" value={edit.workers} onChange={e => setEdit({ ...edit, workers: e.target.value })} /></Field>
-          <Field label="Валиден до"><input type="date" value={edit.valid_until} onChange={e => setEdit({ ...edit, valid_until: e.target.value })} /></Field>
+          <Field label="Валиден до"><DateInput value={edit.valid_until} onChange={e => setEdit({ ...edit, valid_until: e.target.value })} /></Field>
           <Field label="Гаранция (месеци)"><input type="number" min="0" value={edit.guarantee_months} onChange={e => setEdit({ ...edit, guarantee_months: e.target.value })} /></Field>
           <Field label="Безплатни замени"><input type="number" min="0" value={edit.replacements_included} onChange={e => setEdit({ ...edit, replacements_included: e.target.value })} /></Field>
           <Field label="Условия" full><textarea rows={3} value={edit.terms} onChange={e => setEdit({ ...edit, terms: e.target.value })} /></Field>

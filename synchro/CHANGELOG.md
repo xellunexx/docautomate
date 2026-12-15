@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-15 — Synchro's own calendar on every date field; „ПКО“ dropped from the payment label; „Марж“ cards hidden
+
+- **Why:** Xel, 15.12.2026 (screenshots of the payment window and Счетоводство): „fix me a better looking calendar“; „remove ПКО (just remove the text)“; „remove the margin card (make it invisible for now)“.
+- **Calendar:** new `DateInput` in `ui.tsx` replaces the browser's `<input type="date">` in all 14 date fields (Счетоводство, Грижа, Договори, Заявка, Заявки, Задачи). Bulgarian months and days, week starts Monday, today ringed, weekends muted, „Днес“ and „Изчисти“. The field shows dd.mm.yyyy and also accepts typing („15.12.2026“, „3/1/27“, „2026-12-15“); an impossible day (31.02) is refused and the previous value kept. The value sent to the server is still ISO yyyy-mm-dd, so no server change. Escape closes only the calendar, not the window around it.
+- **Payment window:** label „Документ (извлечение / ПКО)“ → „Документ (извлечение)“. Only the text; the field and what it stores are unchanged.
+- **Марж:** the „Марж“ KPI cards on Счетоводство (totals and the per-employer view) are hidden behind `SHOW_MARGIN = false` in `pages/Accounting.tsx`; set it to true to bring them back. The margin columns in the tables and the order card's „Марж“ are untouched.
+- **Checks:** typecheck clean, build OK, Synchro tests 27/27. In a browser on a throwaway copy of the data: Марж card gone; calendar opens in the payment window; picking 26.11.2026 stored the payment as `2026-11-26`; typed „3/1/27“ → 03.01.2027; „31.02.2027“ refused; Escape with the calendar open left the window open.
+
 ## 2026-12-15 — invoice PDFs from Airtable „Фактури“; one void path
 
 - **Why:** Xel, 15.12.2026: attach the Airtable invoices as files in Synchro (choices: on the invoice row; void the 2 invoices that are „Cancel“ in Airtable; COMMISSION files too; Synchro code under git first — done in its own commit).

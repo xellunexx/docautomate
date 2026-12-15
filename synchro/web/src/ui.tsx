@@ -177,3 +177,66 @@ export function useLinkTab(fallback: string): [string, (t: string) => void, stri
 }
 /** The record a link points at (?focus=…), for tables inside sub-components. */
 export function useFocus(): string | null { const path = usePath(); return new URLSearchParams(path.split('?')[1] || '').get('focus'); }
+
+// ---- date field with Synchro's own calendar (replaces the browser's <input type="date"> everywhere)
+const DP_MONTHS = ['Януари', 'Февруари', 'Март', 'Април', 'Май', 'Юни', 'Юли', 'Август', 'Септември', 'Октомври', 'Ноември', 'Декември'];
+const DP_DAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'];
+const pad2 = (n: number) => String(n).padStart(2, '0');
+const isoOf = (y: number, m: number, d: number) => `${y}-${pad2(m + 1)}-${pad2(d)}`;
+const todayIsoLocal = () => { const t = new Date(); return isoOf(t.getFullYear(), t.getMonth(), t.getDate()); };
+const showDate = (iso?: string | null) => /^\d{4}-\d{2}-\d{2}$/.test(iso || '') ? `${iso!.slice(8, 10)}.${iso!.slice(5, 7)}.${iso!.slice(0, 4)}` : '';
+/** „15.12.2026“, „15/12/2026“, „15-12-26“ or „2026-12-15“ → ISO; null when it is not a real day. */
+function parseDate(s: string): string | null {
+  const t = s.trim(); let y: number, m: number, d: number;
+  const iso = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/), bg = t.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2}|\d{4})$/);
+  if (iso) [y, m, d] = [+iso[1], +iso[2], +iso[3]]; else if (bg) [d, m, y] = [+bg[1], +bg[2], bg[3].length === 2 ? 2000 + +bg[3] : +bg[3]]; else return null;
+  const dt = new Date(y, m - 1, d);
+  return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d ? isoOf(y, m - 1, d) : null;
+}
+/** A date field: type dd.mm.yyyy or pick from the calendar. The value stays ISO (yyyy-mm-dd), as the server expects.
+ *  onChange receives an event-shaped { target: { value } }, so it drops in where <input type="date"> was. */
+export function DateInput({ value, onChange, disabled, autoFocus }: { value?: string | null; onChange?: (e: React.ChangeEvent<HTMLInputElement>) => void; disabled?: boolean; autoFocus?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState(showDate(value));
+  const base = /^\d{4}-\d{2}/.test(value || '') ? value! : todayIsoLocal();
+  const [view, setView] = useState({ y: +base.slice(0, 4), m: +base.slice(5, 7) - 1 });
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => { setText(showDate(value)); }, [value]);
+  useEffect(() => {   // Escape closes the calendar only (not the dialog around it)
+    if (!open) return;
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+    document.addEventListener('keydown', esc, true);
+    return () => document.removeEventListener('keydown', esc, true);
+  });
+  const emit = (iso: string) => onChange?.({ target: { value: iso }, currentTarget: { value: iso } } as unknown as React.ChangeEvent<HTMLInputElement>);
+  const pick = (iso: string) => { emit(iso); setText(showDate(iso)); setOpen(false); };
+  const commit = () => { if (!text.trim()) { if (value) emit(''); return; } const iso = parseDate(text); if (iso) { if (iso !== value) emit(iso); setText(showDate(iso)); } else setText(showDate(value)); };
+  function close() { commit(); setOpen(false); }
+  const openAt = () => { if (disabled) return; const b = /^\d{4}-\d{2}/.test(value || '') ? value! : todayIsoLocal(); setView({ y: +b.slice(0, 4), m: +b.slice(5, 7) - 1 }); setOpen(true); };
+  const move = (k: number) => setView(v => { const d = new Date(v.y, v.m + k, 1); return { y: d.getFullYear(), m: d.getMonth() }; });
+  const first = new Date(view.y, view.m, 1), lead = (first.getDay() + 6) % 7, today = todayIsoLocal();
+  const cells = Array.from({ length: 42 }, (_, i) => { const d = new Date(view.y, view.m, 1 - lead + i); return { iso: isoOf(d.getFullYear(), d.getMonth(), d.getDate()), day: d.getDate(), out: d.getMonth() !== view.m, wkd: i % 7 >= 5 }; });
+  return <div className={'dp' + (open ? ' open' : '')} ref={box}>
+    <input value={text} disabled={disabled} autoFocus={autoFocus} placeholder="дд.мм.гггг" inputMode="numeric" autoComplete="off"
+      onChange={e => setText(e.target.value)} onFocus={openAt} onClick={openAt} onBlur={close}
+      onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); close(); } if (e.key === 'ArrowDown' && !open) openAt(); }} />
+    <span className="dp-icon" aria-hidden="true" onMouseDown={e => { e.preventDefault(); open ? close() : openAt(); }}>
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="3" width="12" height="11" rx="2" /><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3" /></svg></span>
+    {open && <div className="dp-pop" role="dialog" aria-label="Календар" onMouseDown={e => e.preventDefault()}>
+      <div className="dp-head">
+        <button type="button" className="dp-nav" aria-label="Предишен месец" onClick={() => move(-1)}>‹</button>
+        <b>{DP_MONTHS[view.m]} {view.y}</b>
+        <button type="button" className="dp-nav" aria-label="Следващ месец" onClick={() => move(1)}>›</button>
+      </div>
+      <div className="dp-grid">
+        {DP_DAYS.map((d, i) => <span key={d} className={'dp-dow' + (i >= 5 ? ' wkd' : '')}>{d}</span>)}
+        {cells.map(c => <button type="button" key={c.iso} onClick={() => pick(c.iso)} title={showDate(c.iso)}
+          className={'dp-day' + (c.out ? ' out' : '') + (c.wkd ? ' wkd' : '') + (c.iso === today ? ' today' : '') + (c.iso === value ? ' sel' : '')}>{c.day}</button>)}
+      </div>
+      <div className="dp-foot">
+        <button type="button" className="dp-link" onClick={() => pick(today)}>Днес</button>
+        {value && <button type="button" className="dp-link muted" onClick={() => { emit(''); setText(''); setOpen(false); }}>Изчисти</button>}
+      </div>
+    </div>}
+  </div>;
+}

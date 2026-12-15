@@ -1,7 +1,10 @@
 // Счетоводство: фактури и вземания, постъпления, разходи, заявки за плащане, справка по работодатели и заявки.
 import React, { useState } from 'react';
 import { api, fmtDate, fmtMoney } from '../api';
-import { Card, Empty, Field, Kpi, Loader, Modal, Status, Table, Tabs, navigate, useAction, useCan, useCurrency, useFocus, useLinkTab, useLoad } from '../ui';
+import { Card, DateInput, Empty, Field, Kpi, Loader, Modal, Status, Table, Tabs, navigate, useAction, useCan, useCurrency, useFocus, useLinkTab, useLoad } from '../ui';
+
+/** The „Марж“ (margin) cards are hidden for now, at the operator's request; set to true to show them again. */
+const SHOW_MARGIN = false;
 import { TRIGGER_LABEL } from '../labels';
 
 export function ReceiptForm({ invoice, onClose, onSaved }: { invoice: any; onClose: () => void; onSaved: () => void }) {
@@ -11,9 +14,9 @@ export function ReceiptForm({ invoice, onClose, onSaved }: { invoice: any; onClo
     <button className="primary" disabled={busy} onClick={() => run(async () => { await api.post('/transactions', { kind: 'receipt', invoice_id: invoice.id, ...v, amount: Number(v.amount) }); onSaved(); onClose(); }, 'Плащането е записано')}>Запис</button></>}>
     <div className="form c2">
       <Field label={`Сума (остават ${invoice.open})`}><input type="number" step="0.01" value={v.amount} onChange={e => setV({ ...v, amount: e.target.value })} autoFocus /></Field>
-      <Field label="Дата"><input type="date" value={v.tx_date} onChange={e => setV({ ...v, tx_date: e.target.value })} /></Field>
+      <Field label="Дата"><DateInput value={v.tx_date} onChange={e => setV({ ...v, tx_date: e.target.value })} /></Field>
       <Field label="Начин"><select value={v.method} onChange={e => setV({ ...v, method: e.target.value })}><option value="bank">По банка</option><option value="cash">В брой (каса)</option></select></Field>
-      <Field label="Документ (извлечение / ПКО)"><input value={v.doc_no} onChange={e => setV({ ...v, doc_no: e.target.value })} /></Field>
+      <Field label="Документ (извлечение)"><input value={v.doc_no} onChange={e => setV({ ...v, doc_no: e.target.value })} /></Field>
     </div></Modal>;
 }
 
@@ -34,8 +37,8 @@ export function ExpenseForm({ orderId, request, onClose, onSaved }: { orderId?: 
       <Field label="Сума (с ДДС)"><input type="number" step="0.01" min="0" value={v.amount} onChange={e => setV({ ...v, amount: e.target.value })} autoFocus /></Field>
       <Field label="Получател" full><input value={v.counterparty} onChange={e => setV({ ...v, counterparty: e.target.value })} placeholder="фирма или институция" /></Field>
       {!orderId && <Field label="Заявка (по желание)" full><select value={v.order_id} onChange={e => setV({ ...v, order_id: e.target.value })}><option value="">— общ разход на офиса —</option>{(orders.data || []).filter(o => o.status === 'active').map(o => <option key={o.id} value={o.id}>{o.code} · {o.title}</option>)}</select></Field>}
-      {request ? <Field label="Платете до"><input type="date" value={v.due_date} onChange={e => setV({ ...v, due_date: e.target.value })} /></Field>
-        : <><Field label="Дата"><input type="date" value={v.tx_date} onChange={e => setV({ ...v, tx_date: e.target.value })} /></Field><Field label="Документ №"><input value={v.doc_no} onChange={e => setV({ ...v, doc_no: e.target.value })} /></Field>
+      {request ? <Field label="Платете до"><DateInput value={v.due_date} onChange={e => setV({ ...v, due_date: e.target.value })} /></Field>
+        : <><Field label="Дата"><DateInput value={v.tx_date} onChange={e => setV({ ...v, tx_date: e.target.value })} /></Field><Field label="Документ №"><input value={v.doc_no} onChange={e => setV({ ...v, doc_no: e.target.value })} /></Field>
           <Field label="Начин"><select value={v.method} onChange={e => setV({ ...v, method: e.target.value })}><option value="bank">По банка</option><option value="cash">В брой (каса)</option></select></Field></>}
       <Field label={request ? 'За какво' : 'Описание'} full><textarea rows={2} value={request ? v.reason : v.description} onChange={e => setV({ ...v, [request ? 'reason' : 'description']: e.target.value })} /></Field>
     </div>
@@ -127,7 +130,7 @@ export function OrderFinance({ order, onChange }: { order: any; onChange: () => 
     <div className="kpis">
       <Kpi label="По договор" value={fmtMoney(s.contracted, cur)} sub="без ДДС" /><Kpi label="Остава за фактуриране" value={fmtMoney(s.to_invoice, cur)} />
       <Kpi label="Фактурирано" value={fmtMoney(s.invoiced, cur)} /><Kpi label="Получено" value={fmtMoney(s.received, cur)} tone="ok" />
-      <Kpi label="Дължи" value={fmtMoney(s.receivable, cur)} tone={s.overdue_amount ? 'bad' : undefined} /><Kpi label="Разходи" value={fmtMoney(s.expenses, cur)} /><Kpi label="Марж" value={fmtMoney(s.margin, cur)} tone={s.margin < 0 ? 'bad' : undefined} />
+      <Kpi label="Дължи" value={fmtMoney(s.receivable, cur)} tone={s.overdue_amount ? 'bad' : undefined} /><Kpi label="Разходи" value={fmtMoney(s.expenses, cur)} />{SHOW_MARGIN && <Kpi label="Марж" value={fmtMoney(s.margin, cur)} tone={s.margin < 0 ? 'bad' : undefined} />}
     </div>
     <Card title="Фактури" pad={false}><Invoices rows={f.data.invoices} reload={reload} /></Card>
     <Card title="Разходи по заявката" pad={false} actions={can('finance', 'write') && <button className="sm" onClick={() => setAdd(true)}>Нов разход</button>}>
@@ -162,7 +165,7 @@ export function Accounting() {
     <Loader state={sum}>{t && <div className="kpis">
       <Kpi label="По подписани договори" value={fmtMoney(t.contracted, cur)} sub="без ДДС" /><Kpi label="За фактуриране" value={fmtMoney(t.to_invoice, cur)} />
       <Kpi label="Вземания" value={fmtMoney(t.receivable, cur)} /><Kpi label="Просрочени" value={fmtMoney(t.overdue_amount, cur)} tone={t.overdue_amount ? 'bad' : 'ok'} />
-      <Kpi label="Получено" value={fmtMoney(t.received, cur)} tone="ok" /><Kpi label="Разходи" value={fmtMoney(t.expenses, cur)} /><Kpi label="Марж" value={fmtMoney(t.margin, cur)} />
+      <Kpi label="Получено" value={fmtMoney(t.received, cur)} tone="ok" /><Kpi label="Разходи" value={fmtMoney(t.expenses, cur)} />{SHOW_MARGIN && <Kpi label="Марж" value={fmtMoney(t.margin, cur)} />}
     </div>}</Loader>
     <Tabs tabs={[['invoices', 'Фактури'], ['due', 'За фактуриране'], ['receipts', 'Постъпления'], ['expenses', 'Разходи'], ['requests', 'Заявки за плащане'], ['report', 'По работодатели и заявки']]} value={tab} onChange={setTab} />
     {tab === 'invoices' && <Card pad={false} title="Фактури и вземания"><Loader state={inv}><Invoices rows={inv.data || []} reload={reload} /></Loader></Card>}

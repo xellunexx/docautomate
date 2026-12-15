@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { api, fmtDate } from '../api';
-import { Card, DeptBadge, Empty, Field, Loader, Modal, Status, Table, Tabs, navigate, useAction, useAuth, useCan, useFocus, useLoad, useUser } from '../ui';
+import { Card, DateInput, DeptBadge, Empty, Field, Loader, Modal, Status, Table, Tabs, navigate, useAction, useAuth, useCan, useFocus, useLoad, useUser } from '../ui';
 
 export function TaskForm({ initial, onClose, onSaved }: { initial?: any; onClose: () => void; onSaved: () => void }) {
   const { state } = useAuth();
@@ -13,7 +13,7 @@ export function TaskForm({ initial, onClose, onSaved }: { initial?: any; onClose
       <Field label="Задача" full><input value={v.title} onChange={e => setV({ ...v, title: e.target.value })} autoFocus /></Field>
       <Field label="На човек"><select value={v.assignee_id} onChange={e => setV({ ...v, assignee_id: e.target.value })}><option value="">—</option>{(people.data || []).map(p => <option key={p.id} value={p.id}>{p.full_name}</option>)}</select></Field>
       <Field label="или на отдел"><select value={v.assignee_dept} onChange={e => setV({ ...v, assignee_dept: e.target.value })}><option value="">—</option>{state.departments.map(d => <option key={d.code} value={d.code}>{d.name}</option>)}</select></Field>
-      <Field label="Срок"><input type="date" value={v.due_date} onChange={e => setV({ ...v, due_date: e.target.value })} /></Field>
+      <Field label="Срок"><DateInput value={v.due_date} onChange={e => setV({ ...v, due_date: e.target.value })} /></Field>
       <Field label="Важност"><select value={v.priority} onChange={e => setV({ ...v, priority: e.target.value })}><option value="normal">Нормална</option><option value="high">Спешна</option></select></Field>
       <Field label="Описание" full><textarea rows={3} value={v.description} onChange={e => setV({ ...v, description: e.target.value })} /></Field>
     </div></Modal>;

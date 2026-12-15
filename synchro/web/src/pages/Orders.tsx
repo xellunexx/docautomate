@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { api, fmtDate, fmtMoney } from '../api';
-import { Card, DeptBadge, Empty, Field, Loader, Modal, Progress, Status, Table, navigate, useAction, useAuth, useCan, useFilter, useForm, useLoad, usePath } from '../ui';
+import { Card, DateInput, DeptBadge, Empty, Field, Loader, Modal, Progress, Status, Table, navigate, useAction, useAuth, useCan, useFilter, useForm, useLoad, usePath } from '../ui';
 
 export function OrderForm({ initial, onClose, onSaved }: { initial?: any; onClose: () => void; onSaved: (o: any) => void }) {
   const { state } = useAuth();
@@ -26,8 +26,8 @@ export function OrderForm({ initial, onClose, onSaved }: { initial?: any; onClos
       <Field label="Държава на работниците"><input {...f.bind('source_country')} /></Field>
       <Field label="Заплата (бруто, месечно)"><input type="number" min="0" step="0.01" {...f.bind('salary')} /></Field>
       <Field label="Място на работа"><input {...f.bind('work_address')} /></Field>
-      <Field label="Получена на"><input type="date" {...f.bind('received_on')} disabled={!!initial?.id} /></Field>
-      <Field label="Работниците са нужни до"><input type="date" {...f.bind('needed_by')} /></Field>
+      <Field label="Получена на"><DateInput {...f.bind('received_on')} disabled={!!initial?.id} /></Field>
+      <Field label="Работниците са нужни до"><DateInput {...f.bind('needed_by')} /></Field>
       <Field label="Отговорник"><select {...f.bind('owner_id')}><option value="">— аз —</option>{(users.data || []).map(u => <option key={u.id} value={u.id}>{u.full_name}</option>)}</select></Field>
       {agents.length > 0 && <Field label="Партньор (външен)"><select {...f.bind('agent_id')}><option value="">— няма —</option>{agents.map(u => <option key={u.id} value={u.id}>{u.full_name}</option>)}</select></Field>}
       <Field label="Бележки" full><textarea rows={3} {...f.bind('notes')} /></Field>

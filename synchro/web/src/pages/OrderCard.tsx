@@ -1,7 +1,7 @@
 // Картон на заявката: методиката по етапи, линеен график, календар, договор, финанси, работници, съобщения, задачи, документи, история.
 import React, { useRef, useState } from 'react';
 import { api, fmtDate, fmtDateTime, fmtMoney } from '../api';
-import { Card, DeptBadge, Empty, Field, Kpi, Loader, Modal, NewVersionButton, Status, Table, Tabs, VersionLinks, useAction, useAuth, useCan, useCurrency, useLinkTab, useLoad, useUser } from '../ui';
+import { Card, DateInput, DeptBadge, Empty, Field, Kpi, Loader, Modal, NewVersionButton, Status, Table, Tabs, VersionLinks, useAction, useAuth, useCan, useCurrency, useLinkTab, useLoad, useUser } from '../ui';
 import { Gantt } from '../Gantt';
 import { LaneCalendar } from '../Calendar';
 import { OrderForm } from './Orders';
@@ -83,14 +83,14 @@ function Plan({ o }: { o: any }) {
     {edit && <Modal title={edit.name} onClose={() => setEdit(null)} footer={<><button onClick={() => setEdit(null)}>Отказ</button>
       <button className="primary" disabled={busy} onClick={() => run(async () => { s.setData(await api.patch<any[]>(`/schedule-items/${edit.id}`, { start_date: edit.start_date, end_date: edit.end_date, note: edit.note, row_version: edit.row_version })); setEdit(null); }, 'Графикът е променен')}>Запис</button></>}>
       <div className="form c2">
-        <Field label="Начало"><input type="date" value={edit.start_date || ''} onChange={e => setEdit({ ...edit, start_date: e.target.value })} /></Field>
-        <Field label="Край"><input type="date" value={edit.end_date || ''} onChange={e => setEdit({ ...edit, end_date: e.target.value })} /></Field>
+        <Field label="Начало"><DateInput value={edit.start_date || ''} onChange={e => setEdit({ ...edit, start_date: e.target.value })} /></Field>
+        <Field label="Край"><DateInput value={edit.end_date || ''} onChange={e => setEdit({ ...edit, end_date: e.target.value })} /></Field>
         <Field label="Бележка" full><textarea rows={2} value={edit.note || ''} onChange={e => setEdit({ ...edit, note: e.target.value })} /></Field>
       </div><div className="small muted" style={{ marginTop: 8 }}>Първоначален план: {fmtDate(edit.baseline_start)} – {fmtDate(edit.baseline_end)}. Той не се променя.</div>
     </Modal>}
     {regen && <Modal title="Нов линеен график" onClose={() => setRegen(false)} footer={<><button onClick={() => setRegen(false)}>Отказ</button>
       <button className="primary" disabled={busy} onClick={() => run(async () => { s.setData(await api.post<any[]>(`/orders/${o.id}/schedule/generate`, { start })); setRegen(false); }, 'Графикът е направен отново')}>Направи</button></>}>
-      <Field label="Начало на първия етап"><input type="date" value={start} onChange={e => setStart(e.target.value)} /></Field>
+      <Field label="Начало на първия етап"><DateInput value={start} onChange={e => setStart(e.target.value)} /></Field>
       <div className="alert" style={{ marginTop: 10 }}>Новият график заменя и първоначалния план. Използвайте го при голяма промяна, не за всяко закъснение.</div>
     </Modal>}
   </Card>;
