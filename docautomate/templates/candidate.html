@@ -12,6 +12,51 @@
 {{ error_box(errors) }}
 {% if dup %}<p class="flash warn">Работник със същия номер на паспорт: <a href="{{ url_for('candidate', cid=dup.id) }}" data-help="edit-worker" title="Отваря вече записания работник със същия номер на паспорт">№ {{ dup.ref_no }} {{ dup.name_cyr or dup.name_lat }}{{ ' · ' ~ dup.passport_no if dup.passport_no }}</a></p>{% endif %}
 
+{% if row %}
+{% set st, dls = step %}
+{% set hist_dates = namespace(map={}) %}
+{% for h in history %}{% if h.new_status not in hist_dates.map %}{% set _ = hist_dates.map.update({h.new_status: h.changed_at[:10]}) %}{% endif %}{% endfor %}
+<section class="route-band" aria-label="Път на работника">
+  <ol class="route-full">
+    {% set rns = namespace(done=true) %}
+    {% for s in st.path %}
+      {% if s in ('Пристигнал', 'Регистрация в Миграция', 'Подаден за ЛК', 'Получена ЛК', 'Работи') %}{% set ph = 'ph-live' %}
+      {% elif s in ('Интервю за виза', 'Подаден за виза', 'Получена виза', 'Купен билет') %}{% set ph = 'ph-visa' %}
+      {% elif s in ('Подаден АЗ', 'Подаден Миграция', 'Получено разрешение', 'Подаден за апостил') %}{% set ph = 'ph-mig' %}
+      {% else %}{% set ph = 'ph-prep' %}{% endif %}
+      {% if s == st.current %}
+        {% set rns.done = false %}
+        <li class="rs {{ ph }} cur{{ ' ' ~ info.delay if info.delay }}" aria-current="step">
+          <span class="rs-dot" aria-hidden="true"></span>
+          <span class="rs-lbl">{{ s }}</span>
+          <span class="rs-when">{% if info.days_in_status is not none %}{{ info.days_in_status }} {{ info.days_in_status|days_bg }}{% elif s in hist_dates.map %}{{ hist_dates.map[s]|bgdate }}{% endif %}</span>
+        </li>
+      {% elif rns.done and st.current in st.path %}
+        <li class="rs {{ ph }} done">
+          <span class="rs-dot" aria-hidden="true">✓</span>
+          <span class="rs-lbl">{{ s }}</span>
+          <span class="rs-when">{{ hist_dates.map[s]|bgdate if s in hist_dates.map else '' }}</span>
+        </li>
+      {% else %}
+        <li class="rs {{ ph }}{{ ' next' if s == st.next }}">
+          <span class="rs-dot" aria-hidden="true"></span>
+          <span class="rs-lbl">{{ s }}</span>
+          <span class="rs-when">{{ 'следващ' if s == st.next else '' }}</span>
+        </li>
+      {% endif %}
+    {% endfor %}
+  </ol>
+</section>
+<nav class="secnav" aria-label="Раздели в картата на работника">
+  <a href="#cand-form" data-help="sec-data" title="Прескача към личните и паспортните данни, работодателя и длъжността" aria-current="location">Данни</a>
+  <a href="#pipeline" data-help="sec-pipeline" title="Прескача към етапите, проверките и сроковете">Процес</a>
+  <a href="#schedule" data-help="sec-schedule" title="Прескача към статуса, отговорника и датите в графика">График</a>
+  <a href="#documents" data-help="sec-documents" title="Прескача към комплекта документи за Миграция">Документи</a>
+  <a href="#attachments" data-help="sec-attachments" title="Прескача към прикачените файлове на работника">Прикачени</a>
+  <a href="#cases" data-help="sec-cases" title="Прескача към случаите на работника">Случаи</a>
+</nav>
+{% endif %}
+
 <section class="panel mrz" id="mrz-panel">
   <h2>Попълни от паспорта (по желание)</h2>
   <p class="help">Файловете се качват само най-долу на страницата. {% if row %}Качете паспорта в „Паспорт и свидетелство за съдимост“ (в „Прикачени документи“) и натиснете „попълни данните от този паспорт“ до файла.{% else %}Изберете паспорта в „Паспорт и свидетелство за съдимост“ над бутона „Запиши работника“ и натиснете „Разчети паспорта“; при запис файлът се прикачва към работника.{% endif %} Програмата чете двата реда с <code>&lt;&lt;&lt;</code> и попълва: име на латиница, номер на паспорт, пол, дата на раждане, валидност на паспорта, страна на произход, издаден от. Вече попълнени полета се сменят с прочетеното и светват в жълто. От PDF се чете само първата страница. <b>Нищо не се записва, докато не натиснете „Запиши работника“.</b> Датата на издаване, мястото на раждане и имената на кирилица въведете ръчно.</p>
@@ -26,77 +71,101 @@
   <div id="mrz-result" role="status" aria-live="polite"></div>
 </section>
 
-<form method="post" enctype="multipart/form-data" class="grid-form" id="cand-form">
+<form method="post" enctype="multipart/form-data" class="cand-form" id="cand-form" data-savebar-form>
   {% set req = fields|selectattr('required')|list %}
-  {% for f in req %}{{ field(f, values, errors, countries) }}{% endfor %}
-  <div class="field {{ 'has-error' if errors.get('employer_id') }}">
-    <label for="f-employer_id">Работодател <span class="req" aria-label="задължително">*</span></label>
-    <select id="f-employer_id" name="employer_id" data-help="employer" title="Работодателят на работника. Задължително">
-      <option value="">— изберете —</option>
-      {% for e in employers %}<option value="{{ e.id }}" {{ 'selected' if values.get('employer_id')|string == e.id|string }}>{{ e.name }}</option>{% endfor %}
-    </select>
-    {% if errors.get('employer_id') %}<p class="err">{{ errors.employer_id }}</p>{% else %}<p class="help">От „База Работодатели“. Няма го? <a href="{{ url_for('employer') }}" target="_blank" title="Отваря нов работодател в нов раздел">Добавете работодател</a> в нов раздел, после презаредете тази страница – въведеното тук дотогава ще се изгуби.</p>{% endif %}
-  </div>
-  <div class="field {{ 'has-error' if errors.get('workplace_address') }}">
-    <label for="f-workplace_address">Адрес на месторабота</label>
-    <select id="f-workplace_address" name="workplace_address" data-current="{{ values.get('workplace_address') or '' }}" data-help="workplace" title="Обектът, на който работи. Влиза в документите като място на работа">
-      <option value="">—</option>
-      {% set cur_addr = (values.get('workplace_address') or '').strip() %}{% set cur_emp = values.get('employer_id')|string %}{% set addr_known = namespace(v=false) %}
-      {% for a in addresses %}{% if a.address == cur_addr and a.employer_id|string == cur_emp %}{% set addr_known.v = true %}{% endif %}<option value="{{ a.address }}" data-emp="{{ a.employer_id }}" {{ 'selected' if values.get('workplace_address') == a.address and values.get('employer_id')|string == a.employer_id|string }}>{{ a.address }}</option>{% endfor %}
-      {# the saved address the employer has since removed: shown, so an unchanged save keeps it #}
-      {% if cur_addr and not addr_known.v and row %}<option value="{{ cur_addr }}" data-emp="{{ cur_emp }}" selected>{{ cur_addr }} (вече не е в адресите на работодателя)</option>{% endif %}
-    </select>
-    {% if errors.get('workplace_address') %}<p class="err">{{ errors.workplace_address }}</p>{% else %}<p class="help">Адресите на избрания работодател. Празно = мястото на работа от длъжността.</p>{% endif %}
-  </div>
-  <div class="field {{ 'has-error' if errors.get('position_id') }}">
-    <label for="f-position_id">Длъжност</label>
-    <select id="f-position_id" name="position_id" data-help="position" title="Длъжността на работника. От нея идват НКПД, класът професии, обосновката и ДХ">
-      <option value="">—</option>
-      {% for p in positions %}<option value="{{ p.id }}" data-emp="{{ p.employer_id }}" data-nkpd="{{ p.nkpd or '' }}" data-class="{{ p.occupation_class or '' }}" {{ 'selected' if values.get('position_id')|string == p.id|string }}>{{ p.title }}{% if p.nkpd %} ({{ p.nkpd }}){% endif %}</option>{% endfor %}
-    </select>
-    <button type="button" class="btn link" id="pos-new-toggle" aria-expanded="{{ 'true' if values.get('position_new') else 'false' }}" aria-controls="pos-new-box" data-help="position-new-toggle" title="Длъжност, която липсва в списъка: при запис се създава нова длъжност при работодателя (с НКПД и заплата по избор)">+ нова длъжност</button>
-    <div id="pos-new-box" class="pos-new-box" {{ '' if values.get('position_new') else 'hidden' }}>
-      <input id="f-position_new" name="position_new" value="{{ values.get('position_new') or '' }}" placeholder="име на новата длъжност" aria-label="Нова длъжност" data-help="position-new" title="Наименование на новата длъжност" {{ '' if values.get('position_new') else 'hidden' }}>
-      <input id="f-position_new_nkpd" name="position_new_nkpd" value="{{ values.get('position_new_nkpd') or '' }}" placeholder="код по НКПД (8 цифри)" aria-label="Код по НКПД на новата длъжност" data-help="position-new-nkpd" title="Код по НКПД на новата длъжност (8 цифри). Влиза в Заявление и трудов договор" {{ '' if values.get('position_new') else 'hidden' }}>
-      <input id="f-position_new_salary" name="position_new_salary" value="{{ values.get('position_new_salary') or '' }}" placeholder="заплата (по избор, напр. 700)" aria-label="Заплата на новата длъжност" data-help="position-new-salary" title="Основна месечна заплата за новата длъжност (по избор). Празно = минималната работна заплата" {{ '' if values.get('position_new') else 'hidden' }}>
-      {% if errors.get('position_new_nkpd') %}<p class="err">{{ errors.position_new_nkpd }}</p>{% endif %}
+  <section class="panel form-section">
+    <h2>Лични и паспортни данни</h2>
+    <div class="grid-form grid-form-4">
+      {% for f in req %}{{ field(f, values, errors, countries) }}{% endfor %}
     </div>
-    {% if errors.get('position_id') %}<p class="err">{{ errors.position_id }}</p>{% else %}<p class="help">Длъжностите на работодателя. Ако е само една, избира се сама.</p>{% endif %}
-  </div>
-  {% set sel_pos = positions|selectattr('id', 'equalto', values.get('position_id')|int)|first if values.get('position_id') else none %}
-  <div class="field {{ 'has-error' if errors.get('position_nkpd') }}">
-    <label for="f-position_nkpd">Код по НКПД</label>
-    <input id="f-position_nkpd" name="position_nkpd" value="{{ values.get('position_nkpd') if values.get('position_nkpd') is not none else (sel_pos.nkpd if sel_pos else '') }}" placeholder="напр. 96220001" data-help="position-nkpd" title="Код по НКПД за избраната длъжност (8 цифри). Записва се в длъжността и се попълва автоматично за следващите работници">
-    {% if errors.get('position_nkpd') %}<p class="err">{{ errors.position_nkpd }}</p>{% else %}<p class="help">Записва се веднъж за длъжността и излиза автоматично.</p>{% endif %}
-  </div>
-  <div class="field">
-    <label for="f-position_class">Клас професии</label>
-    <input id="f-position_class" name="position_class" value="{{ values.get('position_class') if values.get('position_class') is not none else (sel_pos.occupation_class if sel_pos else '') }}" placeholder="напр. неквалифицирани работници" data-help="position-class" title="Клас професии за избраната длъжност (Заявление). Записва се в длъжността и се попълва автоматично за следващите работници">
-    <p class="help">Записва се веднъж за длъжността и излиза автоматично.</p>
-  </div>
-  {% set extra_names = ('contact', 'birth_country_id', 'passport_issued_by', 'phone', 'marital_status', 'education', 'specialty', 'qualification') %}
-  {% for f in fields if not f.required and f.name not in extra_names %}{{ field(f, values, errors, countries) }}{% endfor %}
-  <details class="field wide extra-fields">
-    <summary data-help="extra" title="Показва още полета: контакт и допълнителни данни за Заявлението">Още полета <span class="muted">(контакт, държава на раждане, издаден от, телефон, семейно положение, образование, специалност, квалификация)</span></summary>
-    <div class="grid-form inner">
-      {% for f in fields if f.name in extra_names %}{{ field(f, values, errors, countries) }}{% endfor %}
+  </section>
+
+  <section class="panel form-section">
+    <h2>Работодател и длъжност</h2>
+    <div class="grid-form grid-form-4">
+      <div class="field {{ 'has-error' if errors.get('employer_id') }}">
+        <label for="f-employer_id">Работодател <span class="req" aria-label="задължително">*</span></label>
+        <select id="f-employer_id" name="employer_id" data-help="employer" title="Работодателят на работника. Задължително">
+          <option value="">— изберете —</option>
+          {% for e in employers %}<option value="{{ e.id }}" {{ 'selected' if values.get('employer_id')|string == e.id|string }}>{{ e.name }}</option>{% endfor %}
+        </select>
+        {% if errors.get('employer_id') %}<p class="err">{{ errors.employer_id }}</p>{% else %}<p class="help">От „База Работодатели“. Няма го? <a href="{{ url_for('employer') }}" target="_blank" title="Отваря нов работодател в нов раздел">Добавете работодател</a> в нов раздел, после презаредете тази страница – въведеното тук дотогава ще се изгуби.</p>{% endif %}
+      </div>
+      <div class="field {{ 'has-error' if errors.get('workplace_address') }}">
+        <label for="f-workplace_address">Адрес на месторабота</label>
+        <select id="f-workplace_address" name="workplace_address" data-current="{{ values.get('workplace_address') or '' }}" data-help="workplace" title="Обектът, на който работи. Влиза в документите като място на работа">
+          <option value="">—</option>
+          {% set cur_addr = (values.get('workplace_address') or '').strip() %}{% set cur_emp = values.get('employer_id')|string %}{% set addr_known = namespace(v=false) %}
+          {% for a in addresses %}{% if a.address == cur_addr and a.employer_id|string == cur_emp %}{% set addr_known.v = true %}{% endif %}<option value="{{ a.address }}" data-emp="{{ a.employer_id }}" {{ 'selected' if values.get('workplace_address') == a.address and values.get('employer_id')|string == a.employer_id|string }}>{{ a.address }}</option>{% endfor %}
+          {# the saved address the employer has since removed: shown, so an unchanged save keeps it #}
+          {% if cur_addr and not addr_known.v and row %}<option value="{{ cur_addr }}" data-emp="{{ cur_emp }}" selected>{{ cur_addr }} (вече не е в адресите на работодателя)</option>{% endif %}
+        </select>
+        {% if errors.get('workplace_address') %}<p class="err">{{ errors.workplace_address }}</p>{% else %}<p class="help">Адресите на избрания работодател. Празно = мястото на работа от длъжността.</p>{% endif %}
+      </div>
+      <div class="field {{ 'has-error' if errors.get('position_id') }}">
+        <label for="f-position_id">Длъжност</label>
+        <select id="f-position_id" name="position_id" data-help="position" title="Длъжността на работника. От нея идват НКПД, класът професии, обосновката и ДХ">
+          <option value="">—</option>
+          {% for p in positions %}<option value="{{ p.id }}" data-emp="{{ p.employer_id }}" data-nkpd="{{ p.nkpd or '' }}" data-class="{{ p.occupation_class or '' }}" {{ 'selected' if values.get('position_id')|string == p.id|string }}>{{ p.title }}{% if p.nkpd %} ({{ p.nkpd }}){% endif %}</option>{% endfor %}
+        </select>
+        <button type="button" class="btn link" id="pos-new-toggle" aria-expanded="{{ 'true' if values.get('position_new') else 'false' }}" aria-controls="pos-new-box" data-help="position-new-toggle" title="Длъжност, която липсва в списъка: при запис се създава нова длъжност при работодателя (с НКПД и заплата по избор)">+ нова длъжност</button>
+        <div id="pos-new-box" class="pos-new-box" {{ '' if values.get('position_new') else 'hidden' }}>
+          <input id="f-position_new" name="position_new" value="{{ values.get('position_new') or '' }}" placeholder="име на новата длъжност" aria-label="Нова длъжност" data-help="position-new" title="Наименование на новата длъжност" {{ '' if values.get('position_new') else 'hidden' }}>
+          <input id="f-position_new_nkpd" name="position_new_nkpd" value="{{ values.get('position_new_nkpd') or '' }}" placeholder="код по НКПД (8 цифри)" aria-label="Код по НКПД на новата длъжност" data-help="position-new-nkpd" title="Код по НКПД на новата длъжност (8 цифри). Влиза в Заявление и трудов договор" {{ '' if values.get('position_new') else 'hidden' }}>
+          <input id="f-position_new_salary" name="position_new_salary" value="{{ values.get('position_new_salary') or '' }}" placeholder="заплата (по избор, напр. 700)" aria-label="Заплата на новата длъжност" data-help="position-new-salary" title="Основна месечна заплата за новата длъжност (по избор). Празно = минималната работна заплата" {{ '' if values.get('position_new') else 'hidden' }}>
+          {% if errors.get('position_new_nkpd') %}<p class="err">{{ errors.position_new_nkpd }}</p>{% endif %}
+        </div>
+        {% if errors.get('position_id') %}<p class="err">{{ errors.position_id }}</p>{% else %}<p class="help">Длъжностите на работодателя. Ако е само една, избира се сама.</p>{% endif %}
+      </div>
+      {% set sel_pos = positions|selectattr('id', 'equalto', values.get('position_id')|int)|first if values.get('position_id') else none %}
+      <div class="field {{ 'has-error' if errors.get('position_nkpd') }}">
+        <label for="f-position_nkpd">Код по НКПД</label>
+        <input id="f-position_nkpd" name="position_nkpd" value="{{ values.get('position_nkpd') if values.get('position_nkpd') is not none else (sel_pos.nkpd if sel_pos else '') }}" placeholder="напр. 96220001" data-help="position-nkpd" title="Код по НКПД за избраната длъжност (8 цифри). Записва се в длъжността и се попълва автоматично за следващите работници">
+        {% if errors.get('position_nkpd') %}<p class="err">{{ errors.position_nkpd }}</p>{% else %}<p class="help">Записва се веднъж за длъжността и излиза автоматично.</p>{% endif %}
+      </div>
+      <div class="field">
+        <label for="f-position_class">Клас професии</label>
+        <input id="f-position_class" name="position_class" value="{{ values.get('position_class') if values.get('position_class') is not none else (sel_pos.occupation_class if sel_pos else '') }}" placeholder="напр. неквалифицирани работници" data-help="position-class" title="Клас професии за избраната длъжност (Заявление). Записва се в длъжността и се попълва автоматично за следващите работници">
+        <p class="help">Записва се веднъж за длъжността и излиза автоматично.</p>
+      </div>
     </div>
-  </details>
-  {% if not row %}
-  <div class="field wide">
-    <label for="f-passport-files">Паспорт и свидетелство за съдимост</label>
-    <div class="mrz-row">
-      <input type="file" id="f-passport-files" name="passport_files" multiple accept="image/*,.pdf" data-help="new-passport" title="Паспорт (снимка или PDF) и свидетелство за съдимост. При „Запиши работника“ се прикачват в „Паспорт и свидетелство за съдимост“">
-      <button type="button" class="btn" id="mrz-read" data-help="mrz-read" {{ 'disabled' if not ocr }} title="Чете първия избран паспорт (снимка или PDF) и попълва полетата горе. Не записва нищо">Разчети паспорта</button>
+  </section>
+
+  <section class="panel form-section">
+    <h2>Виза, адреси и допълнителни данни</h2>
+    <div class="grid-form grid-form-4">
+      {% set extra_names = ('contact', 'birth_country_id', 'passport_issued_by', 'phone', 'marital_status', 'education', 'specialty', 'qualification') %}
+      {% for f in fields if not f.required and f.name not in extra_names %}{{ field(f, values, errors, countries) }}{% endfor %}
+      <details class="field wide extra-fields">
+        <summary data-help="extra" title="Показва още полета: контакт и допълнителни данни за Заявлението">Още полета <span class="muted">(контакт, държава на раждане, издаден от, телефон, семейно положение, образование, специалност, квалификация)</span></summary>
+        <div class="grid-form grid-form-4 inner">
+          {% for f in fields if f.name in extra_names %}{{ field(f, values, errors, countries) }}{% endfor %}
+        </div>
+      </details>
+      {% if not row %}
+      <div class="field wide">
+        <label for="f-passport-files">Паспорт и свидетелство за съдимост</label>
+        <div class="mrz-row">
+          <input type="file" id="f-passport-files" name="passport_files" multiple accept="image/*,.pdf" data-help="new-passport" title="Паспорт (снимка или PDF) и свидетелство за съдимост. При „Запиши работника“ се прикачват в „Паспорт и свидетелство за съдимост“">
+          <button type="button" class="btn" id="mrz-read" data-help="mrz-read" {{ 'disabled' if not ocr }} title="Чете първия избран паспорт (снимка или PDF) и попълва полетата горе. Не записва нищо">Разчети паспорта</button>
+        </div>
+        <p class="help">По желание. Файловете се прикачват към работника при „Запиши работника“. Другите документи се качват в профила след записа.</p>
+      </div>
+      {% endif %}
     </div>
-    <p class="help">По желание. Файловете се прикачват към работника при „Запиши работника“. Другите документи се качват в профила след записа.</p>
+  </section>
+
+  <div class="savebar" data-state="clean">
+    <span class="savebar-msg" role="status" aria-live="polite">Записано</span>
+    <div class="savebar-acts">
+      {% if dup_confirm %}<label class="check" data-help="passport-dup-ok" title="Отметнете само ако работникът със същия номер е от друга държава и е друг човек"><input type="checkbox" name="passport_dup_ok" value="1"> Друг човек със същия номер (паспорт на друга държава)</label>{% endif %}
+      <button type="button" class="btn savebar-revert" data-help="revert" title="Връща всички полета във формуляра към последно записаните стойности" disabled>Откажи промените</button>
+      <button class="btn primary" data-help="save" title="Записва всички полета на работника. Ако има грешка, нищо не се записва">Запиши работника</button>
+    </div>
   </div>
-  {% endif %}
-  <div class="form-actions">{% if dup_confirm %}<label class="check" data-help="passport-dup-ok" title="Отметнете само ако работникът със същия номер е от друга държава и е друг човек"><input type="checkbox" name="passport_dup_ok" value="1"> Друг човек със същия номер (паспорт на друга държава)</label> {% endif %}<button class="btn primary" data-help="save" title="Записва всички полета на работника. Ако има грешка, нищо не се записва">Запиши работника</button></div>
 </form>
 
 {% if row %}
-{% set st, dls = step %}
 <section class="panel" id="pipeline">
   <div class="head-row"><h2>Процес</h2>
     <form method="post" action="{{ url_for('worker_run', cid=row.id) }}" data-confirm="Да пусна ли процеса? Може да смени статуса няколко етапа напред, да запише текстове в длъжността и да генерира документи." data-confirm-ok="Пусни"><button class="btn primary" id="run-btn" data-help="run" {{ 'disabled' if not st.next }} title="Минава сам през етапите, докъдето стигат данните: сменя статуса (може няколко пъти), генерира документите и, ако AI е включен, пише липсващата обосновка и ДХ в длъжността. Спира, където липсват данни или трябва човек да потвърди.">▶ Пусни процеса</button></form></div>
@@ -152,7 +221,7 @@
 <section class="panel" id="schedule">
   <div class="head-row"><h2>График</h2><a class="btn link" href="{{ url_for('schedule') }}" data-help="to-schedule" title="Отваря таблицата „Справки (График)“ с всички работници">Към графика</a></div>
   <p class="help">Същите полета като в „Справки (График)“; промяната се вижда и на двете места. Записват се с „Запиши графика“. Датите не сменят статуса.</p>
-  <form method="post" action="{{ url_for('schedule_update', cid=row.id) }}" class="grid-form">
+  <form method="post" action="{{ url_for('schedule_update', cid=row.id) }}" class="grid-form grid-form-4" id="sched-form" data-savebar-form>
     <div class="field">
       <label for="s-status">Статус</label>
       <select id="s-status" name="status" class="status-sel delay-{{ info.delay or 'none' }}" data-help="s-status" title="Статусът се сменя веднага при „Запиши графика“, без проверките на „Следваща стъпка“">
@@ -171,7 +240,13 @@
     {% for k, label in sched_text %}<div class="field"><label for="s-{{ k }}">{{ label }}</label><input id="s-{{ k }}" name="{{ k }}" value="{{ row[k] }}" data-help="s:{{ k }}" title="{{ label }}. {{ sched_help.get(k, '') }}"></div>{% endfor %}
     {% for k, label in sched_dates %}<div class="field"><label for="s-{{ k }}">{{ label }}</label><input id="s-{{ k }}" name="{{ k }}" value="{{ row[k]|bgdate }}" placeholder="дд.мм.гггг" inputmode="numeric" autocomplete="off" data-help="s:{{ k }}" title="{{ label }} (дд.мм.гггг). {{ sched_help.get(k, '') }}"></div>{% endfor %}
     {% if 'apostille_date' in sm_dates %}<div class="field"><label for="s-apostille_date">{{ sm_dates.apostille_date }}</label><input id="s-apostille_date" name="apostille_date" value="{{ row.apostille_date|bgdate }}" placeholder="дд.мм.гггг" inputmode="numeric" autocomplete="off" data-help="apostille-date" title="{{ sm_dates.apostille_date }} (дд.мм.гггг). Попълва се сама с днешната дата, когато статусът стане „Подаден за апостил“; вече попълнена дата не се сменя"></div>{% endif %}
-    <div class="form-actions"><button class="btn primary" data-help="s-save" title="Записва статуса, отговорника, контакта, входящия номер и датите. Статусът се сменя веднага, без проверките на „Следваща стъпка“ и без документи">Запиши графика</button></div>
+    <div class="savebar form-actions" data-state="clean">
+      <span class="savebar-msg" role="status" aria-live="polite">Записано</span>
+      <div class="savebar-acts">
+        <button type="button" class="btn savebar-revert" data-help="revert" title="Връща всички полета във формуляра към последно записаните стойности" disabled>Откажи промените</button>
+        <button class="btn primary" data-help="s-save" title="Записва статуса, отговорника, контакта, входящия номер и датите. Статусът се сменя веднага, без проверките на „Следваща стъпка“ и без документи">Запиши графика</button>
+      </div>
+    </div>
   </form>
   <details class="addinfo-box">
     <summary data-help="addinfo" title="Изчислените данни: създаден, смяна на статус, дни в статус, забавяне, дни до изтичане, история на статуса">Изчислени данни (Addition info)</summary>
@@ -260,13 +335,15 @@
   <button class="btn danger" data-help="delete" title="Изтрива работника, случаите му, генерираните документи и файловете. Само за супер юзър. Изтриването се записва в историята; четенето от Airtable няма да го върне.">Изтрий работника</button>
 </form>
 {% endif %}
-<h2>Случаи на работника</h2>
-{% if cases %}
-<table class="list"><thead><tr><th>Вид случай (отваря случая)</th><th>Работодател</th><th>Създаден</th><th>Действие</th></tr></thead><tbody>
-{% for c in cases %}<tr><td><a href="{{ url_for('case_view', case_id=c.id) }}" data-help="case-open" title="Отваря случая">{{ c.ctype }}</a></td><td>{{ c.employer }}</td><td class="muted">{{ c.created_at[:10]|bgdate }}</td>
-<td><a href="{{ url_for('case_edit', copy=c.id, candidate_id=row.id) }}" data-help="case-copy" title="Отваря нов случай с копие на условията (без № на договора и входящия номер). Записва се едва с „Запиши случая“. Старият не се променя.">Копирай като нов случай</a></td></tr>{% endfor %}
-</tbody></table>
-{% else %}<p class="empty">Работникът още няма случай. Натиснете „+ Нов случай за работника“ горе.</p>{% endif %}
+<section class="panel" id="cases">
+  <h2>Случаи на работника</h2>
+  {% if cases %}
+  <table class="list"><thead><tr><th>Вид случай (отваря случая)</th><th>Работодател</th><th>Създаден</th><th>Действие</th></tr></thead><tbody>
+  {% for c in cases %}<tr><td><a href="{{ url_for('case_view', case_id=c.id) }}" data-help="case-open" title="Отваря случая">{{ c.ctype }}</a></td><td>{{ c.employer }}</td><td class="muted">{{ c.created_at[:10]|bgdate }}</td>
+  <td><a href="{{ url_for('case_edit', copy=c.id, candidate_id=row.id) }}" data-help="case-copy" title="Отваря нов случай с копие на условията (без № на договора и входящия номер). Записва се едва с „Запиши случая“. Старият не се променя.">Копирай като нов случай</a></td></tr>{% endfor %}
+  </tbody></table>
+  {% else %}<p class="empty">Работникът още няма случай. Натиснете „+ Нов случай за работника“ горе.</p>{% endif %}
+</section>
 {% endif %}
 {% endblock %}
 
@@ -286,8 +363,10 @@
       if (el.value && el.value !== String(v)) changed.push(labels[k] + ': „' + (el.selectedOptions ? el.selectedOptions[0].text : el.value) + '“ → „' + (el.tagName === 'SELECT' ? (el.querySelector('option[value="' + v + '"]') || {}).text : v) + '“');
       el.value = v;
       el.classList.add('from-mrz');
+      el.dispatchEvent(new Event('input', {bubbles: true}));
       filled.push(labels[k]);
     }
+    if (window.daForm) window.daForm.sync(document.getElementById('cand-form'));
     const clean = data.valid && !data.warnings.length;
     let msg = (clean ? 'Разчетено, контролните цифри съвпадат. ' : 'Разчетено с предупреждения. ') +
               'Попълнени: ' + filled.join(', ') + '.';
@@ -357,9 +436,45 @@
     posInputs.forEach(function (el) { el.hidden = !open; if (!open) el.value = ''; });
     posToggle.setAttribute('aria-expanded', String(open));
     if (open) posInputs[0].focus();
+    if (window.daForm) window.daForm.sync(document.getElementById('cand-form'));
   });
   document.getElementById('mrz-parse').addEventListener('click', () => {
     const fd = new FormData(); fd.append('mrz_text', document.getElementById('mrz-text').value); send(fd);
+  });
+  // Active highlight for sticky .secnav jump links
+  const secLinks = document.querySelectorAll('.secnav a[href^="#"]');
+  secLinks.forEach(function (a) {
+    a.addEventListener('click', function () {
+      secLinks.forEach(function (x) { x.removeAttribute('aria-current'); });
+      a.setAttribute('aria-current', 'location');
+    });
+  });
+})();
+</script>
+<script src="{{ url_for('static', filename='datepick.js') }}"></script>
+<script src="{{ url_for('static', filename='form.js') }}"></script>
+<script>
+(function () {
+  if (!window.daDatePick) return;
+  const sched = document.getElementById('schedule');
+  if (!sched) return;
+  sched.querySelectorAll('input[placeholder="дд.мм.гггг"]').forEach(function (inp) {
+    inp.addEventListener('focus', function () {
+      window.daDatePick.open(inp, {
+        onPick: function () {
+          if (window.daForm) window.daForm.sync(document.getElementById('sched-form'));
+        }
+      });
+    });
+    inp.addEventListener('input', function () { window.daDatePick.sync(); });
+    inp.addEventListener('blur', function (e) {
+      if (e.relatedTarget && window.daDatePick.contains(e.relatedTarget)) return;
+      setTimeout(function () {
+        if (!window.daDatePick.contains(document.activeElement) && document.activeElement !== inp) {
+          window.daDatePick.close();
+        }
+      }, 0);
+    });
   });
 })();
 </script>
