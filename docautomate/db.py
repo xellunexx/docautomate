@@ -451,6 +451,7 @@ _ADDED_COLUMNS = {
         ("airtable_extra", "TEXT NOT NULL DEFAULT '{}'"),
         # monthly salary when it is not the minimum wage (empty = the minimum wage from the Консултант page)
         ("salary", "TEXT NOT NULL DEFAULT ''"),
+        ("email", "TEXT NOT NULL DEFAULT ''"),
     ],
     "employer": [
         ("ref_no", "INTEGER"),

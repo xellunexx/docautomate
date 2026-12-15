@@ -1,0 +1,38 @@
+{% extends 'base.html' %}
+{% block title %}История — Комуникация{% endblock %}
+{% block body %}
+<div class="toolbar">
+  <div>
+    <h1>История на кампаниите</h1>
+    <p class="intro">Всички масови и подбрани изпращания през модул „Комуникация“.</p>
+  </div>
+  <div class="form-actions">
+    <a class="btn" href="{{ url_for('communications') }}" data-help="comm-back" title="Връща към страницата за изпращане">Към Комуникация</a>
+  </div>
+</div>
+
+{% if campaigns %}
+<section class="card">
+  <table class="list">
+    <thead><tr><th>№</th><th>Дата</th><th>Аудитория</th><th>Тема</th><th>Изпратени</th><th>Неуспешни</th><th>Пропуснати</th><th>Изпратил</th><th>Статус</th></tr></thead>
+    <tbody>
+      {% for c in campaigns %}
+      <tr>
+        <td><a href="{{ url_for('communications_campaign', cid=c.id) }}" data-help="comm-camp-open" title="Отваря подробния отчет по получатели">#{{ c.id }}</a></td>
+        <td>{{ c.created_at[:16] }}</td>
+        <td>{{ 'Работници' if c.audience == 'workers' else 'Работодатели' }}</td>
+        <td>{{ c.subject }}</td>
+        <td>{{ c.sent_count }} / {{ c.total_count }}</td>
+        <td>{{ c.failed_count }}</td>
+        <td>{{ c.skipped_count }}</td>
+        <td>{{ c.created_by }}</td>
+        <td><span class="tag {{ 'ok' if c.status == 'done' else ('warn' if c.status in ('partial','failed') else '') }}">{{ c.status }}</span></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% else %}
+<p class="empty">Все още няма изпратени кампании.</p>
+{% endif %}
+{% endblock %}

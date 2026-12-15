@@ -17,7 +17,7 @@ from docautomate.app import create_app
 STATIC = Path(__file__).resolve().parent.parent / "docautomate" / "static"
 
 GROUPS = [
-    ("Работа", ["nav-home", "nav-schedule", "nav-board", "nav-assignments", "nav-reports"]),
+    ("Работа", ["nav-home", "nav-schedule", "nav-board", "nav-assignments", "nav-reports", "nav-comm"]),
     ("Бази", ["nav-candidates", "nav-employers", "nav-cases"]),
     ("Документи", ["nav-templates"]),
     ("Настройки", ["nav-agency", "nav-case-types", "nav-countries", "nav-import", "nav-users", "nav-mail", "nav-history"]),

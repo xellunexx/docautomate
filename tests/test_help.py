@@ -19,7 +19,7 @@ TPL = ROOT / "docautomate" / "templates"
 # templates that are not pages of their own: layout pieces, e-mail bodies, error and chooser pages
 NOT_PAGES = {"base.html", "_macros.html", "_rowlink.html", "_dash_filters.html", "mail_delays.html",
              "mail_movement.html", "mail_residence.html", "error.html", "forbidden.html", "portal.html",
-             "portal_down.html", "refused.html", "lease_intake.html", "lease_mail_intake.html"}
+             "portal_down.html", "refused.html", "lease_intake.html", "lease_mail_intake.html", "comm_mail.html"}
 LAYOUT_KEYS = {c["key"] for c in H.LAYOUT}
 NEEDS_TITLE = {"button", "select", "summary"}
 
@@ -91,7 +91,9 @@ def pages(client, app):
             ("employment_history_edit", f"/workers/{cid}/history/1/edit"),
             ("assignment_edit", f"/workers/{cid}/assignments/new"), ("assignment_edit", "/assignments/1/edit"),
             ("assignment_board", "/assignments"),
-            ("schedule", f"/schedule/{cid}/card"), ("board", "/board"), ("reports", "/reports"), ("insurance", "/insurance"),
+            ("schedule", f"/schedule/{cid}/card"), ("board", "/board"), ("reports", "/reports"),
+            ("comm_index", "/communications"), ("comm_templates", "/communications/templates"),
+            ("comm_history", "/communications/history"), ("insurance", "/insurance"),
             ("cases", "/cases"), ("case_edit", f"/cases/{case_id}/edit"), ("case_edit", "/cases/new"),
             ("case_view", f"/cases/{case_id}"), ("templates", "/templates"), ("placeholders", "/placeholders"),
             ("agency", "/agency"), ("case_types", "/case-types"), ("countries", "/countries"),

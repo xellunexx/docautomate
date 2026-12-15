@@ -25,7 +25,7 @@ from . import ai_text, airtable_files, airtable_sync, auth, case_pipeline, cross
 from . import lease_admin, lease_db, lease_intake, lease_portal  # a3: leasing (Staff Management instance only)
 from . import schedule as sched
 from . import help as help_
-from . import insurance
+from . import communications, insurance
 from .grammar import days_bg, months_bg, parse_date, years_bg
 from .context import LIST_FIELDS, PLACEHOLDERS, build_context, flatten, missing_fields, text_missing
 from .db import get_db
@@ -91,6 +91,7 @@ def create_app(data_dir: Path | None = None, testing: bool = False) -> Flask:
     auth.init(conn)
     mailer.init(conn)
     airtable_files.init(conn)
+    communications.init(conn)
     if app.config["LEASING"]:
         lease_db.init(conn)
     conn.commit()
@@ -108,6 +109,7 @@ def create_app(data_dir: Path | None = None, testing: bool = False) -> Flask:
         lease_admin.register(app)   # a3: leasing for staff /leasing
         lease_intake.register(app)  # a3: candidate self-intake questionnaire /intake/<token>
     insurance.register(app)  # Застраховки (Стаф Консултинг only; the operator presses „Изпрати“)
+    communications.register(app)
     _register(app)
     if not testing and not os.environ.get("DOCAUTOMATE_NO_MAILER"):
         mailer.start_scheduler(app, lambda: dbm.connect(Path(app.config["DATABASE"])))

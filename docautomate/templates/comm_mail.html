@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="bg">
+<head>
+  <meta charset="utf-8">
+  <title>{{ subject }}</title>
+</head>
+<body style="margin:0;padding:24px;background:#f4f5f7;font-family:Arial,Helvetica,sans-serif;color:#111827;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:640px;margin:0 auto;background:#ffffff;border-radius:10px;overflow:hidden;border:1px solid #e5e7eb;">
+    <tr>
+      <td style="background:{{ accent }};padding:18px 24px;color:#ffffff;">
+        <div style="font-size:18px;font-weight:700;letter-spacing:0.2px;">{{ brand_name }}</div>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:24px;font-size:15px;color:#111827;">
+        {{ body_html|safe }}
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

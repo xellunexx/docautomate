@@ -1,0 +1,70 @@
+{% extends 'base.html' %}
+{% block title %}Шаблони — Комуникация{% endblock %}
+{% block body %}
+<div class="toolbar">
+  <div>
+    <h1>Шаблони за комуникация</h1>
+    <p class="intro">Готови текстове с променливи за бързо изпращане към работници и работодатели.</p>
+  </div>
+  <div class="form-actions">
+    <a class="btn" href="{{ url_for('communications') }}" data-help="comm-back" title="Връща към страницата за изпращане">Към Комуникация</a>
+  </div>
+</div>
+
+<section class="card">
+  <h2>Нов или редактиран шаблон</h2>
+  <form method="post" action="{{ url_for('communications_templates') }}" class="grid-form">
+    <input type="hidden" id="tpl-id" name="id" value="">
+    <div class="field">
+      <label for="tpl-name">Име на шаблона</label>
+      <input id="tpl-name" name="name" required data-help="comm-tpl-name" title="Кратко име за списъка с шаблони">
+    </div>
+    <div class="field">
+      <label for="tpl-audience">Подходящ за</label>
+      <select id="tpl-audience" name="audience" data-help="comm-tpl-audience" title="Определя при коя аудитория се показва шаблонът">
+        <option value="workers">Работници</option>
+        <option value="employers">Работодатели</option>
+        <option value="all">Всички</option>
+      </select>
+    </div>
+    <div class="field wide">
+      <label for="tpl-subject">Тема</label>
+      <input id="tpl-subject" name="subject" required data-help="comm-tpl-subject" title="Тема на писмото">
+    </div>
+    <div class="field wide">
+      <label for="tpl-body">Текст</label>
+      <textarea id="tpl-body" name="body" rows="7" required data-help="comm-tpl-body" title="Текст с променливи в двойни фигурни скоби"></textarea>
+    </div>
+    <div class="form-actions">
+      <button class="btn primary" data-help="comm-tpl-save" title="Записва шаблона в базата">Запиши шаблона</button>
+    </div>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Запазени шаблони</h2>
+  {% if templates %}
+  <table class="list">
+    <thead><tr><th>Име</th><th>Аудитория</th><th>Тема</th><th>Действия</th></tr></thead>
+    <tbody>
+      {% for t in templates %}
+      <tr>
+        <td>{{ t.name }}</td>
+        <td>{{ 'Работници' if t.audience == 'workers' else ('Работодатели' if t.audience == 'employers' else 'Всички') }}</td>
+        <td>{{ t.subject }}</td>
+        <td class="form-actions">
+          <button type="button" class="btn comm-tpl-edit" data-id="{{ t.id }}" data-name="{{ t.name }}" data-audience="{{ t.audience }}" data-subject="{{ t.subject }}" data-body="{{ t.body }}" data-help="comm-tpl-edit" title="Зарежда шаблона във формата за редакция">Редактирай</button>
+          <form method="post" action="{{ url_for('communications_template_delete', tid=t.id) }}" class="inline">
+            <button class="btn link danger" data-help="comm-tpl-delete" title="Изтрива този шаблон">Изтрий</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="empty">Няма запазени шаблони.</p>
+  {% endif %}
+</section>
+<script src="{{ url_for('static', filename='comm.js') }}" defer></script>
+{% endblock %}
