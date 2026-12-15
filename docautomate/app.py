@@ -2066,7 +2066,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
     @app.get("/cases/<int:case_id>")
     def case_view(case_id):
         d = get_db()
-        c = _one('SELECT c.*, ca.name_cyr, ca.name_lat, e.name AS employer, p.title AS position, p.nkpd AS position_nkpd,'
+        c = _one('SELECT c.*, ca.name_cyr, ca.name_lat, ca.ref_no, ca.status AS worker_status,'
+                 ' e.name AS employer, p.title AS position, p.nkpd AS position_nkpd,'
                  ' ct.name AS ctype, ct.pipeline_family FROM "case" c JOIN candidate ca ON ca.id=c.candidate_id'
                  ' JOIN employer e ON e.id=c.employer_id'
                  " LEFT JOIN position p ON p.id=c.position_id JOIN case_type ct ON ct.id=c.case_type_id"
@@ -2116,9 +2117,19 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 "employers": d.execute("SELECT id, name FROM employer ORDER BY name").fetchall(),
                 "date_fields": [(k, dict(sched.DATE_FIELDS).get(k, k)) for k in case_pipeline.DATE_FIELDS],
             }
+        case_route = None
+        if not sm:
+            w_step, _ = worker_step(c["candidate_id"])
+            w_info = sched.addition_info(_info_row(c["candidate_id"]))
+            w_hist = d.execute(
+                "SELECT * FROM status_history WHERE candidate_id=? AND deleted_at IS NULL ORDER BY id DESC",
+                (c["candidate_id"],),
+            ).fetchall()
+            case_route = {"step": w_step, "info": w_info, "history": w_hist}
         cand_addr = d.execute("SELECT workplace_address FROM candidate WHERE id=?", (c["candidate_id"],)).fetchone()
         return render_template("case_view.html", c=c, tpls=tpls, gens=gens, files=files,
-                               pdf=render.converter_name(), sm=sm, salary_info=salary_info,
+                               pdf=render.converter_name(), sm=sm, case_route=case_route,
+                               salary_info=salary_info,
                                stale_workplace=_stale_workplace(cand_addr["workplace_address"], c["employer_id"]))
 
     @app.post("/cases/<int:case_id>/next-step")

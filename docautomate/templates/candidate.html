@@ -2,11 +2,28 @@
 {% from '_macros.html' import field, error_box, attachments %}
 {% block title %}{{ row.name_cyr if row else 'Нов работник' }}{% endblock %}
 {% block body %}
-<p class="crumbs"><a href="{{ url_for('candidates') }}">База Работници</a> /</p>
-<div class="head-row">
-  <h1>{{ row.name_cyr if row else 'Нов работник' }}{% if row %} <span class="ref" data-help="ref" title="Уникален номер на записа. Постоянен, не се променя.">№ {{ row.ref_no }}</span>{% endif %}</h1>
-  {% if row %}<a class="btn" href="{{ url_for('worker_profile', cid=row.id) }}" data-help="worker-profile" title="Отваря трудовия профил: лични данни, файлове, предишна работа и разпределенията в България">Трудов профил</a>
-  <a class="btn primary" href="{{ url_for('case_edit', candidate_id=row.id) }}" data-help="new-case" title="Отваря нов случай за този работник: работникът, работодателят и длъжността са от профила, видът случай – според типа виза. След запис работникът минава в статус „Нов“">+ Нов случай за работника</a>{% endif %}
+<p class="crumbs"><a href="{{ url_for('candidates') }}">База Работници</a>{% if row %} / № {{ row.ref_no }}{% endif %}</p>
+<div class="head-row page-head prof-head">
+  <div>
+    <h1>{{ row.name_cyr if row else 'Нов работник' }}</h1>
+    {% if row %}
+    {% if row.status in ('Пристигнал', 'Регистрация в Миграция', 'Подаден за ЛК', 'Получена ЛК', 'Работи') %}{% set w_ph = 'ph-live' %}
+    {% elif row.status in ('Интервю за виза', 'Подаден за виза', 'Получена виза', 'Купен билет') %}{% set w_ph = 'ph-visa' %}
+    {% elif row.status in ('Подаден АЗ', 'Подаден Миграция', 'Получено разрешение', 'Подаден за апостил') %}{% set w_ph = 'ph-mig' %}
+    {% else %}{% set w_ph = 'ph-prep' %}{% endif %}
+    <p class="page-sub">
+      <span class="ref" data-help="ref" title="Уникален номер на записа. Постоянен, не се променя.">№ {{ row.ref_no }}</span>
+      <span class="pill {{ w_ph }}">{{ row.status }}</span>
+      {% if info and info.days_in_status is not none %}
+        <span class="{{ 'late late-' ~ info.delay if info.delay else 'days' }}">{{ info.days_in_status }} {{ info.days_in_status|days_bg }}</span>
+      {% endif %}
+    </p>
+    {% endif %}
+  </div>
+  {% if row %}<div class="actions">
+    <a class="btn" href="{{ url_for('worker_profile', cid=row.id) }}" data-help="worker-profile" title="Отваря трудовия профил: лични данни, файлове, предишна работа и разпределенията в България">Трудов профил</a>
+    <a class="btn primary" href="{{ url_for('case_edit', candidate_id=row.id) }}" data-help="new-case" title="Отваря нов случай за този работник: работникът, работодателят и длъжността са от профила, видът случай – според типа виза. След запис работникът минава в статус „Нов“">+ Нов случай за работника</a>
+  </div>{% endif %}
 </div>
 <p class="intro">{{ 'Промените тук влизат във всички документи, генерирани след записа. Вече генерираните документи не се променят.' if row else 'Попълнете данните и натиснете „Запиши работника“ най-долу. Профилът се записва, когато са попълнени всички полета със звездичка и е избран работодател.' }}</p>
 {{ error_box(errors) }}
@@ -47,6 +64,7 @@
     {% endfor %}
   </ol>
 </section>
+<div class="prof">
 <nav class="secnav" aria-label="Раздели в картата на работника">
   <a href="#cand-form" data-help="sec-data" title="Прескача към личните и паспортните данни, работодателя и длъжността" aria-current="location">Данни</a>
   <a href="#pipeline" data-help="sec-pipeline" title="Прескача към етапите, проверките и сроковете">Процес</a>
@@ -55,9 +73,10 @@
   <a href="#attachments" data-help="sec-attachments" title="Прескача към прикачените файлове на работника">Прикачени</a>
   <a href="#cases" data-help="sec-cases" title="Прескача към случаите на работника">Случаи</a>
 </nav>
+<div class="prof-main">
 {% endif %}
 
-<section class="panel mrz" id="mrz-panel">
+<section class="panel{{ ' psec' if row }} mrz" id="mrz-panel">
   <h2>Попълни от паспорта (по желание)</h2>
   <p class="help">Файловете се качват само най-долу на страницата. {% if row %}Качете паспорта в „Паспорт и свидетелство за съдимост“ (в „Прикачени документи“) и натиснете „попълни данните от този паспорт“ до файла.{% else %}Изберете паспорта в „Паспорт и свидетелство за съдимост“ над бутона „Запиши работника“ и натиснете „Разчети паспорта“; при запис файлът се прикачва към работника.{% endif %} Програмата чете двата реда с <code>&lt;&lt;&lt;</code> и попълва: име на латиница, номер на паспорт, пол, дата на раждане, валидност на паспорта, страна на произход, издаден от. Вече попълнени полета се сменят с прочетеното и светват в жълто. От PDF се чете само първата страница. <b>Нищо не се записва, докато не натиснете „Запиши работника“.</b> Датата на издаване, мястото на раждане и имената на кирилица въведете ръчно.</p>
   <div class="mrz-row">
@@ -73,14 +92,14 @@
 
 <form method="post" enctype="multipart/form-data" class="cand-form" id="cand-form" data-savebar-form>
   {% set req = fields|selectattr('required')|list %}
-  <section class="panel form-section">
+  <section class="panel form-section{{ ' psec' if row }}">
     <h2>Лични и паспортни данни</h2>
     <div class="grid-form grid-form-4">
       {% for f in req %}{{ field(f, values, errors, countries) }}{% endfor %}
     </div>
   </section>
 
-  <section class="panel form-section">
+  <section class="panel form-section{{ ' psec' if row }}">
     <h2>Работодател и длъжност</h2>
     <div class="grid-form grid-form-4">
       <div class="field {{ 'has-error' if errors.get('employer_id') }}">
@@ -131,7 +150,7 @@
     </div>
   </section>
 
-  <section class="panel form-section">
+  <section class="panel form-section{{ ' psec' if row }}">
     <h2>Виза, адреси и допълнителни данни</h2>
     <div class="grid-form grid-form-4">
       {% set extra_names = ('contact', 'birth_country_id', 'passport_issued_by', 'phone', 'marital_status', 'education', 'specialty', 'qualification') %}
@@ -166,7 +185,7 @@
 </form>
 
 {% if row %}
-<section class="panel" id="pipeline">
+<section class="panel psec" id="pipeline">
   <div class="head-row"><h2>Процес</h2>
     <form method="post" action="{{ url_for('worker_run', cid=row.id) }}" data-confirm="Да пусна ли процеса? Може да смени статуса няколко етапа напред, да запише текстове в длъжността и да генерира документи." data-confirm-ok="Пусни"><button class="btn primary" id="run-btn" data-help="run" {{ 'disabled' if not st.next }} title="Минава сам през етапите, докъдето стигат данните: сменя статуса (може няколко пъти), генерира документите и, ако AI е включен, пише липсващата обосновка и ДХ в длъжността. Спира, където липсват данни или трябва човек да потвърди.">▶ Пусни процеса</button></form></div>
   {% if run %}
@@ -218,7 +237,7 @@
   {% if dls %}<ul class="deadlines">{% for level, text, link in dls %}<li class="dl-{{ level or 'none' }}"><a href="{{ link }}" data-help="deadline" title="Отваря мястото, където се вижда и сменя датата">{{ text }}</a></li>{% endfor %}</ul>
   {% else %}<p class="help">Няма срокове в следващите {{ 14 }} {{ 14|days_bg }}.</p>{% endif %}
 </section>
-<section class="panel" id="schedule">
+<section class="panel psec" id="schedule">
   <div class="head-row"><h2>График</h2><a class="btn link" href="{{ url_for('schedule') }}" data-help="to-schedule" title="Отваря таблицата „Справки (График)“ с всички работници">Към графика</a></div>
   <p class="help">Същите полета като в „Справки (График)“; промяната се вижда и на двете места. Записват се с „Запиши графика“. Датите не сменят статуса.</p>
   <form method="post" action="{{ url_for('schedule_update', cid=row.id) }}" class="grid-form grid-form-4" id="sched-form" data-savebar-form>
@@ -264,7 +283,7 @@
     </tbody></table>{% endif %}
   </details>
 </section>
-<section class="panel" id="documents">
+<section class="panel psec" id="documents">
   <div class="head-row"><h2>Документи за Миграция</h2>
     <form method="post" action="{{ url_for('worker_generate', cid=row.id) }}">
       {% set n_gen = plan.templates|rejectattr('no_text')|list|length if plan.templates else 0 %}
@@ -335,7 +354,7 @@
   <button class="btn danger" data-help="delete" title="Изтрива работника, случаите му, генерираните документи и файловете. Само за супер юзър. Изтриването се записва в историята; четенето от Airtable няма да го върне.">Изтрий работника</button>
 </form>
 {% endif %}
-<section class="panel" id="cases">
+<section class="panel psec" id="cases">
   <h2>Случаи на работника</h2>
   {% if cases %}
   <table class="list"><thead><tr><th>Вид случай (отваря случая)</th><th>Работодател</th><th>Създаден</th><th>Действие</th></tr></thead><tbody>
@@ -344,6 +363,8 @@
   </tbody></table>
   {% else %}<p class="empty">Работникът още няма случай. Натиснете „+ Нов случай за работника“ горе.</p>{% endif %}
 </section>
+</div>
+</div>
 {% endif %}
 {% endblock %}
 
@@ -441,14 +462,28 @@
   document.getElementById('mrz-parse').addEventListener('click', () => {
     const fd = new FormData(); fd.append('mrz_text', document.getElementById('mrz-text').value); send(fd);
   });
-  // Active highlight for sticky .secnav jump links
+  // Active highlight for sticky .secnav jump links (click + scroll spy)
   const secLinks = document.querySelectorAll('.secnav a[href^="#"]');
-  secLinks.forEach(function (a) {
-    a.addEventListener('click', function () {
-      secLinks.forEach(function (x) { x.removeAttribute('aria-current'); });
-      a.setAttribute('aria-current', 'location');
+  function setActiveSec(id) {
+    secLinks.forEach(function (x) {
+      if (x.getAttribute('href') === '#' + id) x.setAttribute('aria-current', 'location');
+      else x.removeAttribute('aria-current');
     });
+  }
+  secLinks.forEach(function (a) {
+    a.addEventListener('click', function () { setActiveSec(a.getAttribute('href').slice(1)); });
   });
+  if ('IntersectionObserver' in window && secLinks.length) {
+    const io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        if (en.isIntersecting) setActiveSec(en.target.id);
+      });
+    }, { rootMargin: '-28% 0px -62% 0px' });
+    secLinks.forEach(function (a) {
+      const target = document.getElementById(a.getAttribute('href').slice(1));
+      if (target) io.observe(target);
+    });
+  }
 })();
 </script>
 <script src="{{ url_for('static', filename='datepick.js') }}"></script>
