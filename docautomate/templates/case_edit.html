@@ -9,7 +9,7 @@
 {% elif row %}<p class="intro">Промените влизат в документите при следващото генериране. Вече генерираните документи не се променят. Внимание: „Генерирай документи“ в профила на работника сменя работодателя и длъжността тук с тези от профила.</p>
 {% else %}<p class="intro">Изберете работник, работодател и вид случай (задължителни), попълнете условията и натиснете „Запиши случая“. Документите се генерират от страницата на случая или от профила на работника.</p>{% endif %}
 {{ error_box(errors) }}
-<form method="post" class="grid-form" id="case-form">
+<form method="post" class="grid-form" id="case-form" data-savebar-form>
   <fieldset class="wide">
     <legend>Кой, при кого, какъв случай</legend>
     <div class="grid-form inner">
@@ -83,7 +83,13 @@
       {% for f in fields %}{{ field(f, values, errors) }}{% endfor %}
     </div>
   </fieldset>
-  <div class="form-actions"><button class="btn primary" data-help="save" title="Записва случая и отваря страницата му, откъдето се генерират документите">Запиши случая</button></div>
+  <div class="savebar wide">
+    <span class="savebar-msg" role="status" aria-live="polite">Записано</span>
+    <div class="savebar-acts">
+      <button type="button" class="btn savebar-revert" data-help="revert" title="Връща първоначалните стойности във формуляра" disabled>Откажи промените</button>
+      <button class="btn primary" data-help="save" title="Записва случая и отваря страницата му, откъдето се генерират документите">Запиши случая</button>
+    </div>
+  </div>
 </form>
 {% if row and current_user.is_super %}
 <form method="post" action="{{ url_for('case_delete', case_id=row.id) }}" class="danger-zone" data-confirm="Да изтрия ли случая завинаги? Работникът и работодателят остават." data-confirm-ok="Изтрий">
@@ -115,6 +121,7 @@
         const el = document.getElementById('f-' + k);
         if (el && auto[k] !== null && String(el.value) === String(auto[k])) { el.value = terms[k]; auto[k] = terms[k]; }
       });
+      if (window.daForm) window.daForm.sync(document.getElementById('case-form'));
     });
   }
   // quick search in the candidate list
@@ -129,4 +136,5 @@
   });
 })();
 </script>
+<script src="{{ url_for('static', filename='form.js') }}"></script>
 {% endblock %}

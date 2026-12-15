@@ -1237,3 +1237,40 @@ details.kpi[data-sheet-details] > summary { cursor: pointer; }
   .savebar { padding: 10px 12px; }
 }
 @media print { .secnav, .savebar { display: none !important; } }
+
+/* ---------------------------------------------------------------- Случай + редакция (Компас stage 8) &
+   Light-only CSS unification (Компас stage 9; zero dark-mode rules, brand-sm.css preserved) */
+.case-route-summary {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px;
+}
+.case-route-item {
+  display: flex; flex-direction: column; gap: 2px; min-width: 140px;
+}
+.case-route-k {
+  font-size: var(--t-xs); font-weight: 600; letter-spacing: .02em; text-transform: uppercase;
+  color: var(--muted);
+}
+.case-route-v {
+  font-size: var(--t-md); font-weight: 650; color: var(--ink);
+}
+
+.case-cols {
+  display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr);
+  gap: 16px; align-items: start; margin: 16px 0;
+}
+.case-col-docs, .case-col-history { min-width: 0; margin: 0; }
+.case-col-history > h2 { margin-top: 0; }
+.case-col-history .gen { margin: 12px 0; }
+.case-col-history .gen:last-child { margin-bottom: 0; }
+
+#case-form .savebar.wide { grid-column: 1 / -1; }
+
+/* Stage 9: light-only shared surface/table/button polish */
+.panel { background: var(--surface); border-color: var(--line); border-radius: var(--r-panel); }
+table.list th { background: var(--surface-2); color: var(--ink-2); border-bottom-color: var(--line); }
+table.list td { border-bottom-color: var(--line-soft); }
+.btn { transition: background-color var(--d-fast) var(--ease-out), border-color var(--d-fast) var(--ease-out), color var(--d-fast) var(--ease-out); }
+
+@media (max-width: 960px) {
+  .case-cols { grid-template-columns: 1fr; }
+}

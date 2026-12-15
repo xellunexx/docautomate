@@ -10,6 +10,47 @@
   </div>
 </div>
 <p class="intro">Проверете празните полета и натиснете „Генерирай документи“. Всеки път се прави нов комплект (Word и PDF); старите остават в историята.</p>
+{% set n_gen = tpls|rejectattr('no_text')|list|length %}
+<section class="route-band" aria-label="{{ 'Етапи на случая' if sm else 'Обобщение на случая' }}">
+  {% if sm %}
+  {% set st = sm.step %}
+  <ol class="route-full">
+    {% set rns = namespace(done=true) %}
+    {% for s in st.path %}
+      {% if s in ('Пристигнал', 'Регистрация в Миграция', 'Подаден за ЛК', 'Получена ЛК', 'Работи') %}{% set ph = 'ph-live' %}
+      {% elif s in ('Интервю за виза', 'Подаден за виза', 'Получена виза', 'Купен билет') %}{% set ph = 'ph-visa' %}
+      {% elif s in ('Подаден АЗ', 'Подаден Миграция', 'Получено разрешение', 'Подаден за апостил') %}{% set ph = 'ph-mig' %}
+      {% else %}{% set ph = 'ph-prep' %}{% endif %}
+      {% if s == st.current %}
+        {% set rns.done = false %}
+        <li class="rs {{ ph }} cur is-cur" aria-current="step">
+          <span class="rs-dot" aria-hidden="true"></span>
+          <span class="rs-lbl">{{ s }}</span>
+          <span class="rs-when">текущ етап</span>
+        </li>
+      {% elif rns.done and st.current in st.path %}
+        <li class="rs {{ ph }} done is-done">
+          <span class="rs-dot" aria-hidden="true">✓</span>
+          <span class="rs-lbl">{{ s }}</span>
+          <span class="rs-when">преминат</span>
+        </li>
+      {% else %}
+        <li class="rs {{ ph }}{{ ' next is-next' if s == st.next }}">
+          <span class="rs-dot" aria-hidden="true"></span>
+          <span class="rs-lbl">{{ s }}</span>
+          <span class="rs-when">{{ 'следващ' if s == st.next else '' }}</span>
+        </li>
+      {% endif %}
+    {% endfor %}
+  </ol>
+  {% else %}
+  <div class="case-route-summary">
+    <div class="case-route-item"><span class="case-route-k">Вид случай</span><span class="case-route-v">{{ c.ctype }}</span></div>
+    <div class="case-route-item"><span class="case-route-k">Готови бланки</span><span class="case-route-v">{{ n_gen }} от {{ tpls|length }}</span></div>
+    <div class="case-route-item"><span class="case-route-k">Последен комплект</span><span class="case-route-v">{% if gens %}{{ gens[0].created_at[:16]|bgdate }} {{ gens[0].created_at[11:16] }} ({{ gens|length }}){% else %}няма генериран{% endif %}</span></div>
+  </div>
+  {% endif %}
+</section>
 <dl class="facts">
   <div><dt>Вид случай</dt><dd>{{ c.ctype }}</dd></div>
   <div><dt>Работодател</dt><dd><a href="{{ url_for('employer', eid=c.employer_id) }}" data-help="employer" title="Отваря работодателя за преглед и редакция">{{ c.employer }}</a></dd></div>
@@ -99,8 +140,8 @@
 </section>
 {% endif %}
 
-<section class="panel">
-  {% set n_gen = tpls|rejectattr('no_text')|list|length %}
+<div class="case-cols">
+<section class="panel case-col-docs">
   <div class="head-row"><h2>Документи за генериране ({{ n_gen }})</h2>
     <form method="post" action="{{ url_for('case_generate', case_id=c.id) }}">
       <button class="btn primary" data-help="generate" {{ 'disabled' if not n_gen }} title="Попълва бланките на този вид случай с данните на случая и прави Word и PDF. Бланка без текст на длъжността не се генерира. Новият комплект се появява най-горе в „История на генерираните документи“ (по-долу на страницата).">Генерирай документи ({{ n_gen }})</button>
@@ -128,6 +169,7 @@
   {% endif %}
 </section>
 
+<section class="panel case-col-history">
 <h2>История на генерираните документи</h2>
 <p class="help">Най-новият комплект е най-горе. PDF се отваря за преглед и печат; „Word“ сваля файл за ръчна корекция.</p>
 {% if gens %}
@@ -145,4 +187,6 @@
 </section>
 {% endfor %}
 {% else %}<p class="empty">Още не са генерирани документи. Натиснете „Генерирай документи“ горе. Всеки комплект се пази тук с дата и час; старите не се изтриват.</p>{% endif %}
+</section>
+</div>
 {% endblock %}
