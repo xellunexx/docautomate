@@ -106,6 +106,41 @@ def test_zip_ingest_handles_name_aliases_duplicates_and_idempotency(tmp_path):
     c.close()
 
 
+def test_zip_ingest_resolves_bishwakarma_alias_and_inner_label_disambiguation(tmp_path):
+    db_path = tmp_path / "sm2.db"
+    files_dir = tmp_path / "lease2"
+    zdir = tmp_path / "zips2"
+    zdir.mkdir()
+    conn = dbm.connect(db_path)
+    dbm.init_db(conn)
+    lease_db.init(conn)
+    c_shyam = conn.execute("INSERT INTO candidate (name_lat, status) VALUES ('Bishwokarma Shyam', 'Подаден Миграция')").lastrowid
+    conn.execute("INSERT INTO candidate (name_lat, status) VALUES ('Magar Pawan', 'Подаден Миграция')")
+    c_pawan_rana = conn.execute("INSERT INTO candidate (name_lat, status) VALUES ('Rana Magar Pawan', 'Изпратен легализация')").lastrowid
+    conn.commit()
+    conn.close()
+
+    with zipfile.ZipFile(zdir / "Shyam bishwakarma -20261214T165037Z-1-001.zip", "w") as zf:
+        zf.writestr("Shyam bishwakarma /VIDEO-2026-12-11-12-50-49.mp4", FAKE_MP4)
+        zf.writestr("Shyam bishwakarma /SHYAM BISHWOKARMA SIGNED INVITATION.pdf", FAKE_PDF)
+    with zipfile.ZipFile(zdir / "Pawan-20261214T165057Z-1-001.zip", "w") as zf:
+        zf.writestr("Pawan/VIDEO-2026-12-11-13-03-44.mp4", FAKE_MP4)
+        zf.writestr("Pawan/PAWAN RANA MAGAR SIGNED INVITATION.pdf", FAKE_PDF)
+
+    res = lease_video.ingest_zip_folder(db_path, files_dir, zdir, dry_run=False)
+    assert res["matched_workers"] == 2
+    assert res["videos_stored"] == 2
+    assert res["invitations_stored"] == 2
+    assert res["errors"] == []
+
+    c = dbm.connect(db_path)
+    rs = c.execute("SELECT video_file, invitation_file FROM a3_worker WHERE candidate_id=?", (c_shyam,)).fetchone()
+    rp = c.execute("SELECT video_file, invitation_file FROM a3_worker WHERE candidate_id=?", (c_pawan_rana,)).fetchone()
+    assert rs["video_file"].endswith(".mp4") and rs["invitation_file"].endswith(".pdf")
+    assert rp["video_file"].endswith(".mp4") and rp["invitation_file"].endswith(".pdf")
+    c.close()
+
+
 def test_subtitles_ingest_serving_and_consent_revocation(lapp, staff, tmp_path):  # noqa: F811
     ns = seed(lapp)
     # Reject invalid WebVTT bytes
@@ -150,6 +185,26 @@ def test_subtitles_ingest_serving_and_consent_revocation(lapp, staff, tmp_path):
 
     w_html = a.get(f"/naem/rabotnik/{ns.ramesh}").get_data(as_text=True)
     assert f'<track kind="subtitles" srclang="bg" label="Български" src="/naem/rabotnik/{ns.ramesh}/subtitles" default>' in w_html
+
+    # Staff/admin routes also serve WebVTT and embed <track> on profile & watch pages
+    admin_sub = staff.get(f"/leasing/workers/{ns.ramesh}/subtitles")
+    assert admin_sub.status_code == 200
+    assert "text/vtt" in admin_sub.headers.get("Content-Type", "")
+    assert "Здравейте, казвам се Рамеш." in admin_sub.get_data(as_text=True)
+
+    admin_prof = staff.get(f"/leasing/workers/{ns.ramesh}").get_data(as_text=True)
+    assert f'<track kind="subtitles" srclang="bg" label="Български" src="/leasing/workers/{ns.ramesh}/subtitles" default>' in admin_prof
+
+    watch_resp = staff.get(f"/leasing/workers/{ns.ramesh}/watch")
+    assert watch_resp.status_code == 200
+    watch_html = watch_resp.get_data(as_text=True)
+    assert f'/leasing/workers/{ns.ramesh}/video?raw=1' in watch_html
+    assert f'<track kind="subtitles" srclang="bg" label="Български" src="/leasing/workers/{ns.ramesh}/subtitles" default>' in watch_html
+
+    doc_redir = staff.get(f"/leasing/workers/{ns.ramesh}/video", headers={"Sec-Fetch-Dest": "document"})
+    assert doc_redir.status_code == 302
+    assert doc_redir.headers["Location"].endswith(f"/leasing/workers/{ns.ramesh}/watch")
+    assert staff.get(f"/leasing/workers/{ns.ramesh}/video").status_code == 200
 
     home_html = a.get("/naem/?view=a").get_data(as_text=True)
     assert f'data-rw-video-subs="/naem/rabotnik/{ns.ramesh}/subtitles"' in home_html

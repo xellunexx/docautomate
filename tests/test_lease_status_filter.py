@@ -31,3 +31,29 @@ def test_leasing_shows_all_statuses_except_nov_and_otkaz(lapp, staff):  # noqa: 
     assert a.get(f"/naem/rabotnik/{c_nov}").status_code == 404
     assert a.get(f"/naem/rabotnik/{c_otkaz}").status_code == 404
     assert a.get(f"/naem/rabotnik/{c_mig}").status_code == 200
+
+
+def test_stale_sm_nov_case_does_not_hide_progressed_worker(lapp, staff):  # noqa: F811
+    ns = seed(lapp)
+    conn = db(lapp)
+    ct = conn.execute("SELECT id FROM case_type WHERE pipeline_family='sm' ORDER BY id LIMIT 1").fetchone()[0]
+    w = "INSERT INTO candidate (name_lat, name_cyr, gender, status, employer_id) VALUES (?,?,?,?,?)"
+    c_prog = conn.execute(w, ("StaleCase Progressed", "Стар Случай", "M", "Подаден Миграция", ns.eor)).lastrowid
+    case_prog = conn.execute('INSERT INTO "case" (candidate_id, employer_id, case_type_id) VALUES (?,?,?)',
+                             (c_prog, ns.eor, ct)).lastrowid
+    conn.execute("INSERT INTO a1_case_progress (case_id, status) VALUES (?, 'Нов')", (case_prog,))
+
+    c_rej = conn.execute(w, ("StaleCase Rejected", "Отказан Случай", "M", "Подаден Миграция", ns.eor)).lastrowid
+    case_rej = conn.execute('INSERT INTO "case" (candidate_id, employer_id, case_type_id) VALUES (?,?,?)',
+                            (c_rej, ns.eor, ct)).lastrowid
+    conn.execute("INSERT INTO a1_case_progress (case_id, status) VALUES (?, 'Отказ')", (case_rej,))
+    conn.commit()
+    conn.close()
+
+    office_html = staff.get("/leasing/workers").get_data(as_text=True)
+    assert "StaleCase Progressed" in office_html
+    assert "StaleCase Rejected" not in office_html
+
+    a = portal(lapp, ns.ta)
+    assert a.get(f"/naem/rabotnik/{c_prog}").status_code == 200
+    assert a.get(f"/naem/rabotnik/{c_rej}").status_code == 404

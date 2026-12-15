@@ -663,6 +663,7 @@ def worker(cid):
             stored["cv_file"] = ""
         if f.get("drop_video"):
             stored["video_file"] = ""
+            stored["video_subtitles_file"] = ""
         if f.get("drop_invitation"):
             stored["invitation_file"] = ""
         revoke_chk = bool(f.get("revoke_media_consent"))
@@ -678,7 +679,7 @@ def worker(cid):
                        " WHERE candidate_id=?", [*new.values(), cid])
             label = f"№ {st.w.ref_no or cid} {st.w.name_lat or st.w.name_cyr}"
             _changes(db, "a3_worker", cid, label, p, new)
-            for key in ("photo_file", "cv_file", "video_file", "invitation_file"):
+            for key in ("photo_file", "cv_file", "video_file", "video_subtitles_file", "invitation_file"):
                 if key in stored and p.get(key) and p.get(key) != stored[key]:
                     lease_video.delete_stored(files_dir(), p[key])
             db.commit()
@@ -695,7 +696,8 @@ def worker(cid):
     return render_template("lease_worker.html", st=st, p=p, errors=errors, fields=PROFILE_FIELDS,
                            reservations=reservations, assignments=assignments, card=card, today=today,
                            shown_status=lease_reserve.shown_status, res_labels=lease_db.RESERVATION_STATUSES,
-                           duration_label=lease_reserve.duration_label)
+                           duration_label=lease_reserve.duration_label,
+                           video_type=lease_video.video_mime(p.get("video_file") or ""))
 
 
 def _store_photo(cid: int, upload) -> str:
@@ -727,11 +729,37 @@ def _store_pdf(cid: int, upload) -> str:
     return name
 
 
+@bp.get("/workers/<int:cid>/watch")
+def worker_watch(cid):
+    db = get_db()
+    st = lease_workers.state(db, cid, date.today())
+    if st is None or not (st.profile.get("video_file") or "").strip():
+        abort(404)
+    p = st.profile
+    subs = (url_for(".worker_file", cid=cid, kind="subtitles")
+            if (p.get("video_subtitles_file") or "").strip() else "")
+    return render_template(
+        "lease_worker_watch.html",
+        st=st,
+        video_src=url_for(".worker_file", cid=cid, kind="video", raw=1),
+        video_type=lease_video.video_mime(p["video_file"]),
+        subtitles_src=subs,
+    )
+
+
 @bp.get("/workers/<int:cid>/<kind>")
 def worker_file(cid, kind):
-    column = {"photo": "photo_file", "cv": "cv_file", "video": "video_file", "invitation": "invitation_file"}.get(kind)
+    column = {
+        "photo": "photo_file",
+        "cv": "cv_file",
+        "video": "video_file",
+        "subtitles": "video_subtitles_file",
+        "invitation": "invitation_file",
+    }.get(kind)
     if column is None:
         abort(404)
+    if kind == "video" and request.args.get("raw") != "1" and request.headers.get("Sec-Fetch-Dest") == "document":
+        return redirect(url_for(".worker_watch", cid=cid))
     row = get_db().execute(f"SELECT {column} FROM a3_worker WHERE candidate_id=?", (cid,)).fetchone()
     if not row or not row[0]:
         abort(404)
@@ -741,7 +769,10 @@ def worker_file(cid, kind):
     if resolved is None:
         abort(404)
     rel_posix = resolved.relative_to(root.resolve()).as_posix()
-    resp = send_from_directory(root, rel_posix, as_attachment=(kind == "cv"), conditional=(kind == "video"), max_age=0)
+    kwargs = {"as_attachment": (kind == "cv"), "conditional": (kind == "video"), "max_age": 0}
+    if kind == "subtitles":
+        kwargs["mimetype"] = "text/vtt; charset=utf-8"
+    resp = send_from_directory(root, rel_posix, **kwargs)
     resp.headers["X-Content-Type-Options"] = "nosniff"
     return resp
 

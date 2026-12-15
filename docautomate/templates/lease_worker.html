@@ -23,7 +23,9 @@
       <input id="p-cv" type="file" name="cv" accept="application/pdf" data-help="p:cv" title="Автобиография във формат PDF, която работодателят може да изтегли">
       <p class="help">Без паспортни данни, адрес и телефон.</p></div>
     <div class="field"><label for="p-video-file">Локално видео представяне (MP4/WebM)</label>
-      {% if p.video_file %}<a href="{{ url_for('lease_admin.worker_file', cid=st.w.id, kind='video') }}" target="_blank">прегледай видеото</a>
+      {% if p.video_file %}
+        <video class="lease-admin-video" controls preload="metadata" playsinline style="display:block;max-width:100%;max-height:360px;margin:8px 0;border-radius:8px;background:#000"><source src="{{ url_for('lease_admin.worker_file', cid=st.w.id, kind='video', raw=1) }}" type="{{ video_type }}">{% if p.video_subtitles_file %}<track kind="subtitles" srclang="bg" label="Български" src="{{ url_for('lease_admin.worker_file', cid=st.w.id, kind='subtitles') }}" default>{% endif %}Браузърът не може да пусне видеото.</video>
+        <p class="small"><a href="{{ url_for('lease_admin.worker_watch', cid=st.w.id) }}" target="_blank">прегледай видеото</a>{% if p.video_subtitles_file %} · <span class="tag ok">БГ субтитри</span>{% endif %}</p>
         <label class="check"><input type="checkbox" name="drop_video" value="1" data-help="p:drop_video" title="Маха локалното видео представяне от портала"> махни видеото</label>{% endif %}
       <input id="p-video-file" type="file" name="video_file" accept="video/mp4,video/webm,video/quicktime" data-help="p:video_file" title="Качва локален видео файл (MP4/WebM), който се пуска директно в карусела и профила">
       <p class="help">Директен видео файл (до 100 MB); има предимство пред външен адрес.</p></div>
@@ -55,4 +57,15 @@
   {% for a in assignments %}<tr><td>{{ a.start_date|bgdate }} – {{ a.end_date|bgdate or 'без край' }}{% if a.terminated_on %} (прекратено {{ a.terminated_on|bgdate }}){% endif %}</td><td>{{ a.client or '—' }}</td><td>{{ a.site or '—' }}</td></tr>{% endfor %}
   </tbody></table>{% else %}<p class="muted">Няма.</p>{% endif %}
 </section>
+{% endblock %}
+{% block scripts %}
+<script>
+document.querySelectorAll('video.lease-admin-video').forEach(function (v) {
+  function enableBg() {
+    if (v.textTracks && v.textTracks.length) v.textTracks[0].mode = 'showing';
+  }
+  enableBg();
+  v.addEventListener('loadedmetadata', enableBg, { once: true });
+});
+</script>
 {% endblock %}

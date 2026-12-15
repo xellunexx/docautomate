@@ -38,6 +38,7 @@ _TOKEN_ALIASES = {
     "bharath": "bharat",
     "bhushal": "bhusal",
     "bishma": "bhishma",
+    "bishwakarma": "bishwokarma",
     "bsnet": "basnet",
     "chaudry": "chaudhary",
     "chaudhari": "chaudhary",
@@ -221,6 +222,8 @@ def match_candidate(zip_name: str, candidates: list[dict]) -> tuple[int | None, 
                 best_score = score
     if not scored:
         return None, "no-match"
+    if len(z_set) == 1 and len(scored) > 1:
+        return None, f"ambiguous-single-token({len(scored)})"
     top = [c for sc, c in scored if sc >= best_score - 0.01]
     if len(top) == 1:
         return int(top[0]["id"]), f"matched(score={best_score:.2f})"
@@ -251,6 +254,7 @@ def inspect_worker_zips(zip_dir: Path) -> list[dict]:
             "key": key,
             "display_name": worker_raw,
             "zips": [],
+            "inner_labels": [],
             "videos": [],
             "invitations": [],
         })
@@ -261,6 +265,10 @@ def inspect_worker_zips(zip_dir: Path) -> list[dict]:
                     if info.is_dir():
                         continue
                     ext = Path(info.filename).suffix.lower()
+                    if ext == ".pdf":
+                        stem = Path(info.filename).stem
+                        if stem and stem not in grp["inner_labels"]:
+                            grp["inner_labels"].append(stem)
                     if ext in VIDEO_EXTS:
                         data = zf.read(info.filename)
                         grp["videos"].append((zp.name, info.filename, data, _sha256(data)))
@@ -296,6 +304,15 @@ def ingest_zip_folder(db_path: Path, files_dir: Path, zip_dir: Path, *, dry_run:
 
     for g in groups:
         cid, reason = match_candidate(g["display_name"], candidates)
+        if cid is None and g.get("inner_labels"):
+            inner_hits = {}
+            for lbl in g["inner_labels"]:
+                icid, ireason = match_candidate(lbl, candidates)
+                if icid is not None:
+                    inner_hits[icid] = ireason
+            if len(inner_hits) == 1:
+                cid, ireason = next(iter(inner_hits.items()))
+                reason = f"inner-{ireason}"
         if cid is None:
             report["unmatched_workers"].append({"name": g["display_name"], "zips": g["zips"], "reason": reason,
                                                 "has_video": bool(g["videos"]), "has_invitation": bool(g["invitations"])})

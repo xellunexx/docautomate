@@ -54,12 +54,24 @@ def is_excluded_stage(stage: str | None) -> bool:
     return (stage or "").strip().casefold() in EXCLUDED_STAGES
 
 
+def _pick_stage(sm_status: str | None, cand_status: str | None) -> str:
+    """Prefer the Staff Management case stage, unless it is still at untouched default 'Нов' while
+    the worker's base status has progressed (or is rejected)."""
+    sm = (sm_status or "").strip()
+    cs = (cand_status or "").strip()
+    if not sm:
+        return cs
+    if sm.casefold() == "нов" and cs and cs.casefold() != "нов":
+        return cs
+    return sm
+
+
 def _worker(r) -> Worker:
     return Worker(
         id=r["id"], ref_no=r["ref_no"], name_lat=r["name_lat"] or "", name_cyr=r["name_cyr"] or "",
         gender=r["gender"] or "", birth_date=r["birth_date"], country=r["country"] or "",
         base_position=r["base_position"] or "", base_employer_id=r["employer_id"],
-        stage=r["sm_status"] or r["status"] or "",
+        stage=_pick_stage(r["sm_status"], r["status"]),
         arrival_date=r["sm_arrival"] or r["arrival_date"],
         residence_until=r["sm_residence"] or r["residence_until"])
 
