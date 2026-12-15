@@ -374,3 +374,43 @@ def test_preview_test_send_campaign_dedup_retry_and_templates(monkeypatch, tmp_p
     tid = conn.execute("SELECT id FROM comm_template WHERE name='Тестов шаблон'").fetchone()["id"]
     conn.close()
     assert c.post(f"/communications/templates/{tid}/delete").status_code == 302
+
+
+def test_communications_suggest_dropdown_and_cyrillic_search(monkeypatch, tmp_path):
+    sm_app, c = _sm_client(monkeypatch, tmp_path)
+    _seed_data(sm_app, leasing=True)
+
+    # Autocomplete container is wired in the rendered page
+    page_html = c.get("/communications").get_data(as_text=True)
+    assert 'id="comm-ac-menu"' in page_html
+    assert 'data-suggest-url="/communications/suggest"' in page_html
+
+    # Lowercase Cyrillic query matches both Cyrillic name and Cyrillic->Latin transliterated query
+    s1 = c.get("/communications/suggest?audience=workers&q=дипа")
+    assert s1.status_code == 200
+    d1 = s1.get_json()
+    assert d1["total"] == 1
+    assert d1["items"][0]["display_name"] == "Deepa Chaudhary"
+    assert d1["items"][0]["valid_email"] == "deepa@example.test"
+    assert d1["items"][0]["country_name"] == "Непал"
+    assert d1["items"][0]["status"] == "Интервю за виза"
+    assert d1["items"][0]["employer_name"] == "Алфа ООД"
+    assert d1["items"][0]["visa_type"] == "3 години"
+    assert d1["items"][0]["passport_no"] == "PA1839862"
+    assert d1["items"][0]["profile_url"].startswith("/candidates/")
+
+    # Cyrillic query matching Latin surname & filter form submit also work case-insensitively
+    s2 = c.get("/communications/suggest?audience=workers&q=чаудхари")
+    assert s2.get_json()["total"] == 1
+    f_html = c.get("/communications?audience=workers&q=дипа").get_data(as_text=True)
+    assert "Deepa Chaudhary" in f_html and "Aziz Karimov" not in f_html
+
+    # Employers audience suggest returns email, EIK, rep, counts
+    se = c.get("/communications/suggest?audience=employers&q=алфа")
+    assert se.status_code == 200
+    de = se.get_json()
+    assert de["total"] == 1
+    assert de["items"][0]["display_name"] == "Алфа ООД"
+    assert de["items"][0]["valid_email"] == "hr@alpha.test"
+    assert de["items"][0]["eik"] == "111222333"
+    assert de["items"][0]["worker_count"] == 2

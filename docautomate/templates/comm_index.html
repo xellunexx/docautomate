@@ -24,7 +24,14 @@
     <input type="hidden" name="audience" value="{{ audience }}">
     <div class="field">
       <label for="comm-q">Търсене</label>
-      <input id="comm-q" type="search" name="q" value="{{ wf.q if audience == 'workers' else ef.q }}" placeholder="Име, паспорт, имейл, номер…" data-help="comm-q" title="Търсене по име, паспорт, имейл, телефон или номер">
+      <div class="comm-ac" data-audience="{{ audience }}" data-suggest-url="{{ url_for('communications_suggest') }}">
+        <input id="comm-q" type="search" name="q" value="{{ wf.q if audience == 'workers' else ef.q }}"
+               placeholder="Име, паспорт, имейл, номер…" autocomplete="off" autocorrect="off"
+               autocapitalize="off" spellcheck="false" role="combobox" aria-autocomplete="list"
+               aria-expanded="false" aria-controls="comm-ac-menu" data-help="comm-q"
+               title="Търсене по име (кирилица или латиница), паспорт, имейл, телефон или номер">
+        <div id="comm-ac-menu" class="comm-ac-menu" role="listbox" hidden></div>
+      </div>
     </div>
     <div class="field">
       <label for="comm-email-state">Имейл адрес</label>
@@ -164,6 +171,8 @@
       </select>
     </div>
     {% endif %}
+
+    <div id="comm-picked-tray" class="comm-picked-tray wide" hidden></div>
 
     <div class="form-actions wide">
       <button class="btn primary" data-help="comm-apply" title="Прилага избраните филтри върху списъка по-долу">Приложи</button>
@@ -325,6 +334,8 @@
         Разреши повторно изпращане (игнорира защитата от дублиране за 24 часа)
       </label>
     </div>
+
+    <div id="comm-picked-tray" class="comm-picked-tray wide" hidden></div>
 
     <div class="form-actions wide">
       <button type="button" class="btn" id="comm-preview-btn" data-help="comm-preview-btn" title="Показва как ще изглежда писмото за първия избран получател">Преглед</button>

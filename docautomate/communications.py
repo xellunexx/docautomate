@@ -101,6 +101,31 @@ CREATE INDEX IF NOT EXISTS ix_comm_attachment_campaign ON comm_attachment(campai
 MAX_ATTACH_BYTES = 10 * 1024 * 1024
 _EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
 _URL_RE = re.compile(r"(https?://[^\s<>'\"]+)")
+_CYR_TO_LAT = str.maketrans({
+    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ж": "zh", "з": "z",
+    "и": "i", "й": "y", "к": "k", "л": "l", "м": "m", "н": "n", "о": "o", "п": "p",
+    "р": "r", "с": "s", "т": "t", "у": "u", "ф": "f", "х": "h", "ц": "ts", "ч": "ch",
+    "ш": "sh", "щ": "sht", "ъ": "a", "ь": "", "ю": "yu", "я": "ya",
+})
+
+
+def _cyr_to_lat(text: str) -> str:
+    return (text or "").casefold().translate(_CYR_TO_LAT)
+
+
+def _matches_query(q: str, fields: list) -> bool:
+    """Case-insensitive Unicode + Cyrillic->Latin token search across multiple row fields."""
+    tokens = [t.strip() for t in (q or "").split() if t.strip()]
+    if not tokens:
+        return True
+    hay_cf = " ".join(str(x or "") for x in fields).casefold()
+    hay_lat = _cyr_to_lat(hay_cf)
+    for tok in tokens:
+        t_cf = tok.casefold()
+        t_lat = _cyr_to_lat(t_cf)
+        if t_cf not in hay_cf and (not t_lat or t_lat not in hay_lat):
+            return False
+    return True
 
 STARTER_TEMPLATES = (
     (
@@ -354,15 +379,6 @@ def query_workers(conn: sqlite3.Connection, params, leasing: bool) -> tuple[list
     elif f["email_state"] == "missing":
         where.append("trim(coalesce(c.email,'')) = ''")
 
-    if f["q"]:
-        like = f"%{f['q']}%"
-        where.append(
-            "(c.name_cyr LIKE ? OR c.name_lat LIKE ? OR c.passport_no LIKE ? OR c.email LIKE ?"
-            " OR c.phone LIKE ? OR coalesce(e.name,'') LIKE ? OR coalesce(p.title,'') LIKE ?"
-            " OR CAST(coalesce(c.ref_no,'') AS TEXT) LIKE ?)"
-        )
-        args.extend([like] * 8)
-
     sm_joins = ""
     sm_cols = ", '' AS intake_status, '' AS sm_video_file, '' AS sm_cv_file, 0 AS sm_inactive, 0 AS active_assigned, 0 AS pending_res"
     if leasing:
@@ -431,6 +447,15 @@ def query_workers(conn: sqlite3.Connection, params, leasing: bool) -> tuple[list
         " ORDER BY coalesce(nullif(trim(c.name_lat),''), c.name_cyr) COLLATE NOCASE, c.id"
     )
     rows = [dict(r) for r in conn.execute(sql, args).fetchall()]
+    if f["q"]:
+        rows = [
+            r for r in rows
+            if _matches_query(f["q"], [
+                r.get("name_cyr"), r.get("name_lat"), r.get("passport_no"), r.get("email"),
+                r.get("phone"), r.get("employer_name"), r.get("position_title"),
+                r.get("country_name"), r.get("status"), r.get("visa_type"), r.get("ref_no"),
+            ])
+        ]
     for r in rows:
         r["valid_email"] = _valid_email(r.get("email"))
     return rows, f
@@ -463,14 +488,6 @@ def query_employers(conn: sqlite3.Connection, params, leasing: bool) -> tuple[li
     elif f["email_state"] == "missing":
         where.append("trim(coalesce(e.email,'')) = ''")
 
-    if f["q"]:
-        like = f"%{f['q']}%"
-        where.append(
-            "(e.name LIKE ? OR e.eik LIKE ? OR e.email LIKE ? OR e.rep_name LIKE ? OR e.phone LIKE ?"
-            " OR CAST(coalesce(e.ref_no,'') AS TEXT) LIKE ?)"
-        )
-        args.extend([like] * 6)
-
     extra_cols = ""
     if leasing:
         extra_cols = (
@@ -492,6 +509,14 @@ def query_employers(conn: sqlite3.Connection, params, leasing: bool) -> tuple[li
         " ORDER BY e.name COLLATE NOCASE, e.id"
     )
     rows = [dict(r) for r in conn.execute(sql, args).fetchall()]
+    if f["q"]:
+        rows = [
+            r for r in rows
+            if _matches_query(f["q"], [
+                r.get("name"), r.get("eik"), r.get("email"), r.get("rep_name"),
+                r.get("rep_name_en"), r.get("phone"), r.get("ref_no"),
+            ])
+        ]
     for r in rows:
         r["valid_email"] = _valid_email(r.get("email"))
     return rows, f
@@ -825,6 +850,64 @@ def register(app) -> None:
             mail_ok=mailer.sender_ready(d),
             leasing=leasing,
         )
+
+    @app.route("/communications/suggest")
+    def communications_suggest():
+        from werkzeug.datastructures import MultiDict
+
+        d = get_db()
+        leasing = _is_leasing()
+        audience = request.args.get("audience", "workers")
+        if audience not in ("workers", "employers"):
+            audience = "workers"
+        q = (request.args.get("q") or "").strip()
+        limit = request.args.get("limit", default=12, type=int) or 12
+        limit = max(1, min(limit, 25))
+        if not q:
+            return jsonify({"audience": audience, "total": 0, "items": []})
+
+        params = MultiDict({"q": q})
+        if audience == "employers":
+            rows, _ = query_employers(d, params, leasing)
+            items = [
+                {
+                    "id": r["id"],
+                    "ref_no": r.get("ref_no"),
+                    "display_name": r.get("name") or f"#{r['id']}",
+                    "eik": r.get("eik") or "",
+                    "rep_name": r.get("rep_name") or "",
+                    "email": r.get("email") or "",
+                    "valid_email": r.get("valid_email") or "",
+                    "phone": r.get("phone") or "",
+                    "worker_count": r.get("worker_count") or 0,
+                    "case_count": r.get("case_count") or 0,
+                    "profile_url": url_for("employer", eid=r["id"]),
+                }
+                for r in rows[:limit]
+            ]
+        else:
+            rows, _ = query_workers(d, params, leasing)
+            items = [
+                {
+                    "id": r["id"],
+                    "ref_no": r.get("ref_no"),
+                    "name_lat": r.get("name_lat") or "",
+                    "name_cyr": r.get("name_cyr") or "",
+                    "display_name": r.get("name_lat") or r.get("name_cyr") or f"#{r['id']}",
+                    "email": r.get("email") or "",
+                    "valid_email": r.get("valid_email") or "",
+                    "country_name": r.get("country_name") or "",
+                    "status": r.get("status") or "",
+                    "employer_name": r.get("employer_name") or "",
+                    "position_title": r.get("position_title") or "",
+                    "visa_type": r.get("visa_type") or "",
+                    "passport_no": r.get("passport_no") or "",
+                    "phone": r.get("phone") or "",
+                    "profile_url": url_for("candidate", cid=r["id"]),
+                }
+                for r in rows[:limit]
+            ]
+        return jsonify({"audience": audience, "total": len(rows), "items": items})
 
     @app.route("/communications/preview", methods=["POST"])
     def communications_preview():
