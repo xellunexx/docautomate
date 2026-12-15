@@ -6,11 +6,10 @@
 <title>{% block title %}{{ app_brand.name }}{% endblock %} · {{ app_brand.name }}</title>
 <script>
 (function () {
-  /* before the page paints: the light/dark choice and the folded menu kept in this browser (shell.js keeps them) */
+  /* before the page paints: the folded menu kept in this browser (shell.js keeps it) */
   var r = document.documentElement;
   r.classList.add('js');
   try {
-    if (localStorage.getItem('da-theme') === 'dark') r.setAttribute('data-theme', 'dark');
     if (localStorage.getItem('da-rail') === 'min') r.classList.add('rail-min');
   } catch (e) {}
 })();
@@ -105,8 +104,6 @@
   <div class="rail-foot">
     <button type="button" class="rail-btn js-only" id="rail-fold" data-help="nav-fold" aria-pressed="false"
             title="{{ layout_help['nav-fold'] }}">{{ icon('rail') }}<span class="nav-t">Сгъни менюто</span></button>
-    <button type="button" class="rail-btn js-only" id="theme-toggle" data-help="theme" aria-pressed="false"
-            title="{{ layout_help['theme'] }}">{{ icon('moon') }}<span class="nav-t">Тъмен вид</span></button>
   </div>
   <div class="who">
     <span title="Влезли сте като този потребител">{{ current_user.full_name or current_user.username }}{% if current_user.is_super %} · супер юзър{% endif %}</span>

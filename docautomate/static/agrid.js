@@ -490,9 +490,15 @@ window.agridSearch = (function () {
     let st = null;          // { td, kb }: the cell the select is over; kb = opened from the keyboard (visible)
     let filled = '';        // the options now in the select
     let selTd = null;       // the cell the select's options and value belong to (kept for a late 'change')
+    let curTd = null;       // the cell carrying the keyboard cursor (.is-cur)
     let queued = false;
 
     function isCell(el) { return !!(el && el.matches && el.matches('td[data-field]')); }
+    function setCur(td) {
+      if (curTd && curTd !== td) curTd.classList.remove('is-cur');
+      curTd = (td && isCell(td) && shown(td)) ? td : null;
+      if (curTd) curTd.classList.add('is-cur');
+    }
     function shown(td) {
       if (!td || !td.isConnected || td.style.display === 'none') return false;
       const tr = td.parentNode;
@@ -516,6 +522,7 @@ window.agridSearch = (function () {
     }
     function focusCell(td) {
       if (!shown(td)) return;
+      setCur(td);
       try { td.focus({ preventScroll: true }); } catch (_) { td.focus(); }
     }
     // the part of the grid's window that the sticky header and the frozen №/Име columns of the row do not cover
@@ -590,6 +597,7 @@ window.agridSearch = (function () {
       const td = it;
       it = null;
       td.classList.remove('ed-on');
+      if (win.daDatePick && win.daDatePick.isOpen()) win.daDatePick.close();
       const v = inp.value;
       inp.hidden = true;
       if (commit && v !== base) save(td, v);
@@ -605,6 +613,7 @@ window.agridSearch = (function () {
       if (it && it !== td) endInput(true);
       if (st && (st.kb || doc.activeElement === sel)) endSelect();
       reveal(td);
+      setCur(td);
       it = td;
       inp.value = td.dataset.value || '';
       base = inp.value;
@@ -615,6 +624,16 @@ window.agridSearch = (function () {
       td.classList.add('ed-on');
       if (doc.activeElement !== inp) inp.focus();
       try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (_) { /* not a text field */ }
+      if (td.dataset.kind === 'date' && win.daDatePick) {
+        win.daDatePick.open(inp, {
+          onPick: function (bgVal) {
+            if (it !== td) return;
+            inp.value = bgVal;
+            endInput(true);
+            focusCell(td);
+          }
+        });
+      }
     }
 
     // --- the select (Статус, Тип виза, Отговорник)
@@ -672,7 +691,13 @@ window.agridSearch = (function () {
       else if (e.key === 'Escape') { e.preventDefault(); endInput(false); focusCell(td); }
       else if (e.key === 'Tab') { e.preventDefault(); endInput(true); move(td, e.shiftKey ? -1 : 1); }
     });
-    inp.addEventListener('blur', function () { endInput(true); });          // clicking away saves
+    inp.addEventListener('input', function () {
+      if (it && it.dataset.kind === 'date' && win.daDatePick && win.daDatePick.isOpen()) win.daDatePick.sync();
+    });
+    inp.addEventListener('blur', function (e) {
+      if (win.daDatePick && win.daDatePick.isOpen() && e.relatedTarget && win.daDatePick.contains(e.relatedTarget)) return;
+      endInput(true);
+    });          // clicking away saves
 
     // the choice saves at once; a list closed with Enter or Tab may report it after the editor has closed
     function pick() {
@@ -735,10 +760,52 @@ window.agridSearch = (function () {
       }
     });
 
-    // a focused cell: Enter or F2 opens the editor, a typed character opens it with that character
+    // track cell cursor when focusing any editable cell
+    wrap.addEventListener('focusin', function (e) {
+      if (isCell(e.target)) setCur(e.target);
+    });
+
+    function visibleRows() {
+      return Array.prototype.filter.call(wrap.querySelectorAll('tr[data-id]'), function (tr) {
+        return !tr.hidden && !tr.classList.contains('search-miss') && !tr.classList.contains('filter-miss');
+      });
+    }
+    function stepCell(td, key) {
+      if (key === 'ArrowLeft' || key === 'ArrowRight') {
+        const cells = editableIn(td.parentNode);
+        const idx = cells.indexOf(td);
+        const next = cells[idx + (key === 'ArrowRight' ? 1 : -1)];
+        return next || null;
+      }
+      if (key === 'ArrowUp' || key === 'ArrowDown') {
+        const rows = visibleRows();
+        const rIdx = rows.indexOf(td.parentNode);
+        const nextRow = rows[rIdx + (key === 'ArrowDown' ? 1 : -1)];
+        if (!nextRow) return null;
+        const col = td.dataset.col;
+        const same = col ? nextRow.querySelector('td[data-field][data-col="' + col + '"]') : null;
+        if (same && shown(same)) return same;
+        const cells = editableIn(nextRow);
+        return cells.length ? cells[0] : null;
+      }
+      return null;
+    }
+
+    // a focused cell: arrows move cursor without opening editor; Enter/F2/printable key opens editor
     wrap.addEventListener('keydown', function (e) {
       const td = e.target;
       if (!isCell(td) || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        const next = stepCell(td, e.key);
+        if (next) { reveal(next); focusCell(next); }
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setCur(td);
+        return;
+      }
       let text;
       if (e.key === 'Enter' || e.key === 'F2') text = undefined;
       else if (e.key && e.key.length === 1) text = e.key;
@@ -750,7 +817,14 @@ window.agridSearch = (function () {
     // the editor follows its cell (scroll, resize, rows that move); a cell that is no longer shown closes it
     function reposition() {
       queued = false;
-      if (it) { if (shown(it)) place(inp, it); else dropInput(); }
+      if (it) {
+        if (shown(it)) {
+          place(inp, it);
+          if (it.dataset.kind === 'date' && win.daDatePick && win.daDatePick.isOpen()) win.daDatePick.place();
+        } else {
+          dropInput();
+        }
+      }
       if (st) { if (shown(st.td)) place(sel, st.td); else endSelect(); }
     }
     function later() {
@@ -777,8 +851,156 @@ window.agridSearch = (function () {
     };
   }
 
+  // --- Stage 6: row density switch (da-sched-density: comfortable | compact)
+  function attachDensity(wrap, btn, opts) {
+    if (!wrap || !btn) return null;
+    const doc = wrap.ownerDocument;
+    const win = doc.defaultView;
+    const key = (opts && opts.key) || 'da-sched-density';
+    const onToggle = opts && opts.onToggle;
+    function read() {
+      try { return win.localStorage.getItem(key) === 'compact' ? 'compact' : 'comfortable'; }
+      catch (_) { return 'comfortable'; }
+    }
+    function write(mode) {
+      try { win.localStorage.setItem(key, mode); } catch (_) {}
+    }
+    function applyMode(mode, persist) {
+      const compact = mode === 'compact';
+      const val = compact ? 'compact' : 'comfortable';
+      wrap.setAttribute('data-density', val);
+      if (doc.body) doc.body.setAttribute('data-density', val);
+      btn.setAttribute('aria-pressed', String(compact));
+      btn.textContent = compact ? 'Компактна' : 'Стандартна';
+      if (persist) write(val);
+      if (onToggle) onToggle(val);
+    }
+    applyMode(read(), false);
+    btn.addEventListener('click', function () {
+      const next = wrap.getAttribute('data-density') === 'compact' ? 'comfortable' : 'compact';
+      applyMode(next, true);
+    });
+    return { set: function (m) { applyMode(m, true); }, get: function () { return wrap.getAttribute('data-density') || 'comfortable'; } };
+  }
+
+  // --- Stage 6: active-filter chips strip (URL query filters + client-side #grid-search)
+  function renderChips(host, opts) {
+    if (!host) return [];
+    const doc = host.ownerDocument;
+    const win = doc.defaultView;
+    const searchInput = opts && opts.searchInput;
+    const onNavigate = (opts && opts.onNavigate) || function (url) { win.location.href = url; };
+    const url = new URL((opts && opts.href) || win.location.href, 'http://localhost');
+    const params = url.searchParams;
+    const chips = [];
+
+    const empLabels = (opts && opts.empLabels) || {};
+    const userLabels = (opts && opts.userLabels) || {};
+    const delayLabels = { red: 'само червени', orange: 'само оранжеви' };
+
+    params.getAll('employer').forEach(function (eid) {
+      if (!eid) return;
+      chips.push({ key: 'employer', val: eid, label: 'Работодател', text: empLabels[eid] || ('№' + eid) });
+    });
+    const visa = params.get('visa');
+    if (visa) chips.push({ key: 'visa', val: visa, label: 'Тип виза', text: visa });
+    const status = params.get('status');
+    if (status) chips.push({ key: 'status', val: status, label: 'Статус', text: status });
+    const delay = params.get('delay');
+    if (delay) chips.push({ key: 'delay', val: delay, label: 'Забавяне', text: delayLabels[delay] || delay });
+    const assigned = params.get('assigned');
+    if (assigned) {
+      chips.push({
+        key: 'assigned',
+        val: assigned,
+        label: 'Отговорник',
+        text: assigned === '-' ? 'Без отговорник' : (userLabels[assigned] || assigned)
+      });
+    }
+    const q = searchInput ? searchInput.value.trim() : '';
+    if (q) chips.push({ key: 'search', val: q, label: 'Търсене', text: q });
+
+    host.textContent = '';
+    if (!chips.length) {
+      host.hidden = true;
+      return chips;
+    }
+    host.hidden = false;
+
+    chips.forEach(function (ch) {
+      const btn = doc.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chip';
+      btn.dataset.filterKey = ch.key;
+      btn.dataset.filterVal = ch.val;
+      btn.dataset.help = 'chip';
+      btn.title = 'Премахва филтъра „' + ch.label + ': ' + ch.text + '“';
+      btn.setAttribute('aria-label', 'Премахни филтър ' + ch.label + ': ' + ch.text);
+
+      const kSpan = doc.createElement('span');
+      kSpan.className = 'chip-k';
+      kSpan.textContent = ch.label + ':';
+      const vSpan = doc.createElement('span');
+      vSpan.className = 'chip-v';
+      vSpan.textContent = ch.text;
+      const xSpan = doc.createElement('span');
+      xSpan.className = 'chip-x';
+      xSpan.setAttribute('aria-hidden', 'true');
+      xSpan.textContent = '×';
+
+      btn.appendChild(kSpan);
+      btn.appendChild(vSpan);
+      btn.appendChild(xSpan);
+
+      btn.addEventListener('click', function () {
+        if (ch.key === 'search') {
+          if (searchInput) {
+            searchInput.value = '';
+            searchInput.dispatchEvent(new win.Event('input', { bubbles: true }));
+          }
+          return;
+        }
+        const next = new URL(url.toString());
+        if (ch.key === 'employer') {
+          const rest = next.searchParams.getAll('employer').filter(function (v) { return v !== ch.val; });
+          next.searchParams.delete('employer');
+          rest.forEach(function (v) { next.searchParams.append('employer', v); });
+        } else {
+          next.searchParams.delete(ch.key);
+        }
+        onNavigate(next.pathname + next.search);
+      });
+      host.appendChild(btn);
+    });
+
+    if (chips.length > 1) {
+      const clr = doc.createElement('button');
+      clr.type = 'button';
+      clr.className = 'btn link chips-clear';
+      clr.dataset.help = 'chips-clear';
+      clr.title = 'Маха всички активни филтри и търсенето';
+      clr.textContent = 'Изчисти всички';
+      clr.addEventListener('click', function () {
+        if (searchInput && searchInput.value) {
+          searchInput.value = '';
+          searchInput.dispatchEvent(new win.Event('input', { bubbles: true }));
+        }
+        const hasUrlFilters = ['employer', 'visa', 'status', 'delay', 'assigned'].some(function (k) { return params.has(k); });
+        if (hasUrlFilters) {
+          const next = new URL(url.toString());
+          ['employer', 'visa', 'status', 'delay', 'assigned'].forEach(function (k) { next.searchParams.delete(k); });
+          onNavigate(next.pathname + next.search);
+        }
+      });
+      host.appendChild(clr);
+    }
+    return chips;
+  }
+
   return {
     attachEditor: attachEditor,
+    attachDensity: attachDensity,
+    renderChips: renderChips,
     setCellValue: setCellValue,
     cellValue: cellValue,
     cellText: cellText,

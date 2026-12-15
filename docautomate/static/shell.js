@@ -1,7 +1,7 @@
-/* Компас shell (MIGRATION stage 1): fold the menu to icons, light/dark switch, and the search palette (Ctrl K).
+/* Компас shell (MIGRATION stage 1): fold the menu to icons and the search palette (Ctrl K).
    Everything here is an extra: without this script the menu, the links and the search field (a GET to База
    Работници) all work as they are. Choices are kept in this browser only (localStorage):
-   da-rail = min|open, da-theme = dark|light, da-settings = open|closed.
+   da-rail = min|open, da-settings = open|closed.
    The palette lists the menu's own pages, three actions, and what the existing searches find
    (/candidates?q=, /employers?q=, /cases?q=): it fetches those pages and reads their rows. No new route. */
 (function () {
@@ -35,22 +35,6 @@
     });
   }
 
-  // ---------------------------------------------------------------- light / dark
-  var theme = doc.getElementById('theme-toggle');
-  function setTheme(dark, keep) {
-    if (dark) root.setAttribute('data-theme', 'dark'); else root.removeAttribute('data-theme');
-    if (theme) {
-      theme.setAttribute('aria-pressed', String(dark));
-      var t = theme.querySelector('.nav-t');
-      if (t) t.textContent = dark ? 'Светъл вид' : 'Тъмен вид';
-    }
-    if (keep) store.set('da-theme', dark ? 'dark' : 'light');
-  }
-  if (theme) {
-    setTheme(root.getAttribute('data-theme') === 'dark', false);
-    theme.addEventListener('click', function () { setTheme(root.getAttribute('data-theme') !== 'dark', true); });
-  }
-
   // ---------------------------------------------------------------- Настройки: open or closed, remembered
   var settings = doc.querySelector('details.nav-set');
   if (settings) {
@@ -60,7 +44,7 @@
 
   // ---------------------------------------------------------------- the search palette
   var form = doc.getElementById('top-search');
-  if (!form) { window.daShell = { setFold: setFold, setTheme: setTheme }; return; }
+  if (!form) { window.daShell = { setFold: setFold }; return; }
   var topInput = form.querySelector('input[name="q"]');
   var SOURCES = [
     { group: 'Работници', url: form.getAttribute('data-src-workers') },
@@ -206,6 +190,6 @@
       if (dlg && dlg.open) close(); else open('');
     }
   });
-  window.daShell = { open: open, close: close, query: query, rowsOf: rowsOf, setFold: setFold, setTheme: setTheme,
+  window.daShell = { open: open, close: close, query: query, rowsOf: rowsOf, setFold: setFold,
                      items: function () { return items; } };
 })();

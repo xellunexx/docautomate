@@ -1,9 +1,10 @@
 """Компас, stage 1: the shell (MIGRATION.md, stage 1).
 
 <html data-brand> names the program (Стаф Мениджмънт turns teal through the tokens), the menu is four groups with an
-icon on every link (Работа, Бази, Документи, Настройки – the last one folds), the fold and light/dark buttons and the
-search field are there with their help, and the search works as a plain GET to База Работници without the script.
-The script itself (fold, theme, Ctrl K palette) runs in tests/js/kompas_shell.mjs."""
+icon on every link (Работа, Бази, Документи, Настройки – the last one folds), the fold button and the
+search field are there with their help, light theme only (no #theme-toggle / da-theme), and the search works as a
+plain GET to База Работници without the script. The script itself (fold, Ctrl K palette) runs in
+tests/js/kompas_shell.mjs."""
 import os
 import re
 from pathlib import Path
@@ -75,16 +76,21 @@ def test_stafconsult_shows_its_leasing_link_in_the_work_group(tmp_path, monkeypa
         assert "nav-leasing" not in html
 
 
-def test_fold_theme_and_search_carry_help_and_a_hover_text(client):
+def test_fold_and_search_carry_help_and_light_only_shell(client):
     html = client.get("/").get_data(as_text=True)
     layout = {c["key"]: c for c in H.LAYOUT}
-    for key in ("nav-settings", "nav-fold", "theme", "top-search", "palette-input"):
+    assert "theme" not in layout
+    for key in ("nav-settings", "nav-fold", "top-search", "palette-input"):
         assert key in layout and layout[key]["text"].strip(), key
-    for key in ("nav-settings", "nav-fold", "theme", "top-search"):
+    for key in ("nav-settings", "nav-fold", "top-search"):
         m = re.search(r'<(?:button|summary|input)\b[^>]*data-help="%s"[^>]*>' % key, html)
         assert m and f'title="{layout[key]["text"]}"' in m.group(0), key
-    # the two buttons only show when the script runs; the shortcut label is written by the script
-    assert re.search(r'id="rail-fold"', html) and re.search(r'class="rail-btn js-only" id="theme-toggle"', html)
+    # light theme only: no theme-toggle button or da-theme script hook
+    assert 'id="theme-toggle"' not in html
+    assert "da-theme" not in html
+    assert 'data-theme="dark"' not in html
+    # the fold button only shows when the script runs; the shortcut label is written by the script
+    assert re.search(r'class="rail-btn js-only" id="rail-fold"', html)
     assert '<kbd class="search-k js-only" aria-hidden="true"></kbd>' in html
     assert "html:not(.js) .js-only { display: none !important; }" in (STATIC / "style.css").read_text(encoding="utf-8")
 
@@ -109,7 +115,7 @@ def test_one_header_and_the_mobile_drawer_still_hold(client):
 
 
 @needs_node
-def test_shell_script_folds_switches_theme_and_opens_the_palette(client, tmp_path):
+def test_shell_script_folds_and_opens_the_palette(client, tmp_path):
     page = tmp_path / "shell.html"
     page.write_text(client.get("/").get_data(as_text=True), encoding="utf-8")
     os.environ["KOMPAS_HTML"] = str(page)

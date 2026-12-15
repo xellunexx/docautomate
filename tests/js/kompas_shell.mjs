@@ -1,5 +1,5 @@
-// Компас shell (stage 1) on the real rendered page: the head script restores the kept choices, shell.js folds the
-// menu, switches light/dark, writes the shortcut label, and its palette (Ctrl K) lists pages, actions and what the
+// Компас shell (stage 1) on the real rendered page: the head script restores the folded rail, shell.js folds the
+// menu (light theme only), writes the shortcut label, and its palette (Ctrl K) lists pages, actions and what the
 // existing searches (/candidates?q=, /employers?q=, /cases?q=) return. Exit code 0 = all good.
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -9,7 +9,7 @@ const { JSDOM } = require('jsdom');
 const page = readFileSync(process.env.KOMPAS_HTML, 'utf8');
 const shell = readFileSync(process.env.KOMPAS_SHELL_JS, 'utf8');
 const inline = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
-const headScript = inline.find(s => s.includes('da-theme'));
+const headScript = inline.find(s => s.includes('da-rail'));
 
 const dom = new JSDOM(page.replace(/<script[\s\S]*?<\/script>/g, ''), { runScripts: 'outside-only', url: 'http://localhost/' });
 const w = dom.window, d = w.document, root = d.documentElement;
@@ -25,11 +25,12 @@ const asked = [];
 w.fetch = function (url) { asked.push(String(url)); return Promise.resolve({ ok: true, text: () => Promise.resolve(LIST) }); };
 
 check('head script is on the page', !!headScript);
+check('head script does not reference da-theme', !headScript.includes('da-theme'));
 w.localStorage.setItem('da-theme', 'dark');
 w.localStorage.setItem('da-rail', 'min');
 w.eval(headScript);
-check('head script marks js and restores dark + folded', root.classList.contains('js')
-  && root.getAttribute('data-theme') === 'dark' && root.classList.contains('rail-min'));
+check('head script marks js, restores folded, stays light-only', root.classList.contains('js')
+  && !root.hasAttribute('data-theme') && root.classList.contains('rail-min'));
 check('data-brand is on <html>', root.getAttribute('data-brand') === 'docautomate', root.getAttribute('data-brand'));
 
 w.eval(shell);
@@ -45,13 +46,8 @@ check('fold click opens the menu and keeps it', !root.classList.contains('rail-m
 fold.click();
 check('fold click again folds and keeps it', root.classList.contains('rail-min') && w.localStorage.getItem('da-rail') === 'min');
 
-const theme = d.getElementById('theme-toggle');
-check('theme button shows dark', theme.getAttribute('aria-pressed') === 'true' && theme.querySelector('.nav-t').textContent === 'Светъл вид');
-theme.click();
-check('theme click goes light and keeps it', !root.hasAttribute('data-theme') && w.localStorage.getItem('da-theme') === 'light'
-  && theme.querySelector('.nav-t').textContent === 'Тъмен вид');
-theme.click();
-check('theme click again goes dark', root.getAttribute('data-theme') === 'dark' && w.localStorage.getItem('da-theme') === 'dark');
+check('no theme-toggle button in light-only shell', !d.getElementById('theme-toggle'));
+check('daShell does not expose setTheme', typeof w.daShell.setTheme === 'undefined');
 
 // Ctrl K opens the palette: pages from the menu and the three actions, before anything is typed
 d.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'k', code: 'KeyK', ctrlKey: true, bubbles: true }));

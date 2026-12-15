@@ -1,8 +1,8 @@
 """Компас, stage 0: the design tokens sit at the top of static/style.css (MIGRATION.md, „Tokens“).
 
-One set carries both programs (data-brand) and both themes (data-theme); today's names stay as aliases for one
+One set carries both programs (data-brand) in light theme only; today's names stay as aliases for one
 release so the rules that use them keep working; type stays at 15 px; focus ring, reduced motion and the page
-cross-fade are there. Light is the default: dark only with data-theme="dark"."""
+cross-fade are there. Light theme only (dark theme is removed)."""
 import re
 from pathlib import Path
 
@@ -20,9 +20,6 @@ LIGHT = {
     "--rail-w": "236px", "--rail-w-min": "64px", "--top-h": "56px", "--sheet-w": "480px", "--row-h": "44px",
     "--t-md": "15px",
 }
-DARK = {"--brand-docautomate": "#8d9cff", "--brand-stafconsult": "#3cc4b1", "--ground": "#0d1220",
-        "--surface": "#151c2c", "--ink": "#e8ecf4", "--muted": "#9aa4b7", "--line": "#29334a", "--late": "#f5a35a",
-        "--red": "#ff8a8a"}
 # today's names -> what replaces them (MIGRATION token table)
 ALIASES = {"--canvas": "var(--ground)", "--sunken": "var(--surface-2)", "--accent-hover": "var(--accent-strong)",
            "--accent-ink": "var(--on-accent)", "--warn": "var(--late)", "--warn-bg": "var(--late-bg)",
@@ -53,13 +50,11 @@ def test_old_token_names_stay_as_aliases_for_one_release():
     assert not used - defined, f"var() without a definition: {sorted(used - defined)}"
 
 
-def test_each_program_has_its_accent_and_dark_is_only_on_request():
+def test_each_program_has_its_accent_and_light_only_theme():
     sm = _block('[data-brand="stafconsult"]')
     assert sm["--accent"].strip() == "var(--brand-stafconsult)"
-    dark = _block('[data-theme="dark"]')
-    for k, v in DARK.items():
-        assert dark.get(k, "").strip() == v, f"dark {k}: {dark.get(k)!r} != {v!r}"
-    assert "prefers-color-scheme: dark" not in CSS     # light by default, not following the computer
+    assert '[data-theme="dark"]' not in CSS            # light theme only
+    assert "prefers-color-scheme: dark" not in CSS     # light only, not following the computer
 
 
 def test_body_type_focus_ring_reduced_motion_and_page_cross_fade():

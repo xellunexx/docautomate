@@ -143,10 +143,12 @@
     <div class="col-pop"><div class="col-tools"><button type="button" class="btn small" id="col-all" data-help="col-all" title="Показва отново всички скрити колони">Покажи всички</button></div>
     <div class="col-list"></div></div></details>
   <label class="check" title="Показва или скрива наведнъж колоните, които са само в програмата: датите за виза, пристигане, регистрация, ЛК и изчислените (дни в статус, забавяне, дни до изтичане)"><input type="checkbox" id="addinfo-toggle" checked data-help="appcols" title="Показва или скрива наведнъж колоните, които са само в програмата"> Колони само в програмата (Addition info)</label>
+  <button type="button" class="btn small js-only" id="grid-density" aria-pressed="false" data-help="density" title="Превключва плътността на редовете: стандартна или компактна. Изборът се помни в този браузър">Стандартна</button>
   <span class="at-spacer"></span>
   <a class="btn" href="{{ url_for('schedule_xlsx', **request.args.to_dict(flat=False)) }}" data-export="{{ url_for('schedule_xlsx', **request.args.to_dict(flat=False)) }}" data-help="xlsx" title="Сваля работниците с тези филтри, подредба и последователност като Excel – колоните и редовете, които се виждат, в същия ред">⬇ Excel</a>
   <a class="btn" href="{{ url_for('schedule_pdf', **request.args.to_dict(flat=False)) }}" data-export="{{ url_for('schedule_pdf', **request.args.to_dict(flat=False)) }}" data-help="pdf" title="Сваля работниците с тези филтри, подредба и последователност като PDF – колоните и редовете, които се виждат, в същия ред">⬇ PDF</a>
 </div>
+<div id="sched-chips" class="chips" role="region" aria-label="Активни филтри" hidden></div>
 <p class="muted small">Промяна в клетка се записва веднага (Enter, Tab или клик извън нея; Esc отказва). Кликнете заглавие на колона или плъзнете надолу по клетките ѝ, за да изберете и копирате само нея. Показани: <span id="shown-n">{{ rows|length }}</span>.</p>
 <div id="col-copy-bar" class="col-copy-bar" hidden>
   <span id="col-copy-info"></span>
@@ -171,6 +173,7 @@
 </dialog>
 {% endblock %}
 {% block scripts %}
+<script src="{{ url_for('static', filename='datepick.js') }}"></script>
 <script src="{{ url_for('static', filename='agrid.js') }}"></script>
 <script>
 (function () {
@@ -247,12 +250,39 @@
 
   // --- search: matches what the user sees in a row (static/agrid.js) ---
   const shownEl = document.getElementById('shown-n');
+  const chipsHost = document.getElementById('sched-chips');
+  const empLabels = {};
+  document.querySelectorAll('#emp-pop input[name="employer"]').forEach(function (cb) {
+    empLabels[cb.value] = cb.parentNode ? cb.parentNode.textContent.trim() : cb.value;
+  });
+  const userLabels = {};
+  document.querySelectorAll('select[name="assigned"] option').forEach(function (op) {
+    if (op.value) userLabels[op.value] = op.textContent.trim();
+  });
+  function syncChips() {
+    if (!chipsHost) return;
+    window.agridSearch.renderChips(chipsHost, {
+      searchInput: document.getElementById('grid-search'),
+      empLabels: empLabels,
+      userLabels: userLabels
+    });
+  }
+  syncChips();
   document.getElementById('grid-search').addEventListener('input', function (e) {
     const n = window.agridSearch.apply(wrap, e.target.value);
     if (shownEl) shownEl.textContent = n;
+    syncChips();
     refresh();
     updateColBar();
   });
+
+  // --- row density switch (Стандартна / Компактна, kept in this browser) ---
+  const densityBtn = document.getElementById('grid-density');
+  if (densityBtn) {
+    window.agridSearch.attachDensity(wrap, densityBtn, {
+      onToggle: function () { if (editor) editor.reposition(); }
+    });
+  }
 
   // --- single-column selection & copy (Airtable-style) ---
   const copyBar = document.getElementById('col-copy-bar');

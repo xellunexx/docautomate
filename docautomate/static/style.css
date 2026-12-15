@@ -15,8 +15,8 @@
 }
 
 /* ---------------------------------------------------------------- Компас tokens (MIGRATION stage 0)
-   One set carries both programs (data-brand on <html>) and both themes (data-theme="dark" on request; light is
-   the default and the computer's setting is not followed). The accent is for actions, the current place and focus
+   One set carries both programs (data-brand on <html>) in light theme only (no dark theme; the computer's
+   setting is not followed). The accent is for actions, the current place and focus
    only; a status is coloured by its phase on the route; a delay has its own colour next to the days.
    The names below "today's names" stay for one release as aliases, so the rules that use them keep working. */
 :root {
@@ -86,40 +86,6 @@
 [data-brand="stafconsult"] {
   --accent: var(--brand-stafconsult);
 }
-[data-theme="dark"] {
-  --brand-docautomate: #8d9cff;
-  --brand-stafconsult: #3cc4b1;
-  --accent-strong: color-mix(in oklch, var(--accent) 80%, white);
-  --accent-soft: color-mix(in oklch, var(--accent) 16%, #161d2e);
-  --accent-line: color-mix(in oklch, var(--accent) 45%, #161d2e);
-  --on-accent: #0c1020;
-  --ground: #0d1220;
-  --rail: color-mix(in oklch, var(--accent) 5%, #111726);
-  --rail-hover: color-mix(in oklch, var(--accent) 12%, #172033);
-  --surface: #151c2c;
-  --surface-2: #1a2235;
-  --ink: #e8ecf4;
-  --ink-2: #c5ccd9;
-  --muted: #9aa4b7;
-  --faint: #8893a9;
-  --line: #29334a;
-  --line-soft: #212a3e;
-  --scrim: rgba(0, 0, 0, .45);
-  --ph-prep: #a9b6d8;  --ph-prep-bg: #222c44;
-  --ph-mig: #c4a8ff;   --ph-mig-bg: #2b2346;
-  --ph-visa: #f0bd6a;  --ph-visa-bg: #3a2c16;
-  --ph-live: #6fd3a2;  --ph-live-bg: #173628;
-  --late: #f5a35a;     --late-bg: #3a2612;
-  --red: #ff8a8a;      --red-bg: #3d1d22;
-  --ok: #6fd3a2;       --ok-bg: #173628;
-  --ok-line: color-mix(in oklch, var(--ok) 35%, #151c2c);
-  --warn-line: color-mix(in oklch, var(--late) 35%, #151c2c);
-  --err-line: color-mix(in oklch, var(--red) 35%, #151c2c);
-  --e-pop: 0 8px 24px rgba(0, 0, 0, .4), 0 2px 6px rgba(0, 0, 0, .3);
-  --e-sheet: -16px 0 40px rgba(0, 0, 0, .45);
-  --e-dialog: 0 24px 64px rgba(0, 0, 0, .55);
-  color-scheme: dark;
-}
 
 /* the page cross-fade between pages of the program (off when the computer asks for less motion, below) */
 @view-transition { navigation: auto; }
@@ -142,7 +108,7 @@ code { background: var(--sunken); border: 1px solid var(--line-soft); padding: 1
 /* ---------------------------------------------------------------- the rail (Компас shell, MIGRATION stage 1)
    A light menu on the left in four groups (Работа, Бази, Документи, Настройки), icons from the macro icon() in
    _macros.html; the top bar holds the search and Помощ. The rail folds to icons (html.rail-min, kept by shell.js);
-   the fold and light/dark buttons show only when the script runs (html.js). */
+   the fold button shows only when the script runs (html.js). */
 body { grid-template-rows: auto minmax(0, 1fr); }
 header.top {
   grid-row: 1 / span 2;
@@ -1124,3 +1090,51 @@ details.kpi[data-sheet-details] > summary { cursor: pointer; }
 .w-orange .w-days { color: var(--late); font-weight: 600; }
 .w-next { color: var(--muted); font-size: var(--t-sm); }
 @media (max-width: 768px) { .waiting-list a { min-height: 44px; display: inline-flex; align-items: center; } }
+
+/* ---------------------------------------------------------------- Справки (Компас stage 6): calendar date picker,
+   row density switch, active-filter chips & keyboard cell cursor (light theme only) */
+.dp {
+  position: fixed; z-index: 95; margin: 0; width: 288px; padding: 10px;
+  border: 1px solid var(--line); border-radius: var(--r-panel);
+  background: var(--surface); color: var(--ink); box-shadow: var(--e-pop);
+  font-family: var(--font);
+}
+.dp[hidden] { display: none; }
+.dp-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.dp-title { font-size: var(--t-md); font-weight: 650; }
+.dp-nav {
+  display: grid; place-items: center; width: 30px; height: 30px; border: 0;
+  border-radius: var(--r-ctl); background: none; color: var(--ink-2); font-size: 1.1rem; cursor: pointer;
+}
+.dp-nav:hover { background: var(--surface-2); }
+.dp-row { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.dp-wd span { padding: 6px 0 4px; font-size: 11.5px; color: var(--muted); text-align: center; }
+.dp-day {
+  height: 34px; border: 0; border-radius: var(--r-ctl); background: none;
+  color: var(--ink); font: 500 13px/1 var(--font); cursor: pointer;
+}
+.dp-day:hover { background: var(--surface-2); }
+.dp-day.is-out { color: var(--faint); }
+.dp-day.is-today { box-shadow: inset 0 0 0 1px var(--accent-line); color: var(--accent-strong); font-weight: 700; }
+.dp-day.is-sel { background: var(--accent); color: var(--on-accent); }
+.dp-day:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+.dp-foot {
+  display: flex; align-items: center; gap: 6px; margin-top: 8px; padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+.dp-today, .dp-clear, .dp-close {
+  height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 7px;
+  background: var(--surface); color: var(--ink); font: 600 12.5px/1 var(--font); cursor: pointer;
+}
+.dp-today:hover, .dp-clear:hover, .dp-close:hover { background: var(--surface-2); }
+.dp-close { margin-left: auto; color: var(--muted); }
+
+/* Stage 6: row density (Стандартна / Компактна) & keyboard cell cursor */
+#grid-density[aria-pressed="true"] {
+  border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent-strong);
+}
+.agrid-wrap[data-density="compact"] .agrid th,
+.agrid-wrap[data-density="compact"] .agrid td { padding: 3px 6px; font-size: .84rem; line-height: 1.25; }
+.agrid-wrap[data-density="compact"] .agrid .pill { padding: 1px 6px; font-size: .78rem; }
+.agrid td.is-cur { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--accent-soft); }
+@media print { .dp { display: none !important; } }
