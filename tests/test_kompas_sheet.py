@@ -35,12 +35,12 @@ def test_rows_open_the_existing_card_and_the_name_still_opens_the_profile(client
 def test_filters_make_chips_with_the_same_get_parameters(client, app):
     _worker(app)
     html = client.get("/candidates?q=Карим&visa=-").get_data(as_text=True)
-    form = re.search(r'<form class="filters"[^>]*>', html).group(0)
+    form = re.search(r'<form class="filters[^"]*"[^>]*>', html).group(0)
     assert 'method="get"' in form and "data-chips" in form
     for name in ("q", "employer", "country", "visa", "group"):
         assert re.search(r'<(?:input|select)[^>]*name="%s"' % name, html), name
     assert html.count("data-results") == 1, "one block of results that the chips swap in place"
-    assert re.search(r'<button class="btn" data-help="apply"', html), "„Покажи“ stays for the page without the script"
+    assert re.search(r'<button class="btn(?:\s+small)?" data-help="apply"', html), "„Покажи“ stays for the page without the script"
     layout = {c["key"] for c in H.LAYOUT}
     for key in ("chip", "chips-clear", "sheet-close"):
         assert key in layout, key
