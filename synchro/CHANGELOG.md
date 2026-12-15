@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-15 — invoice PDFs from Airtable „Фактури“; one void path
+
+- **Why:** Xel, 15.12.2026: attach the Airtable invoices as files in Synchro (choices: on the invoice row; void the 2 invoices that are „Cancel“ in Airtable; COMMISSION files too; Synchro code under git first — done in its own commit).
+- **Schema (additive):** `documents` gains `transaction_id` (the invoice a file belongs to), `employer_id`, `source`, `source_ref`; index `ix_doc_tx`. Existing databases get the columns through `migrateColumns`.
+- **Invoices:** `invoices()` returns each invoice's current files (`files: [{vid, filename}]`); the Фактури table shows a „PDF“ link next to the number (opens `/api/documents/:vid/file`, same access rule as every document). New `GET /api/finance/incoming-files` (finance read, firm-scoped) lists invoice files with no invoice row or order; shown under Разходи as „Входящи фактури (файлове)“.
+- **One void path:** `voidTransaction()` in `domain.js` is now the only place a record is voided; the „Анулирай“ route and the import tool both use it (same checks, same history event).
+- **Import tool:** `server/airtable_invoices.js` + `scripts/airtable-invoices.mjs` (`node --env-file=<.env> scripts/airtable-invoices.mjs [--apply]`, token `AIRTABLE_INVOICES_TOKEN`). Airtable is only read (GET; the token is never sent with a file link). Report only without `--apply`. Each „Invoice Photo“ PDF is attached to the invoice with the same number (amount in EUR decides when a number is there twice; BGN at 1,95583 per invoice); „Cancel“ in Airtable voids an unpaid open invoice (reason „Cancel в Airtable“), a paid one is only reported; other status differences only reported. COMMISSION „Advance UBC invoice“: one file per content (the same PDF sits on many rows), linked to the employer when the rows name one client. A file already on the invoice (same sha256) is never copied twice.
+- **Tests:** `test/airtable_invoices.test.mjs` (6: report-only writes nothing; twins by amount, BGN, copied once; Cancel voids / paid only reported; COMMISSION once per content + client link; list carries the PDF and the file opens, incoming list; reader sends only GET, no token on file links). Full suite 27/27.
+- **Rehearsal on a copy of the live erp.db (real Airtable, GET only; copy deleted):** 121/121 invoices matched, 113 PDFs attached, 2 COMMISSION files (from 37 attachments), 2 voided (0000000004 НАКОВ ТУРИСТ СЪРВИЗ, 0000000008 СТОР ИНВЕСТ), 0 status differences, 0 errors; Вземания 6636,76 → 2393,04 EUR, Получено 125 089,71 unchanged; second `--apply`: 0 new files, 0 voids. 13,7 MB of files.
+
 ## 2026-12-01 — integrated A3+A4: firm-tagged accounting with explicit firm access
 
 ### Integration resolution

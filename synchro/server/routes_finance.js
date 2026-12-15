@@ -4,7 +4,7 @@ import { need, needOrder, needAdmin, needRowAccess, scopeRows, record, can, Http
 import { allFirms, visibleFirmIds, readFirmIds, resolveWriteFirmId, firmById, firmIn, firmLabelMap } from './firms.js';
 import { firmScope } from './domain.js';
 import { h, reqStr, num, isoDate } from './app.js';
-import { invoices, moneySummary, settleInvoice, todayIso, addDays } from './domain.js';
+import { invoices, moneySummary, settleInvoice, todayIso, addDays, voidTransaction } from './domain.js';
 import { applyAmendment } from './routes_contracts.js';
 
 export const EXPENSE_CATEGORIES = { state_fee: 'Държавни такси', translation: 'Преводи и легализация', tickets: 'Самолетни билети', insurance: 'Застраховки',
@@ -62,6 +62,16 @@ export default function mountFinance(app, db) {
       LEFT JOIN users u ON u.id = t.created_by LEFT JOIN firms ff ON ff.id = t.firm_id WHERE t.kind = ?${fsT.sql} ORDER BY t.tx_date DESC, t.id DESC LIMIT 1000`).all(kind, ...fsT.args)
       .map(t => ({ ...t, category_label: EXPENSE_CATEGORIES[t.category] || null }));
   }));
+  // incoming invoice files that belong to no invoice row or order here (e.g. partner invoices copied from Airtable)
+  app.get('/api/finance/incoming-files', h(req => {
+    need(req.user, 'finance');
+    const fsD = firmScope('d.firm_id', readFirmIds(req, db));
+    return db.prepare(`SELECT d.id, d.title, d.created_at, d.source, e.name AS employer_name, ff.code AS firm_code, ff.name AS firm_name,
+        v.id AS vid, v.filename, v.size FROM documents d
+      JOIN document_versions v ON v.document_id = d.id AND v.version = d.current_version
+      LEFT JOIN employers e ON e.id = d.employer_id LEFT JOIN firms ff ON ff.id = d.firm_id
+      WHERE d.category = 'invoice' AND d.transaction_id IS NULL AND d.order_id IS NULL${fsD.sql} ORDER BY d.id DESC`).all(...fsD.args);
+  }));
   app.get('/api/orders/:id/finance', h(req => {
     need(req.user, 'finance'); const id = Number(req.params.id); needOrder(db, req.user, id);
     const of = db.prepare('SELECT firm_id FROM orders WHERE id = ?').get(id);
@@ -118,16 +128,7 @@ export default function mountFinance(app, db) {
     needRowAccess(db, req.user, t);
     if (t.status === 'void') throw bad('Записът вече е анулиран');
     const reason = reqStr(String(req.body?.reason || ''), 'Причина');
-    if (t.kind === 'invoice') {
-      if (db.prepare("SELECT 1 FROM transactions WHERE invoice_id = ? AND kind = 'receipt' AND status = 'active'").get(t.id)) throw bad('Първо анулирайте плащанията по фактурата');
-      db.prepare("UPDATE contract_payments SET status = 'planned', invoice_id = NULL WHERE invoice_id = ?").run(t.id);
-    }
-    db.prepare("UPDATE transactions SET status = 'void', description = COALESCE(description, '') || ? WHERE id = ?").run(` [анулирано: ${reason}]`, t.id);
-    if (t.kind === 'receipt' && t.invoice_id) {
-      db.prepare("UPDATE transactions SET status = 'active' WHERE id = ? AND status = 'paid'").run(t.invoice_id);
-      db.prepare("UPDATE contract_payments SET status = 'invoiced' WHERE invoice_id = ? AND status = 'paid'").run(t.invoice_id);
-    }
-    record(db, req.user, { type: 'transaction.voided', order_id: t.order_id, entity_type: 'transaction', entity_id: t.id, action: 'void', before: t, after: { doc_no: t.doc_no, note: reason }, module: 'finance' });
+    voidTransaction(db, req.user, t, reason);
     return { ok: true };
   })));
 

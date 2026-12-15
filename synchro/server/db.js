@@ -219,7 +219,11 @@ CREATE TABLE IF NOT EXISTS documents (
   current_version INTEGER NOT NULL DEFAULT 1,
   created_by INTEGER REFERENCES users(id),
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  firm_id INTEGER NOT NULL DEFAULT 1 REFERENCES firms(id)
+  firm_id INTEGER NOT NULL DEFAULT 1 REFERENCES firms(id),
+  transaction_id INTEGER REFERENCES transactions(id),
+  employer_id INTEGER REFERENCES employers(id),
+  source TEXT,
+  source_ref TEXT
 );
 CREATE TABLE IF NOT EXISTS document_versions (
   id INTEGER PRIMARY KEY,
@@ -298,6 +302,8 @@ export function openDb(file) {
   db.exec('PRAGMA foreign_keys = OFF');
   migrateColumns(db);
   db.exec('PRAGMA foreign_keys = ON');
+  // indexes on columns the migration may just have added (SCHEMA runs before it, so they cannot live there)
+  db.exec('CREATE INDEX IF NOT EXISTS ix_doc_tx ON documents(transaction_id)');
   return db;
 }
 

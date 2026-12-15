@@ -111,7 +111,40 @@ export function invoices(db, where = '1=1', args = [], scope = null) {
     FROM transactions t LEFT JOIN employers e ON e.id = t.employer_id LEFT JOIN orders o ON o.id = t.order_id LEFT JOIN firms ff ON ff.id = t.firm_id
     WHERE t.kind = 'invoice' AND t.status != 'void' AND ${where}${fs.sql} ORDER BY t.tx_date DESC, t.id DESC`).all(...args, ...fs.args)
     .map(i => { const g = gross(i); const open = r2(g - i.paid); return { ...i, gross: g, open, overdue: open > 0.005 && i.due_date && i.due_date < todayIso() }; });
+  const files = invoiceFiles(db, rows.map(r => r.id));
+  for (const r of rows) r.files = files.get(r.id) || [];
   return user ? scopeRows(db, user, rows) : rows;
+}
+
+/** The files attached to invoices (documents.transaction_id), current version only: invoice id -> [{ vid, filename }]. */
+export function invoiceFiles(db, ids) {
+  const out = new Map();
+  for (let i = 0; i < ids.length; i += 500) {
+    const part = ids.slice(i, i + 500);
+    if (!part.length) continue;
+    const rows = db.prepare(`SELECT d.transaction_id AS tid, v.id AS vid, v.filename FROM documents d
+      JOIN document_versions v ON v.document_id = d.id AND v.version = d.current_version
+      WHERE d.transaction_id IN (${part.map(() => '?').join(',')}) ORDER BY d.id`).all(...part);
+    for (const r of rows) { if (!out.has(r.tid)) out.set(r.tid, []); out.get(r.tid).push({ vid: r.vid, filename: r.filename }); }
+  }
+  return out;
+}
+
+/** Void a transaction — the one path for the „Анулирай“ button and for tools (user null = a system write).
+ *  An invoice with an active payment cannot be voided; its contract payment goes back to planned. A voided receipt
+ *  reopens the invoice it paid. */
+export function voidTransaction(db, user, t, reason) {
+  if (t.status === 'void') throw bad('Записът вече е анулиран');
+  if (t.kind === 'invoice') {
+    if (db.prepare("SELECT 1 FROM transactions WHERE invoice_id = ? AND kind = 'receipt' AND status = 'active'").get(t.id)) throw bad('Първо анулирайте плащанията по фактурата');
+    db.prepare("UPDATE contract_payments SET status = 'planned', invoice_id = NULL WHERE invoice_id = ?").run(t.id);
+  }
+  db.prepare("UPDATE transactions SET status = 'void', description = COALESCE(description, '') || ? WHERE id = ?").run(` [анулирано: ${reason}]`, t.id);
+  if (t.kind === 'receipt' && t.invoice_id) {
+    db.prepare("UPDATE transactions SET status = 'active' WHERE id = ? AND status = 'paid'").run(t.invoice_id);
+    db.prepare("UPDATE contract_payments SET status = 'invoiced' WHERE invoice_id = ? AND status = 'paid'").run(t.invoice_id);
+  }
+  record(db, user, { type: 'transaction.voided', order_id: t.order_id, entity_type: 'transaction', entity_id: t.id, action: 'void', before: t, after: { doc_no: t.doc_no, note: reason }, module: 'finance' });
 }
 /** Contracted, invoiced, received, owed, spent and margin — for one order, one employer, selected firms or the whole company. */
 export function moneySummary(db, { orderId = null, employerId = null, firmIds = undefined, user = null } = {}) {

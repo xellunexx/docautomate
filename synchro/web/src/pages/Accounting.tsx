@@ -59,7 +59,9 @@ function Invoices({ rows, reload }: { rows: any[]; reload: () => void }) {
   return <>
     <Table rows={rows} focus={focus} empty={<Empty title="Няма фактури">Фактурите се издават от плана за плащания на договора.</Empty>} cols={[
       { key: 'firm_code', title: 'Фирма', width: 70, render: r => <FirmChip code={r.firm_code} name={r.firm_name} /> },
-      { key: 'doc_no', title: '№', width: 110 }, { key: 'tx_date', title: 'Дата', render: r => fmtDate(r.tx_date) }, { key: 'employer_name', title: 'Работодател', render: r => <div>{r.employer_name}<div className="small muted">{r.order_code} · {r.description}</div></div> },
+      { key: 'doc_no', title: '№', width: 110, render: r => <span>{r.doc_no}{(r.files || []).map((f: any) => <a key={f.vid} className="badge" style={{ marginLeft: 6 }} href={`/api/documents/${f.vid}/file`}
+        target="_blank" rel="noreferrer" title={`Отваря файла на фактурата: ${f.filename}`} onClick={e => e.stopPropagation()}>PDF</a>)}</span> },
+      { key: 'tx_date', title: 'Дата', render: r => fmtDate(r.tx_date) }, { key: 'employer_name', title: 'Работодател', render: r => <div>{r.employer_name}<div className="small muted">{r.order_code} · {r.description}</div></div> },
       { key: 'gross', title: 'С ДДС', num: true, render: r => fmtMoney(r.gross, cur) }, { key: 'paid', title: 'Платено', num: true, render: r => fmtMoney(r.paid, cur) },
       { key: 'open', title: 'Дължи', num: true, render: r => <b className={r.overdue ? 'bad' : ''}>{fmtMoney(r.open, cur)}</b> },
       { key: 'due_date', title: 'Падеж', render: r => <span>{fmtDate(r.due_date)} {r.overdue && <span className="badge bad">просрочена</span>}</span> },
@@ -81,6 +83,20 @@ function Ledger({ kind, firm }: { kind: 'receipt' | 'expense'; firm?: string }) 
       { key: 'amount', title: 'Сума', num: true, render: r => <span style={{ textDecoration: r.status === 'void' ? 'line-through' : undefined }}>{fmtMoney(r.amount + (r.vat || 0), cur)}</span> },
       { key: 'method', title: 'Начин', render: r => r.method === 'cash' ? 'каса' : 'банка' }, { key: 'created_by_name', title: 'Записал' }, { key: 'act', title: '', render: r => can('finance', 'write') ? <VoidButton t={r} onDone={list.reload} /> : null }]} /></Loader>
     {add && <ExpenseForm onClose={() => setAdd(false)} onSaved={list.reload} />}
+  </Card>;
+}
+
+/** Incoming invoice files that belong to no invoice row or order (e.g. partner invoices copied from Airtable COMMISSION). */
+function IncomingFiles({ firm }: { firm?: string }) {
+  const list = useLoad<any[]>(`/finance/incoming-files${firm ? `?firm=${firm}` : ''}`);
+  if (!list.data?.length) return null;
+  return <Card pad={false} title="Входящи фактури (файлове)">
+    <Table rows={list.data} empty={<Empty title="Няма файлове" />} cols={[
+      { key: 'firm_code', title: 'Фирма', width: 70, render: r => <FirmChip code={r.firm_code} name={r.firm_name} /> },
+      { key: 'title', title: 'Файл', render: r => <a href={`/api/documents/${r.vid}/file`} target="_blank" rel="noreferrer" title={`Отваря ${r.filename}`}>{r.title}</a> },
+      { key: 'employer_name', title: 'Работодател', render: r => r.employer_name || '—' },
+      { key: 'source', title: 'Източник', render: r => r.source === 'airtable-commission' ? 'Airtable · COMMISSION' : (r.source || '—') },
+      { key: 'created_at', title: 'Добавен', render: r => fmtDate(r.created_at) }]} />
   </Card>;
 }
 
@@ -155,7 +171,7 @@ export function Accounting() {
       { key: 'label', title: 'Плащане', render: r => <div>{r.label}<div className="small muted">{r.trigger_stage ? TRIGGER_LABEL[r.trigger_stage] : ''}</div></div> }, { key: 'amount', title: 'Без ДДС', num: true, render: r => fmtMoney(r.amount, cur) },
       { key: 'act', title: '', render: r => can('finance', 'write') ? <button className="sm primary" disabled={busy} onClick={() => run(async () => { await api.post(`/contract-payments/${r.id}/invoice`, {}); reload(); }, 'Фактурата е издадена')}>Издай фактура</button> : null }]} /></Loader></Card>}
     {tab === 'receipts' && <Ledger kind="receipt" firm={firm} />}
-    {tab === 'expenses' && <Ledger kind="expense" firm={firm} />}
+    {tab === 'expenses' && <><Ledger kind="expense" firm={firm} /><IncomingFiles firm={firm} /></>}
     {tab === 'requests' && <Requests />}
     {tab === 'report' && <Loader state={sum}>{sum.data && <>
       {!firm && sum.data.byFirm?.length > 1 && <Card title="По фирми" pad={false}><Table rows={sum.data.byFirm} empty={<Empty title="Няма движения" />} cols={[
