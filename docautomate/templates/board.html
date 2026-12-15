@@ -56,7 +56,7 @@
       {% set aparts = aname.split() %}
       {% set ainit = (aparts[0][0] ~ (aparts[1][0] if aparts|length > 1 else (aparts[0][1] if aparts[0]|length > 1 else '')))|upper if aparts else '–' %}
       <li>
-        <a class="board-card card delay-{{ c.delay or 'none' }}{{ ' d-' ~ c.delay if c.delay }}" href="{{ url_for('candidate', cid=c.r.id) }}" data-help="card" title="Отваря профила на работника">
+        <a class="card board-card delay-{{ c.delay or 'none' }}{{ ' d-' ~ c.delay if c.delay }}" href="{{ url_for('candidate', cid=c.r.id) }}" data-help="card" title="Отваря профила на работника">
           <span class="card-n">{{ c.r.name_cyr or c.r.name_lat }}</span>
           <span class="card-m"><span class="ref">№ {{ c.r.ref_no }}</span><span class="card-e">{{ c.r.employer or 'без работодател' }}</span></span>
           <span class="card-f">
