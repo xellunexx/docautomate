@@ -35,6 +35,17 @@
     });
   }
 
+  // ---------------------------------------------------------------- compact program switcher: close on outside click / Esc
+  var appSwitch = doc.querySelector('details.app-switch');
+  if (appSwitch) {
+    doc.addEventListener('click', function (e) {
+      if (appSwitch.open && !appSwitch.contains(e.target)) appSwitch.open = false;
+    });
+    doc.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && appSwitch.open) appSwitch.open = false;
+    });
+  }
+
   // ---------------------------------------------------------------- Настройки: open or closed, remembered
   var settings = doc.querySelector('details.nav-set');
   if (settings) {
@@ -188,6 +199,13 @@
     if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.code === 'KeyK' || e.key === 'k' || e.key === 'K' || e.key === 'к' || e.key === 'К')) {
       e.preventDefault();
       if (dlg && dlg.open) close(); else open('');
+      return;
+    }
+    if (fold && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === '[') {
+      var t = e.target;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      e.preventDefault();
+      setFold(!root.classList.contains('rail-min'), true);
     }
   });
   window.daShell = { open: open, close: close, query: query, rowsOf: rowsOf, setFold: setFold,

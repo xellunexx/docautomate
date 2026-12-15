@@ -22,23 +22,28 @@
 <body>
 {% from '_macros.html' import icon %}
 <header class="top{{ ' has-nav' if current_user }}">
-  <a class="brand" href="{{ url_for('home') }}" data-help="brand" title="Отваря таблото – началната страница">{% if app_brand.logo %}<img class="brand-logo" src="{{ url_for('static', filename=app_brand.logo) }}" alt="" width="32" height="32">{% else %}<span class="brand-mark{{ ' sc' if app_brand.portal_key == 'stafconsult' }}" aria-hidden="true">{{ app_brand.mark }}</span>{% endif %}<span class="brand-text">{{ app_brand.name }}<small>{{ app_brand.subtitle }}</small></span></a>
-  {# the programs on this address: on every page, signed in or not (also on the login page). Each switch is a
-     one-button form: changing the program is a post (front-door rule, crossorigin.py) #}
-  {% block apps %}
-  <div class="apps" role="group" aria-label="Програма">
-    {% if app_brand.portal_key == 'stafconsult' %}
-    <form method="post" action="/portal/go/docautomate"><button class="app" type="submit" data-help="app-docautomate" title="Превключва към основния Docautomate (Стаф Консултинг). Изборът се помни на това устройство">Docautomate</button></form>
-    <span class="app on sc" aria-current="page">Стаф Мениджмънт</span>
-    {% else %}
-    <span class="app on" aria-current="page">Docautomate</span>
-    {% if app_brand.has_stafconsult %}
-    <form method="post" action="/portal/go/stafconsult"><button class="app" type="submit" data-help="app-stafconsult" title="Превключва към Docautomate – Стаф Мениджмънт (отделна база, независима от Стаф Консултинг). Изборът се помни на това устройство">Стаф Мениджмънт</button></form>
-    {% endif %}
-    {% endif %}
-    <form method="post" action="/portal/go/synchro"><button class="app" type="submit" data-help="app-synchro" title="Отваря Synchro (офис: заявки, договори, счетоводство). Изборът се помни на това устройство. Обратно – с бутона „Docautomate“ в Synchro или от /portal">Synchro →</button></form>
+  <div class="rail-top">
+    <a class="brand" href="{{ url_for('home') }}" data-help="brand" title="Отваря таблото – началната страница">{% if app_brand.logo %}<img class="brand-logo" src="{{ url_for('static', filename=app_brand.logo) }}" alt="" width="32" height="32">{% else %}<span class="brand-mark{{ ' sc' if app_brand.portal_key == 'stafconsult' }}" aria-hidden="true">{{ app_brand.mark }}</span>{% endif %}<span class="brand-text"><b>{{ app_brand.name }}</b><small>{{ app_brand.subtitle }}</small></span></a>
+    {# the programs on this address: on every page, signed in or not (also on the login page). Each switch is a
+       one-button form: changing the program is a post (front-door rule, crossorigin.py) #}
+    {% block apps %}
+    <details class="app-switch">
+      <summary class="prog" data-help="app-switch" title="{{ layout_help['app-switch'] }}">{{ icon('layers') }}<span class="nav-t">Друга програма</span><span class="nav-caret" aria-hidden="true"></span></summary>
+      <div class="apps app-menu" role="group" aria-label="Програма">
+        {% if app_brand.portal_key == 'stafconsult' %}
+        <form method="post" action="/portal/go/docautomate"><button class="app" type="submit" data-help="app-docautomate" title="Превключва към основния Docautomate (Стаф Консултинг). Изборът се помни на това устройство">Docautomate</button></form>
+        <span class="app on sc" aria-current="page">Стаф Мениджмънт</span>
+        {% else %}
+        <span class="app on" aria-current="page">Docautomate</span>
+        {% if app_brand.has_stafconsult %}
+        <form method="post" action="/portal/go/stafconsult"><button class="app" type="submit" data-help="app-stafconsult" title="Превключва към Docautomate – Стаф Мениджмънт (отделна база, независима от Стаф Консултинг). Изборът се помни на това устройство">Стаф Мениджмънт</button></form>
+        {% endif %}
+        {% endif %}
+        <form method="post" action="/portal/go/synchro"><button class="app" type="submit" data-help="app-synchro" title="Отваря Synchro (офис: заявки, договори, счетоводство). Изборът се помни на това устройство. Обратно – с бутона „Docautomate“ в Synchro или от /portal">Synchro →</button></form>
+      </div>
+    </details>
+    {% endblock %}
   </div>
-  {% endblock %}
   {% if current_user %}
   <button type="button" class="nav-toggle" id="nav-toggle" data-help="nav-toggle" aria-expanded="false" aria-controls="main-nav" title="Отваря или затваря пълното меню, програмите и потребителя"><span aria-hidden="true">☰</span> Меню</button>
   <nav id="main-nav" aria-label="Главно меню">
@@ -102,31 +107,44 @@
     </details>
   </nav>
   <div class="rail-foot">
+    <button type="button" class="rail-btn nav-a" id="help-open" data-help="help" aria-label="Помощ" aria-expanded="false" title="За какво е тази страница и какво прави всеки бутон и поле. Разходка стъпка по стъпка и търсене"><span class="help-ic" aria-hidden="true">?</span><span class="nav-t">Помощ</span></button>
+    {% set uname = (current_user.full_name or current_user.username or '')|trim %}
+    {% set uparts = uname.split() %}
+    {% set uinit = (uparts[0][0] ~ (uparts[1][0] if uparts|length > 1 else (uparts[0][1] if uparts[0]|length > 1 else '')))|upper if uparts else '?' %}
+    <div class="who me">
+      <span class="av" aria-hidden="true">{{ uinit }}</span>
+      <span class="nav-t me-info">
+        <b title="Влезли сте като този потребител">{{ current_user.full_name or current_user.username }}</b>
+        <small>{% if current_user.is_super %}супер юзър{% else %}потребител{% endif %}</small>
+        <span class="me-links">
+          <a href="{{ url_for('account') }}" data-help="account" title="Смяна на собствената ви парола">парола</a>
+          <span aria-hidden="true">·</span>
+          <form method="post" action="{{ url_for('logout') }}" class="inline"><button class="btn link" data-help="logout" title="Излиза от програмата в този браузър">изход</button></form>
+        </span>
+      </span>
+    </div>
     <button type="button" class="rail-btn js-only" id="rail-fold" data-help="nav-fold" aria-pressed="false"
-            title="{{ layout_help['nav-fold'] }}">{{ icon('rail') }}<span class="nav-t">Сгъни менюто</span></button>
-  </div>
-  <div class="who">
-    <span title="Влезли сте като този потребител">{{ current_user.full_name or current_user.username }}{% if current_user.is_super %} · супер юзър{% endif %}</span>
-    <a href="{{ url_for('account') }}" data-help="account" title="Смяна на собствената ви парола">парола</a>
-    <form method="post" action="{{ url_for('logout') }}" class="inline"><button class="btn link" data-help="logout" title="Излиза от програмата в този браузър">изход</button></form>
+            title="{{ layout_help['nav-fold'] }}">{{ icon('rail') }}<span class="nav-t">Сгъни менюто</span><kbd class="nav-kbd" aria-hidden="true">[</kbd></button>
   </div>
   {% endif %}
 </header>
 <div class="topbar">
+  <div class="top-t"><span class="top-h">{% block top_title %}{{ self.title() }}{% endblock %}</span></div>
   {% if current_user %}
   {# without shell.js this is a plain search in База Работници (GET ?q=); with it, typing or Enter opens the palette #}
   <form id="top-search" class="topsearch" method="get" action="{{ url_for('candidates') }}" role="search"
         data-src-workers="{{ url_for('candidates') }}" data-src-employers="{{ url_for('employers') }}" data-src-cases="{{ url_for('cases') }}"
         data-new-worker="{{ url_for('candidate') }}" data-new-employer="{{ url_for('employer') }}" data-new-case="{{ url_for('case_edit') }}">
     {{ icon('search') }}
-    <input type="search" name="q" autocomplete="off" placeholder="Търсене: работник, работодател, случай, страница" aria-label="Търсене"
+    <input type="search" name="q" autocomplete="off" placeholder="Търси работник, фирма, случай…" aria-label="Търсене"
            data-help="top-search" title="{{ layout_help['top-search'] }}">
     <kbd class="search-k js-only" aria-hidden="true"></kbd>
   </form>
-  {% endif %}
+  {% else %}
   <div class="top-act">
     <button type="button" class="help-btn" id="help-open" data-help="help" aria-label="Помощ" aria-expanded="false" title="За какво е тази страница и какво прави всеки бутон и поле. Разходка стъпка по стъпка и търсене"><span class="help-q" aria-hidden="true">?</span>Помощ</button>
   </div>
+  {% endif %}
 </div>
 <main>
   {% with msgs = get_flashed_messages(with_categories=true) %}
