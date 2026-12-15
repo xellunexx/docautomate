@@ -64,6 +64,11 @@ EXTRA_FIELDS = ("Резюме", "Заглавие", "Структура Инте
                 "Паспорт и свидетелство", "Документи", "Invitation Letter", "Разрешение",
                 "Мед.застраховка", "Интервю виза", "НАП", "Application form")
 
+# Airtable field -> further program columns it also fills, each with the same truth rule as a synced field
+# (operator decision 2026-12-15: Airtable's „Билет“ is the day the worker arrives, so it fills „Пристигане“ as
+# well as „Самолетен билет“). The name labels the pair in the sync log and the differences banner.
+ALSO_FILLS = {"Билет": (("arrival_date", "Пристигане"),)}
+
 SYNCED = {**TEXT_FIELDS, **DATE_FIELDS, **SELECT_FIELDS, **LOOKUP_FIELDS}
 # the candidate column behind each field, as the change history (audit_log.field) names it
 LOOKUP_COLUMN = {"Фирма": "employer_id", "Позиция": "position_id", "Държава": "citizenship_id"}
@@ -198,6 +203,39 @@ def _log(conn, direction, cid, aid, field="", local="", remote="", message=""):
     conn.execute(
         "INSERT INTO sync_log (direction, candidate_id, airtable_id, field, local_val, remote_val, message)"
         " VALUES (?,?,?,?,?,?,?)", (direction, cid, aid, field, _norm(local), _norm(remote), message))
+
+
+def _merge_also(conn, cid, aid, a, remote_val, snap_val, twice, since, stats) -> list:
+    """The further program columns Airtable field `a` also fills (ALSO_FILLS). Each follows the field's truth
+    rule against the field's last read (the snapshot): Airtable's value is taken unless a person typed the
+    column here after the link (then it is kept, and shown as a difference when Airtable changed too); reading
+    never erases a value Airtable never had. A person twice in Airtable: an empty column is filled once and a
+    filled one is then left alone, so the two records cannot overwrite each other on every read.
+    Returns the labels whose column now equals Airtable (their difference lines leave the banner)."""
+    same = []
+    for col, name in ALSO_FILLS.get(a, ()):
+        label = f"{a} → {name}"
+        l = _norm(conn.execute(f"SELECT {col} FROM candidate WHERE id=?", (cid,)).fetchone()[0])
+        rk, lk, sk = _cmp(a, remote_val), _cmp(a, l), _cmp(a, snap_val)
+        if rk == lk:
+            same.append(label)
+            continue
+        r_ch = rk != sk
+        l_ch = lk != sk and (_person_changed(conn, cid, col, since) or (twice and bool(lk)))
+        if l_ch:
+            if r_ch:
+                stats["conflicts"] += 1
+                _log(conn, "conflict", cid, aid, label, l, remote_val,
+                     "И двете страни са променени – пазена е стойността, въведена в програмата")
+            continue
+        if not rk and lk != sk:
+            continue   # Airtable is empty and never had this value: reading does not erase it here
+        apply_remote(conn, cid, col, remote_val)
+        stats["applied"] += 1
+        _log(conn, "pull", cid, aid, label, l, remote_val, "Получено от Airtable" if r_ch else
+             "Взето от Airtable – стойността тук не е въведена от служител")
+        same.append(label)
+    return same
 
 
 def apply_remote(conn, cid, col, value):
@@ -350,6 +388,9 @@ def _pull_record(conn, rec, stats):
         stats["applied"] += 1
         _log(conn, "pull", cid, aid, a, l, r, "Получено от Airtable" if r_ch else
              "Взето от Airtable – стойността тук не е въведена от служител")
+    also_same = []   # the further columns a field fills (ALSO_FILLS), each by the same rule
+    for a in ALSO_FILLS:
+        also_same += _merge_also(conn, cid, aid, a, remote[a], snap.get(a, ""), twice, since, stats)
     # employer / position / country selects: apply pulled names the way the importer does
     employer_changed = False
     for a, kind in LOOKUP_FIELDS.items():
@@ -388,7 +429,7 @@ def _pull_record(conn, rec, stats):
     cand = conn.execute("SELECT * FROM candidate WHERE id=?", (cid,)).fetchone()
     # a difference that is gone (taken from Airtable, or Airtable now says the same) leaves the banner
     now = local_fields(conn, cand)
-    same = [a for a in SYNCED if _cmp(a, now[a]) == _cmp(a, remote[a])]
+    same = [a for a in SYNCED if _cmp(a, now[a]) == _cmp(a, remote[a])] + also_same
     if same:
         conn.execute(f"UPDATE sync_log SET seen=1 WHERE direction='conflict' AND seen=0 AND candidate_id=?"
                      f" AND airtable_id=? AND field IN ({','.join('?' * len(same))})", (cid, aid, *same))
