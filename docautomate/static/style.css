@@ -1478,3 +1478,261 @@ table.list td { border-bottom-color: var(--line-soft); }
   .case-cols { grid-template-columns: 1fr; }
   .case-facts .facts { grid-template-columns: 1fr; }
 }
+
+/* ---------------------------------------------------------------- Turn 3 Kompas Visual Parity (light-only):
+   / (Табло vs a-index-1440-light.png), /schedule (Справки vs a-grid-1440-light.png),
+   /candidates (База Работници vs a-workers-1440-light.png) */
+:root { --r-card: var(--r-panel); }
+
+main:has(.kpis) { max-width: 1320px; padding: 20px 32px 56px; }
+main:has(.agrid-wrap) { max-width: none; padding: 20px 28px 40px; }
+main:has(.workers-table-wrap) { max-width: 1360px; padding: 20px 32px 56px; }
+
+/* Shared Kompas segmented control (.seg) & panel header (.panel-head) */
+.panel-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  margin: 0 0 12px;
+}
+.panel-head h2 { margin: 0; font-size: var(--t-lg); font-weight: 650; letter-spacing: -.01em; }
+.seg {
+  display: inline-flex; align-items: center; padding: 2px; border-radius: 9px;
+  background: var(--surface-2); border: 1px solid var(--line-soft);
+}
+.seg .seg-item {
+  display: inline-flex; align-items: center; justify-content: center; height: 28px; padding: 0 11px;
+  border-radius: 7px; color: var(--muted); font: 550 var(--t-sm)/1 var(--font); text-decoration: none;
+  transition: background-color var(--d-fast) var(--ease-out), color var(--d-fast) var(--ease-out);
+}
+.seg .seg-item:hover { color: var(--ink); }
+.seg .seg-item.is-on {
+  background: var(--surface); color: var(--ink); font-weight: 650;
+  box-shadow: 0 1px 2px rgba(20, 27, 45, .1), 0 0 0 1px var(--line-soft);
+}
+
+/* Табло (/): pill filters, 6-col KPI strip with sparklines, 7-day calendar strip, 2-col stages + waiting */
+.dash-filters { gap: 6px; margin: 0 0 16px; }
+.dash-filters .multi-pick > summary,
+.dash-filters select,
+.dash-filters .dash-date input {
+  height: 32px; min-height: 32px; padding: 0 11px; border: 1px solid var(--line); border-radius: var(--r-pill);
+  background: var(--surface); color: var(--ink-2); font: 550 var(--t-sm)/1 var(--font);
+}
+.dash-filters .dash-date { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: var(--t-sm); }
+.dash-filters .dash-date input { width: 108px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.dash-filters .btn.small { height: 32px; min-height: 32px; border-radius: var(--r-pill); padding: 0 13px; font-size: var(--t-sm); }
+
+.kpis {
+  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0; margin: 0 0 20px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); overflow: hidden;
+  align-items: stretch;
+}
+.kpi {
+  background: transparent; border: 0; border-right: 1px solid var(--line-soft); border-radius: 0;
+  padding: 14px 16px 12px; min-height: 136px; display: flex; flex-direction: column;
+  transition: background-color var(--d-fast) var(--ease-out);
+}
+.kpi:last-child { border-right: 0; }
+.kpi:hover { background: var(--surface-2); }
+.kpi.red, .kpi.orange { border-color: var(--line-soft); }
+.kpi > summary {
+  list-style: none; display: grid; grid-template-rows: auto auto auto 1fr; gap: 2px;
+  height: 100%; margin: 0; color: var(--ink); cursor: pointer;
+}
+.kpi > summary::-webkit-details-marker { display: none; }
+.kpi > summary b {
+  font-size: 30px; line-height: 1.1; font-weight: 680; letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums; color: var(--ink);
+}
+.kpi > summary span:not(.kpi-spark) { font-weight: 600; color: var(--ink-2); font-size: 13.5px; line-height: 1.3; }
+.kpi > summary small { font-size: 12px; color: var(--muted); line-height: 1.35; }
+.kpi.red > summary b { color: var(--red); }
+.kpi.orange > summary b { color: var(--late); }
+.kpi-spark {
+  display: flex; align-items: flex-end; gap: 3px; height: 26px; margin-top: 10px; align-self: end;
+}
+.kpi-spark i {
+  flex: 1; min-width: 3px; border-radius: 2px 2px 0 0; background: var(--line);
+}
+.kpi-spark i.now { background: var(--accent); }
+.kpi.red .kpi-spark i.now { background: var(--red); }
+.kpi.orange .kpi-spark i.now { background: var(--late); }
+.kpi[open] { grid-column: 1 / -1; border-right: 0; border-top: 1px solid var(--line-soft); background: var(--surface); }
+
+/* Табло calendar panel (7-day Kompas strip + month view) */
+.cal-panel { padding: 16px 18px; margin: 0 0 20px; }
+.cal-panel .cal-range { font-size: var(--t-sm); font-weight: 500; margin-left: 6px; }
+.cal-nav { display: inline-flex; align-items: center; gap: 4px; }
+.cal-nav .btn.small { height: 32px; min-height: 32px; padding: 0 9px; font-size: var(--t-sm); }
+.cal-filters { gap: 6px 12px; margin: 0 0 12px; }
+.cal-filters .check { font-size: var(--t-sm); color: var(--ink-2); }
+.cal-filters .btn.small { height: 28px; min-height: 28px; border-radius: var(--r-pill); padding: 0 11px; font-size: 12.5px; }
+
+.cal-panel table.cal.week {
+  border-collapse: separate; border-spacing: 6px; width: calc(100% + 12px); margin: 0 -6px;
+}
+.cal-panel table.cal.week thead { display: none; }
+.cal-panel table.cal.week td {
+  vertical-align: top; border: 0; border-radius: 10px; background: var(--surface-2);
+  padding: 8px; height: 156px;
+}
+.cal-panel table.cal.week td.today {
+  background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-line); outline: 0;
+}
+.cal-panel table.cal.week td.out { opacity: .6; }
+.cal-day { font-size: 12.5px; color: var(--muted); margin-bottom: 6px; white-space: nowrap; }
+.cal-day b { color: var(--ink); font-weight: 650; }
+.cal-today-pill {
+  display: inline-block; margin-left: 3px; padding: 1px 6px; border-radius: var(--r-pill);
+  background: var(--accent); color: var(--on-accent); font-size: 10.5px; font-weight: 700; vertical-align: 1px;
+}
+.cal-none { display: block; color: var(--faint); font-size: 12px; }
+.cal-card {
+  display: flex; flex-direction: column; gap: 1px; border-radius: 8px; padding: 6px 8px; margin-bottom: 5px;
+  font-size: 12px; line-height: 1.3; text-decoration: none; color: var(--ink);
+  background: var(--surface); border: 1px solid transparent;
+  transition: box-shadow var(--d-fast) var(--ease-out);
+}
+.cal-card:hover { box-shadow: 0 0 0 1px var(--line); color: var(--ink); }
+.cal-card b { font-weight: 650; color: var(--ph, var(--ink-2)); }
+.cal-card span { color: var(--ink); }
+.cal-card small { color: var(--muted); font-size: 11px; }
+.ev-filed_date { --ph: var(--ph-mig); background: var(--ph-mig-bg); }
+.ev-visa_interview_date { --ph: var(--ph-visa); background: var(--ph-visa-bg); }
+.ev-arrival_date, .ev-migration_reg_date { --ph: var(--ph-live); background: var(--ph-live-bg); }
+.ev-lk_submit_date, .ev-lk_pickup_date { --ph: var(--ph-prep); background: var(--ph-prep-bg); }
+
+/* Табло 2-col lower grid: По етапи на маршрута + Чакат ход */
+.dash-cols {
+  display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 20px;
+  align-items: start; margin: 0 0 20px;
+}
+.dash-cols > .panel { margin: 0; padding: 16px 18px; }
+.stg { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.stg-a {
+  display: grid; grid-template-columns: 10px minmax(0, 1.25fr) minmax(0, 1fr) 36px; gap: 10px;
+  align-items: center; padding: 6px 8px; border-radius: 8px; color: var(--ink); text-decoration: none;
+  font-size: 13.5px; transition: background-color var(--d-fast) var(--ease-out);
+}
+.stg-a:hover { background: var(--surface-2); color: var(--ink); }
+.stg-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ph, var(--ph-prep)); }
+.stg-n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stg-bar { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+.stg-bar i { display: block; height: 100%; border-radius: 4px; background: var(--ph, var(--ph-prep)); }
+.stg-c { text-align: right; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--ink); }
+
+/* Справки (/schedule): Kompas pill toolbar, segmented Удобно/Плътно density control, clean table card */
+.at-bar { gap: 8px; margin: 12px 0 10px; }
+.at-bar > input[type=search] {
+  width: 260px; height: 34px; min-height: 34px; padding: 0 12px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
+  font-size: var(--t-sm); color: var(--ink);
+}
+.at-bar .at-pop > summary,
+.at-bar #group-form select {
+  height: 32px; min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-pill);
+  background: var(--surface); color: var(--ink-2); font: 550 var(--t-sm)/1 var(--font);
+  display: inline-flex; align-items: center; gap: 4px;
+}
+.at-bar .at-pop > summary:hover,
+.at-bar #group-form select:hover { border-color: color-mix(in oklch, var(--line) 70%, var(--ink)); color: var(--ink); }
+.at-bar .at-pop[open] > summary { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent-strong); }
+.at-bar label.check { font-size: var(--t-sm); color: var(--ink-2); }
+.at-bar > a[data-export] { height: 32px; min-height: 32px; padding: 0 12px; font-size: var(--t-sm); border-radius: var(--r-ctl); }
+
+#grid-density.seg-density {
+  display: inline-flex; align-items: center; gap: 2px; height: 32px; min-height: 32px; padding: 2px;
+  border-radius: 9px; background: var(--surface-2); border: 1px solid var(--line-soft);
+  box-shadow: none; font-size: 0; line-height: 0; color: transparent;
+}
+#grid-density.seg-density::before,
+#grid-density.seg-density::after {
+  display: inline-flex; align-items: center; justify-content: center; height: 26px; padding: 0 10px;
+  border-radius: 7px; font: 550 var(--t-sm)/1 var(--font); color: var(--muted);
+  transition: background-color var(--d-fast) var(--ease-out), color var(--d-fast) var(--ease-out);
+}
+#grid-density.seg-density::before { content: "Удобно"; }
+#grid-density.seg-density::after { content: "Плътно"; }
+#grid-density.seg-density[aria-pressed="false"]::before,
+#grid-density.seg-density[aria-pressed="true"]::after {
+  background: var(--surface); color: var(--ink); font-weight: 650;
+  box-shadow: 0 1px 2px rgba(20, 27, 45, .1), 0 0 0 1px var(--line-soft);
+}
+#grid-density.seg-density[aria-pressed="true"] {
+  border-color: var(--line-soft); background: var(--surface-2); color: transparent;
+}
+
+.agrid-wrap {
+  border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface);
+  max-height: calc(100dvh - var(--top-h) - 210px); min-height: 280px; scrollbar-width: thin;
+}
+.agrid { font-size: 13.5px; }
+.agrid th {
+  background: var(--surface-2); color: var(--muted); font: 600 12.5px/1.2 var(--font);
+  padding: 10px 12px; height: auto; border-bottom: 1px solid var(--line); border-right: 0;
+}
+.agrid td {
+  height: var(--row-h); padding: 0 12px; border-right: 0; border-bottom: 1px solid var(--line-soft);
+  background: var(--surface); vertical-align: middle;
+}
+.agrid td[data-field] { height: var(--row-h); }
+.agrid tbody tr:hover td { background: var(--surface-2); }
+.agrid .grp-head td {
+  background: var(--surface); padding: 12px 12px 8px; border-bottom: 1px solid var(--line-soft);
+}
+.agrid-wrap[data-density="compact"] .agrid th { padding: 7px 10px; }
+.agrid-wrap[data-density="compact"] .agrid td,
+.agrid-wrap[data-density="compact"] .agrid td[data-field] { height: 32px; padding: 0 10px; font-size: 13px; }
+.pill { padding: 2px 10px; font-size: 12.5px; font-weight: 600; line-height: 1.4; }
+
+/* База Работници (/candidates): Kompas pill filter bar + crisp rounded white table card */
+.workers-filters { gap: 8px; margin: 0 0 14px; }
+.workers-filters input[name=q] {
+  min-width: 260px; height: 36px; min-height: 36px; padding: 0 12px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-size: var(--t-sm);
+}
+.workers-filters select {
+  height: 32px; min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-pill);
+  background: var(--surface); color: var(--ink-2); font: 550 var(--t-sm)/1 var(--font);
+}
+.workers-filters select:hover { border-color: color-mix(in oklch, var(--line) 70%, var(--ink)); color: var(--ink); }
+.workers-filters .check { font-size: var(--t-sm); color: var(--ink-2); }
+.workers-filters .btn.small { height: 32px; min-height: 32px; border-radius: var(--r-pill); padding: 0 13px; font-size: var(--t-sm); }
+
+.workers-table-wrap {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card);
+  overflow: auto; scrollbar-width: thin;
+}
+.workers-table-wrap .group-head { padding: 14px 14px 6px; margin: 0; font-size: var(--t-sm); color: var(--ink); }
+table.list.workers-table { border: 0; border-radius: 0; font-size: 13.5px; }
+table.list.workers-table th {
+  position: sticky; top: 0; z-index: 2; padding: 10px 12px; background: var(--surface-2);
+  border-bottom: 1px solid var(--line); font: 600 12.5px/1.2 var(--font); color: var(--muted); white-space: nowrap;
+}
+table.list.workers-table td {
+  height: var(--row-h); padding: 6px 12px; border-bottom: 1px solid var(--line-soft);
+  vertical-align: middle; white-space: nowrap;
+}
+table.list.workers-table tbody tr.row-link:hover td { background: var(--surface-2); }
+table.list.workers-table .c-ref { font-weight: 600; color: var(--muted); }
+table.list.workers-table .c-name a { display: block; font-weight: 600; color: var(--ink); }
+table.list.workers-table .c-name a:hover { color: var(--accent); }
+table.list.workers-table .c-name small {
+  display: block; font-size: 11.5px; color: var(--faint); letter-spacing: .02em; text-transform: uppercase;
+}
+table.list.workers-table td.run-cell { display: flex; align-items: center; gap: 8px; }
+table.list.workers-table td.run-cell form { display: inline-flex; margin: 0; }
+table.list.workers-table td.run-cell .btn.small { min-height: 26px; padding: 2px 9px; font-size: 12px; border-radius: var(--r-pill); }
+
+@media (max-width: 1120px) {
+  .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .kpi { border-bottom: 1px solid var(--line-soft); }
+  .dash-cols { grid-template-columns: 1fr; }
+}
+@media (max-width: 768px) {
+  main:has(.kpis), main:has(.agrid-wrap), main:has(.workers-table-wrap) { padding: 14px 12px 48px; }
+  .kpis { grid-template-columns: 1fr; }
+  .kpi { border-right: 0; border-bottom: 1px solid var(--line-soft); min-height: 0; }
+  .cal-panel table.cal.week { border-spacing: 0; width: 100%; margin: 0; }
+  .cal-panel table.cal.week td { border-radius: 0; height: auto; background: var(--surface); border-bottom: 1px solid var(--line-soft); }
+  table.list.workers-table td.run-cell { display: flex; flex-direction: column; align-items: stretch; }
+}
