@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "open sans",
+        "createdAt": "2026-12-14T20:25:45.719Z",
+        "reason": "Sanctioned exception: Open Sans is the body font set by the client's Staff Management 2026 Brand Guidelines (docautomate/static/brand-sm.css header, --sm-body-font)"
+      }
+    ]
+  }
+}

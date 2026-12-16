@@ -1,0 +1,6 @@
+<p>Известия за следващите {{ days }} {{ days|count_word('ден','дни') }}:</p>
+<ul>{% for kind, x in items %}
+  {% if kind == 'ending' %}<li>Назначението на <strong>{{ x.name }}</strong> при {{ x.client_name or '—' }} свършва на {{ x.eff_end|bgdate }} – удължаване или ново назначение?</li>
+  {% else %}<li>Срокът на пребиваване на <strong>{{ x.a.name }}</strong> (при {{ x.a.client_name or '—' }}) {{ 'изтече' if x.passed else 'изтича' }} на {{ x.until|bgdate }}.</li>{% endif %}
+{% endfor %}</ul>
+<p>Всички известия: <a href="{{ base }}/leasing">Преотдаване → Известия</a>.</p>

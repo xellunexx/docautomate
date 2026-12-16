@@ -1,0 +1,25 @@
+{% extends 'base.html' %}
+{% block title %}Часове – {{ a.name }}{% endblock %}
+{% block body %}
+{% include '_lease_nav.html' %}
+<p><a href="{{ url_for('lease_admin.hours', client=a.client_employer_id, m=ym) }}" data-help="hg-back" title="Обратно към часовете на работодателя">← Отработени часове</a></p>
+<h1>№ {{ a.ref_no or a.candidate_id }} {{ a.name }} – {{ a.client_name }}</h1>
+<p class="intro">{{ a.position_title }} · {{ a.start|bgdate }} – {{ a.eff_end|bgdate if a.eff_end else 'без край' }}. Празна клетка = 0. Сивите дни са извън назначението. Потвърдените от работодателя дни се сменят само с причина. Месец с одобрена или издадена фактура не се сменя: поправката се прави в счетоводната програма.</p>
+<p><a class="btn small" href="{{ url_for('lease_admin.hours_grid', aid=a.id, m=prev) }}" data-help="hg-prev" title="Предишният месец">‹</a>
+  <strong>{{ ym[5:] }}.{{ ym[:4] }}</strong>
+  <a class="btn small" href="{{ url_for('lease_admin.hours_grid', aid=a.id, m=next) }}" data-help="hg-next" title="Следващият месец">›</a></p>
+{% if errors %}<div class="flash error">{% for e in errors %}<p>{{ e }}</p>{% endfor %}</div>{% endif %}
+<form method="post" class="panel"><input type="hidden" name="m" value="{{ ym }}">
+<div class="table-wrap"><table class="list hours-grid">
+  <thead><tr><th>Ден</th>{% for t in gr.types %}<th>{{ t.label }}</th>{% endfor %}<th></th></tr></thead>
+  <tbody>{% for r in gr.rows %}
+    <tr class="{{ 'weekend' if r.weekend }}{{ ' outside' if not r.inside }}"><td>{{ r.day|bgdate }}</td>
+      {% for t in gr.types %}<td>{% if r.inside %}<input name="h-{{ r.day.isoformat() }}-{{ t.key }}" value="{{ fmt_h(r.cells[t.key]) if r.cells[t.key] else '' }}" inputmode="decimal" size="4" data-help="hg-cell" title="Часове за деня">{% endif %}</td>{% endfor %}
+      <td class="muted small">{{ 'потвърдени' if r.locked }}</td></tr>
+  {% endfor %}</tbody>
+  <tfoot><tr><th>Общо</th>{% for t in gr.types %}<th>{{ fmt_h(gr.totals[t.key]) }}</th>{% endfor %}<th>{{ fmt_h(gr.total) }}</th></tr></tfoot>
+</table></div>
+<div class="field"><label for="reason">Причина за промяна на потвърдени дни</label><input id="reason" name="reason" value="{{ reason }}" data-help="hg-reason" title="Задължително само ако сменяте потвърдени дни; влиза в историята"></div>
+<button class="btn primary" data-help="hg-save" title="Записва часовете; всяка промяна по дни влиза в историята">Запиши часовете</button>
+</form>
+{% endblock %}

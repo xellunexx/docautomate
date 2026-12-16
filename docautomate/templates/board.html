@@ -1,25 +1,110 @@
 {% extends 'base.html' %}
-{% block title %}Изглед по статуси{% endblock %}
+{% from '_macros.html' import icon %}
+{% block title %}По статуси{% endblock %}
 {% block body %}
-<h1>Изглед по статуси</h1>
-<p class="intro">Колона за всеки статус. Цветната лента значи забавяне. Статусът се сменя ръчно от профила или графика.</p>
-<form class="filters" method="get" aria-label="Филтри">
-  {% include '_dash_filters.html' %}
-  <button class="btn" title="Прилага филтрите">Покажи</button>
-  {% if request.args %}<a class="btn link" href="{{ url_for('board') }}" title="Маха филтрите">Изчисти</a>{% endif %}
-</form>
-<div class="board">
+<div class="page-head">
+  <div>
+    <h1>По статуси</h1>
+    <p class="intro">Колона за всеки статус. Закъснелите са най-горе; всяка колона се превърта сама.</p>
+  </div>
+</div>
+<div class="toolbar board-toolbar">
+  <form class="filters board-filters" method="get" aria-label="Филтри">
+    {% include '_dash_filters.html' %}
+    <button class="btn small" data-help="apply" title="Прилага филтрите">Покажи</button>
+    {% if request.args %}<a class="btn link" href="{{ url_for('board') }}" data-help="clear" title="Маха филтрите">Изчисти</a>{% endif %}
+  </form>
+  <span class="tb-sp"></span>
+  <div class="board-toggles js-only">
+    <label class="toggle"><input type="checkbox" id="board-compact" data-help="compact" title="Показва картите на един ред, за да се виждат повече работници наведнъж. Махането на отметката връща пълните карти. Изборът се помни в този браузър."><span>Компактно</span></label>
+    <label class="toggle"><input type="checkbox" id="board-hide-empty" checked data-help="board-hide-empty" title="Свива празните колони в тесни вертикални ленти, за да има повече място за статусите с работници. Изборът се помни в този браузър."><span>Свий празните</span></label>
+  </div>
+</div>
+{% set PHASE = {
+  'Нов': 'prep',
+  'Подаден за апостил': 'prep',
+  'Изпратен легализация': 'prep',
+  'Готови документи': 'prep',
+  'Подаден Миграция': 'mig',
+  'Подаден АЗ': 'mig',
+  'Получено разрешение': 'mig',
+  'Интервю за виза': 'visa',
+  'Преминал интервю': 'visa',
+  'Получена виза': 'visa',
+  'Пристигане България': 'live',
+  'Работещ': 'live'
+} %}
+<div class="board" id="board" data-compact="0" aria-label="Колони по статус">
 {% for status, cards in cols.items() %}
-  <section class="board-col">
-    <h2>{{ status }} <span class="muted">{{ cards|length }}</span></h2>
-    {% for c in cards %}
-    <a class="board-card delay-{{ c.delay or 'none' }}" href="{{ url_for('candidate', cid=c.r.id) }}" title="Отваря профила на работника">
-      <b>№ {{ c.r.ref_no }} {{ c.r.name_cyr or c.r.name_lat }}</b>
-      <span>{{ c.r.employer or 'без работодател' }}</span>
-      <small>{{ c.r.assigned }}{% if c.days_in_status is not none %} · {{ c.days_in_status }} дни{% endif %}</small>
-    </a>
-    {% else %}<p class="muted small">—</p>{% endfor %}
+  {# late first (red, then orange), each group in the order the server gave; separate red/orange clock badges #}
+  {% set red = cards|selectattr('delay', 'eq', 'red')|list %}
+  {% set orange = cards|selectattr('delay', 'eq', 'orange')|list %}
+  {% set late = red + orange %}
+  {% set ph = PHASE.get(status, 'prep') %}
+  <section class="board-col col ph-{{ ph }}{{ ' empty thin' if not cards }}" data-status="{{ status }}" aria-label="{{ status }}, {{ cards|length }}">
+    <div class="col-h board-head">
+      <span class="col-dot" aria-hidden="true"></span>
+      <h2>{{ status }}</h2>
+      <b class="col-c board-n" title="Работници в този статус">{{ cards|length }}</b>
+      {% if red %}<span class="col-late red" title="Червени закъснели">{{ icon('clock') }}{{ red|length }}</span>{% endif %}
+      {% if orange %}<span class="col-late orange" title="Оранжеви закъснели">{{ icon('clock') }}{{ orange|length }}</span>{% endif %}
+    </div>
+    <ul class="col-b board-cards">
+    {% for c in late + (cards|rejectattr('delay')|list) %}
+      {% set has_assignee = c.r.assigned_user_id is not none and (c.r.assigned or '')|trim and (c.r.assigned or '')|trim != 'Без отговорник' %}
+      {% set aname = (c.r.assigned or '')|trim if has_assignee else '' %}
+      {% set aparts = aname.split() %}
+      {% set ainit = (aparts[0][0] ~ (aparts[1][0] if aparts|length > 1 else (aparts[0][1] if aparts[0]|length > 1 else '')))|upper if aparts else '–' %}
+      <li>
+        <a class="card board-card delay-{{ c.delay or 'none' }}{{ ' d-' ~ c.delay if c.delay }}" href="{{ url_for('candidate', cid=c.r.id) }}" data-help="card" title="Отваря профила на работника">
+          <span class="card-n">{{ c.r.name_cyr or c.r.name_lat }}</span>
+          <span class="card-m"><span class="ref">№ {{ c.r.ref_no }}</span><span class="card-e">{{ c.r.employer or 'без работодател' }}</span></span>
+          <span class="card-f">
+            <span class="av{{ ' av-none' if not aname }}" title="{{ aname or 'Без отговорник' }}">{{ ainit }}</span>
+            {% if c.days_in_status is not none %}
+            <span class="{{ 'late late-' ~ c.delay if c.delay else 'days' }}">{% if c.delay %}{{ icon('clock') }}{% endif %}{{ c.days_in_status }} {{ c.days_in_status|days_bg }}</span>
+            {% endif %}
+          </span>
+        </a>
+      </li>
+    {% else %}<li class="col-none">Никой в този статус</li>{% endfor %}
+    </ul>
   </section>
 {% endfor %}
 </div>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  /* Компас По статуси: „Компактно“ (da-board-compact) и „Свий празните“ (da-board-hide-empty), пазят се в браузъра */
+  var compactEl = document.getElementById('board-compact');
+  var hideEl = document.getElementById('board-hide-empty');
+  var board = document.getElementById('board');
+  if (!board) return;
+  function getStore(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function setStore(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+
+  function applyCompact(on, keep) {
+    board.dataset.compact = on ? '1' : '0';
+    board.classList.toggle('compact', on);
+    if (compactEl) compactEl.checked = on;
+    if (keep) setStore('da-board-compact', on ? '1' : '0');
+  }
+  function applyHideEmpty(on, keep) {
+    board.querySelectorAll('.col.empty').forEach(function (col) {
+      col.classList.toggle('thin', on);
+    });
+    if (hideEl) hideEl.checked = on;
+    if (keep) setStore('da-board-hide-empty', on ? '1' : '0');
+  }
+
+  var savedCompact = getStore('da-board-compact');
+  applyCompact(savedCompact === '1', false);
+  var savedHide = getStore('da-board-hide-empty');
+  applyHideEmpty(savedHide !== '0', false);
+
+  if (compactEl) compactEl.addEventListener('change', function () { applyCompact(compactEl.checked, true); });
+  if (hideEl) hideEl.addEventListener('change', function () { applyHideEmpty(hideEl.checked, true); });
+})();
+</script>
 {% endblock %}

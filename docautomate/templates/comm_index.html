@@ -1,0 +1,376 @@
+{% extends 'base.html' %}
+{% block title %}Комуникация{% endblock %}
+{% block body %}
+<div class="toolbar">
+  <div>
+    <h1>Комуникация</h1>
+    <p class="intro">Масово или подбрано изпращане на писма по имейл до работници и работодатели с филтри, променливи и история на кампаниите.</p>
+  </div>
+  <div class="form-actions">
+    <a class="btn {{ 'primary' if audience == 'workers' }}" href="{{ url_for('communications', audience='workers') }}" data-help="comm-tab-workers" title="Филтриране и изпращане до работници">Работници</a>
+    <a class="btn {{ 'primary' if audience == 'employers' }}" href="{{ url_for('communications', audience='employers') }}" data-help="comm-tab-employers" title="Филтриране и изпращане до работодатели">Работодатели</a>
+    <a class="btn" href="{{ url_for('communications_templates') }}" data-help="comm-templates-link" title="Управление на запазените шаблони за писма">Шаблони</a>
+    <a class="btn" href="{{ url_for('communications_history') }}" data-help="comm-history-link" title="Списък с предишни изпращания и резултати">История</a>
+  </div>
+</div>
+
+{% if not mail_ok %}
+<div class="flash warn">Пощата за изпращане не е настроена в „Настройки → Поща“. Можете да преглеждате списъците и шаблоните, но изпращането е заключено.</div>
+{% endif %}
+
+<section class="card">
+  <h2>Филтри ({{ 'Работници' if audience == 'workers' else 'Работодатели' }})</h2>
+  <form method="get" action="{{ url_for('communications') }}" class="grid-form">
+    <input type="hidden" name="audience" value="{{ audience }}">
+    <div class="field">
+      <label for="comm-q">Търсене</label>
+      <div class="comm-ac" data-audience="{{ audience }}" data-suggest-url="{{ url_for('communications_suggest') }}">
+        <input id="comm-q" type="search" name="q" value="{{ wf.q if audience == 'workers' else ef.q }}"
+               placeholder="Име, паспорт, имейл, номер…" autocomplete="off" autocorrect="off"
+               autocapitalize="off" spellcheck="false" role="combobox" aria-autocomplete="list"
+               aria-expanded="false" aria-controls="comm-ac-menu" data-help="comm-q"
+               title="Търсене по име (кирилица или латиница), паспорт, имейл, телефон или номер">
+        <div id="comm-ac-menu" class="comm-ac-menu" role="listbox" hidden></div>
+      </div>
+    </div>
+    <div class="field">
+      <label for="comm-email-state">Имейл адрес</label>
+      {% set cur_es = wf.email_state if audience == 'workers' else ef.email_state %}
+      <select id="comm-email-state" name="email_state" data-help="comm-email-state" title="Филтър по наличие на имейл адрес">
+        <option value="all" {{ 'selected' if cur_es == 'all' }}>Всички</option>
+        <option value="has" {{ 'selected' if cur_es == 'has' }}>Само с имейл</option>
+        <option value="missing" {{ 'selected' if cur_es == 'missing' }}>Без имейл</option>
+      </select>
+    </div>
+
+    {% if audience == 'workers' %}
+    <div class="field">
+      <label for="comm-country">Държава</label>
+      <select id="comm-country" name="country" multiple size="4" data-help="comm-country" title="Изберете една или повече държави на гражданство">
+        <option value="none" {{ 'selected' if 'none' in wf.country }}>— без държава —</option>
+        {% for c in choices.countries %}
+        <option value="{{ c.id }}" {{ 'selected' if (c.id|string) in wf.country }}>{{ c.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="comm-status">Статус</label>
+      <select id="comm-status" name="status" multiple size="4" data-help="comm-status" title="Изберете един или повече статуси на кандидатите">
+        {% for s in choices.statuses %}
+        <option value="{{ s }}" {{ 'selected' if s in wf.status }}>{{ s }}</option>
+        {% endfor %}
+      </select>
+      <label class="check" style="margin-top:6px;">
+        <input type="checkbox" name="exclude_new_refused" value="1" {{ 'checked' if wf.exclude_new_refused }} data-help="comm-excl-nr" title="Скрива работниците със статус Нов или Отказ">
+        Без „Нов“ и „Отказ“
+      </label>
+    </div>
+    <div class="field">
+      <label for="comm-employer">Работодател</label>
+      <select id="comm-employer" name="employer" multiple size="4" data-help="comm-employer" title="Филтриране по един или повече работодатели">
+        <option value="none" {{ 'selected' if 'none' in wf.employer }}>— без работодател —</option>
+        {% for e in choices.employers %}
+        <option value="{{ e.id }}" {{ 'selected' if (e.id|string) in wf.employer }}>{{ e.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="comm-position">Длъжност</label>
+      <select id="comm-position" name="position" multiple size="4" data-help="comm-position" title="Филтриране по длъжност">
+        {% for p in choices.positions %}
+        <option value="{{ p.id }}" {{ 'selected' if (p.id|string) in wf.position }}>{{ p.title }}{{ ' (' ~ p.employer_name ~ ')' if p.employer_name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="comm-visa">Тип виза</label>
+      <select id="comm-visa" name="visa_type" multiple size="3" data-help="comm-visa" title="Филтриране по тип виза">
+        {% for v in choices.visa_types %}
+        <option value="{{ v }}" {{ 'selected' if v in wf.visa_type }}>{{ v }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="comm-contact">Контакт</label>
+      <select id="comm-contact" name="contact" multiple size="3" data-help="comm-contact" title="Филтриране по колона Контакт (партньор или източник)">
+        {% for ct in choices.contacts %}
+        <option value="{{ ct }}" {{ 'selected' if ct in wf.contact }}>{{ ct }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="comm-assigned">Отговорник</label>
+      <select id="comm-assigned" name="assigned" multiple size="3" data-help="comm-assigned" title="Филтриране по отговорен служител">
+        <option value="none" {{ 'selected' if 'none' in wf.assigned }}>— без отговорник —</option>
+        {% for u in choices.users %}
+        <option value="{{ u.id }}" {{ 'selected' if (u.id|string) in wf.assigned }}>{{ u.full_name or u.username }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="comm-gender">Пол</label>
+      <select id="comm-gender" name="gender" data-help="comm-gender" title="Филтриране по пол">
+        <option value="" {{ 'selected' if not wf.gender }}>Всички</option>
+        <option value="M" {{ 'selected' if wf.gender == 'M' }}>Мъж</option>
+        <option value="F" {{ 'selected' if wf.gender == 'F' }}>Жена</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="comm-stage-preset">Етап и срокове</label>
+      <select id="comm-stage-preset" name="stage_preset" data-help="comm-stage-preset" title="Бърз избор на група по наближаващо интервю, пребиваване или лична карта">
+        <option value="" {{ 'selected' if not wf.stage_preset }}>Всички</option>
+        <option value="upcoming_interview" {{ 'selected' if wf.stage_preset == 'upcoming_interview' }}>Предстоящо интервю (30 дни)</option>
+        <option value="expiring_residence" {{ 'selected' if wf.stage_preset == 'expiring_residence' }}>Изтичащо пребиваване (60 дни)</option>
+        <option value="arrived_no_lk" {{ 'selected' if wf.stage_preset == 'arrived_no_lk' }}>Пристигнал без взета ЛК</option>
+        <option value="has_permit_no_visa" {{ 'selected' if wf.stage_preset == 'has_permit_no_visa' }}>С разрешение, без виза</option>
+      </select>
+    </div>
+    {% if leasing %}
+    <div class="field">
+      <label for="comm-intake-status">Въпросник за кандидати</label>
+      <select id="comm-intake-status" name="intake_status" data-help="comm-intake-status" title="Филтриране според статуса на попълнения въпросник">
+        <option value="" {{ 'selected' if not wf.intake_status }}>Всички</option>
+        <option value="none" {{ 'selected' if wf.intake_status == 'none' }}>Няма изпратена покана</option>
+        <option value="pending" {{ 'selected' if wf.intake_status == 'pending' }}>Изпратена покана (непопълнен)</option>
+        <option value="submitted" {{ 'selected' if wf.intake_status == 'submitted' }}>Попълнен (чака преглед)</option>
+        <option value="approved" {{ 'selected' if wf.intake_status == 'approved' }}>Одобрен</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="comm-lease-state">Наемане и резервации</label>
+      <select id="comm-lease-state" name="lease_state" data-help="comm-lease-state" title="Филтриране по заетост на работника за преотдаване">
+        <option value="" {{ 'selected' if not wf.lease_state }}>Всички</option>
+        <option value="free" {{ 'selected' if wf.lease_state == 'free' }}>Свободен</option>
+        <option value="reserved" {{ 'selected' if wf.lease_state == 'reserved' }}>С чакаща резервация</option>
+        <option value="assigned" {{ 'selected' if wf.lease_state == 'assigned' }}>Нает в момента</option>
+        <option value="inactive" {{ 'selected' if wf.lease_state == 'inactive' }}>Неактивен</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="comm-media-filter">Видео и автобиография</label>
+      <select id="comm-media-filter" name="media_filter" data-help="comm-media-filter" title="Филтриране по наличие на видео или автобиография">
+        <option value="" {{ 'selected' if not wf.media_filter }}>Всички</option>
+        <option value="has_video" {{ 'selected' if wf.media_filter == 'has_video' }}>Има видео</option>
+        <option value="no_video" {{ 'selected' if wf.media_filter == 'no_video' }}>Без видео</option>
+        <option value="has_cv" {{ 'selected' if wf.media_filter == 'has_cv' }}>Има автобиография</option>
+        <option value="no_cv" {{ 'selected' if wf.media_filter == 'no_cv' }}>Без автобиография</option>
+      </select>
+    </div>
+    {% endif %}
+    {% else %}
+    <div class="field">
+      <label for="comm-emp-filter">Група работодатели</label>
+      <select id="comm-emp-filter" name="emp_filter" data-help="comm-emp-filter" title="Филтър по активност на работодателите">
+        <option value="all" {{ 'selected' if ef.emp_filter == 'all' }}>Всички</option>
+        <option value="has_workers" {{ 'selected' if ef.emp_filter == 'has_workers' }}>С работници</option>
+        <option value="has_cases" {{ 'selected' if ef.emp_filter == 'has_cases' }}>Със случаи</option>
+        {% if leasing %}
+        <option value="has_reservations" {{ 'selected' if ef.emp_filter == 'has_reservations' }}>С активни резервации</option>
+        <option value="unpaid_invoices" {{ 'selected' if ef.emp_filter == 'unpaid_invoices' }}>С неплатени фактури</option>
+        {% endif %}
+      </select>
+    </div>
+    {% endif %}
+
+    <div id="comm-picked-tray" class="comm-picked-tray wide" hidden></div>
+
+    <div class="form-actions wide">
+      <button class="btn primary" data-help="comm-apply" title="Прилага избраните филтри върху списъка по-долу">Приложи</button>
+      <a class="btn" href="{{ url_for('communications', audience=audience) }}" data-help="comm-clear" title="Премахва всички филтри">Изчисти</a>
+    </div>
+  </form>
+</section>
+
+{% if audience == 'workers' %}
+<details class="card" style="margin-bottom:16px;">
+  <summary data-help="comm-import-toggle" title="Бързо попълване на липсващи имейли от файл или списък по паспорт или име">Бърз импорт на имейли на работници (CSV или поставяне на редове)</summary>
+  <form method="post" action="{{ url_for('communications_import_emails') }}" enctype="multipart/form-data" class="grid-form" style="margin-top:12px;">
+    <div class="field">
+      <label for="comm-import-file">CSV файл (колони за паспорт или име и имейл)</label>
+      <input id="comm-import-file" type="file" name="email_file" accept=".csv,.txt" data-help="comm-import-file" title="Качете текстови или табличен файл с паспорти, имена и имейли">
+    </div>
+    <div class="field wide">
+      <label for="comm-import-text">Или поставете редове (например: номер на паспорт, имейл или име, имейл)</label>
+      <textarea id="comm-import-text" name="raw_emails" rows="3" data-help="comm-import-text" title="По един запис на ред, разделен със запетая или точка и запетая"></textarea>
+    </div>
+    <div class="form-actions">
+      <button class="btn" data-help="comm-import-submit" title="Сравнява по паспорт или име и записва новите имейли в досиетата на работниците">Зареди имейлите</button>
+    </div>
+  </form>
+</details>
+{% endif %}
+
+<section class="card">
+  <div class="toolbar">
+    <div>
+      <h2>Получатели ({{ rows|length }} намерени, {{ with_email }} с валиден имейл)</h2>
+      <p class="muted small">Избрани за изпращане: <strong id="comm-selected-count">0</strong></p>
+    </div>
+    <div class="form-actions">
+      <button type="button" class="btn" id="comm-pick-all" data-help="comm-pick-all" title="Маркира всички показани редове с валиден имейл">Избери всички с имейл</button>
+      <button type="button" class="btn" id="comm-pick-none" data-help="comm-pick-none" title="Маха отметките от всички получатели">Махни избора</button>
+    </div>
+  </div>
+  {% if rows %}
+  <div style="overflow-x:auto;">
+    <table class="list">
+      <thead>
+        <tr>
+          <th style="width:32px;"><input type="checkbox" id="comm-select-all" data-help="comm-select-all" title="Избира или премахва всички редове с валиден имейл"></th>
+          <th>Име</th>
+          <th>Имейл</th>
+          {% if audience == 'workers' %}
+          <th>Паспорт</th>
+          <th>Държава</th>
+          <th>Работодател</th>
+          <th>Статус</th>
+          <th>Виза</th>
+          {% else %}
+          <th>ЕИК</th>
+          <th>Представляващ</th>
+          <th>Работници</th>
+          <th>Случаи</th>
+          {% endif %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td>
+            <input type="checkbox" class="comm-row-check" value="{{ r.id }}" {{ 'disabled' if not r.valid_email }} data-help="comm-row-check" title="{{ 'Изберете получателя за изпращане' if r.valid_email else 'Няма валиден имейл адрес' }}">
+          </td>
+          <td>
+            {% if audience == 'workers' %}
+            <a href="{{ url_for('candidate', cid=r.id) }}" target="_blank" data-help="comm-row-open" title="Отваря досието на работника в нов раздел">{{ r.name_lat or r.name_cyr }}</a>
+            {% else %}
+            <a href="{{ url_for('employer', eid=r.id) }}" target="_blank" data-help="comm-row-open" title="Отваря досието на работодателя в нов раздел">{{ r.name }}</a>
+            {% endif %}
+          </td>
+          <td>
+            {% if r.valid_email %}
+            {{ r.valid_email }}
+            {% elif r.email %}
+            <span class="tag warn">невалиден: {{ r.email }}</span>
+            {% else %}
+            <span class="muted small">няма имейл</span>
+            {% endif %}
+          </td>
+          {% if audience == 'workers' %}
+          <td>{{ r.passport_no }}</td>
+          <td>{{ r.country_name }}</td>
+          <td>{{ r.employer_name }}</td>
+          <td><span class="tag">{{ r.status }}</span></td>
+          <td>{{ r.visa_type }}</td>
+          {% else %}
+          <td>{{ r.eik }}</td>
+          <td>{{ r.rep_name }}</td>
+          <td>{{ r.worker_count }}</td>
+          <td>{{ r.case_count }}</td>
+          {% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">Няма записи, отговарящи на зададените филтри.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Съобщение</h2>
+  <form id="comm-send-form" method="post" action="{{ url_for('communications_send') }}" enctype="multipart/form-data" class="grid-form">
+    <input type="hidden" name="audience" value="{{ audience }}">
+    <input type="hidden" id="comm-template-id" name="template_id" value="">
+    <input type="hidden" name="filter_json" value="{{ (wf if audience == 'workers' else ef)|tojson }}">
+    <div id="comm-hidden-ids"></div>
+
+    <div class="field">
+      <label for="comm-template-pick">Зареди от шаблон</label>
+      <select id="comm-template-pick" data-help="comm-template-pick" title="Попълва темата и текста от запазен шаблон">
+        <option value="">— без шаблон —</option>
+        {% for t in templates %}
+        <option value="{{ t.id }}" data-subject="{{ t.subject }}" data-body="{{ t.body }}">{{ t.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="field wide">
+      <label for="comm-subject">Тема</label>
+      <input id="comm-subject" name="subject" required data-help="comm-subject" title="Заглавие на имейла; поддържа променливи в двойни скоби">
+    </div>
+
+    <div class="field wide">
+      <label for="comm-body">Текст на писмото</label>
+      <textarea id="comm-body" name="body" rows="8" required data-help="comm-body" title="Текстът се изпраща персонално до всеки избран получател"></textarea>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+        <button type="button" class="btn comm-var-chip" data-token="{{ '{{name_lat}}' }}" data-help="comm-var-chip" title="Вмъква име на латиница в текста"><code>{{ '{{name_lat}}' }}</code></button>
+        <button type="button" class="btn comm-var-chip" data-token="{{ '{{name_cyr}}' }}" data-help="comm-var-chip" title="Вмъква име на кирилица в текста"><code>{{ '{{name_cyr}}' }}</code></button>
+        <button type="button" class="btn comm-var-chip" data-token="{{ '{{employer}}' }}" data-help="comm-var-chip" title="Вмъква име на работодателя"><code>{{ '{{employer}}' }}</code></button>
+        {% if audience == 'workers' %}
+        <button type="button" class="btn comm-var-chip" data-token="{{ '{{position}}' }}" data-help="comm-var-chip" title="Вмъква длъжността"><code>{{ '{{position}}' }}</code></button>
+        <button type="button" class="btn comm-var-chip" data-token="{{ '{{status}}' }}" data-help="comm-var-chip" title="Вмъква текущия статус"><code>{{ '{{status}}' }}</code></button>
+        <button type="button" class="btn comm-var-chip" data-token="{{ '{{interview_date}}' }}" data-help="comm-var-chip" title="Вмъква датата за интервю за виза"><code>{{ '{{interview_date}}' }}</code></button>
+        {% if leasing %}
+        <button type="button" class="btn comm-var-chip" data-token="{{ '{{intake_link}}' }}" data-help="comm-var-chip" title="Генерира персонална връзка за въпросника за всеки работник"><code>{{ '{{intake_link}}' }}</code></button>
+        {% endif %}
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="comm-attachments">Прикачени файлове (до 10 MB общо)</label>
+      <input id="comm-attachments" type="file" name="attachments" multiple data-help="comm-attachments" title="Добавете файлове към всяко изпратено писмо">
+    </div>
+
+    <div class="field">
+      <label for="comm-test-email">Адрес за тестово писмо</label>
+      <input id="comm-test-email" type="email" name="test_email" placeholder="info@example.com" data-help="comm-test-email" title="Имейл, до който да се изпрати едно пробно писмо">
+    </div>
+
+    <div class="field wide">
+      <label class="check">
+        <input id="comm-force-resend" type="checkbox" name="force_resend" value="1" data-help="comm-force-resend" title="Изпраща и до получатели, които вече са получили същата тема през последните 24 часа">
+        Разреши повторно изпращане (игнорира защитата от дублиране за 24 часа)
+      </label>
+    </div>
+
+    <div id="comm-picked-tray" class="comm-picked-tray wide" hidden></div>
+
+    <div class="form-actions wide">
+      <button type="button" class="btn" id="comm-preview-btn" data-help="comm-preview-btn" title="Показва как ще изглежда писмото за първия избран получател">Преглед</button>
+      <button type="submit" class="btn" name="test_only" value="1" data-help="comm-test-btn" title="Изпраща едно тестово писмо до посочения адрес" {{ 'disabled' if not mail_ok }}>Изпрати тест</button>
+      <button type="submit" class="btn primary" id="comm-send-btn" data-mail-ready="{{ '1' if mail_ok else '0' }}" data-help="comm-send-btn" title="Стартира изпращането поотделно до всички избрани получатели с валиден имейл" {{ 'disabled' if not mail_ok }}>Изпрати до избраните</button>
+    </div>
+  </form>
+
+  <div id="comm-preview-box" class="panel" hidden style="margin-top:16px;">
+    <p id="comm-preview-meta" class="muted small"></p>
+    <p><strong id="comm-preview-subj"></strong></p>
+    <iframe id="comm-preview-frame" style="width:100%;height:320px;border:1px solid #d1d5db;border-radius:6px;background:#fff;"></iframe>
+  </div>
+</section>
+
+{% if recent_campaigns %}
+<section class="card">
+  <h2>Последни кампании</h2>
+  <table class="list">
+    <thead><tr><th>№</th><th>Дата</th><th>Аудитория</th><th>Тема</th><th>Изпратени</th><th>Статус</th></tr></thead>
+    <tbody>
+      {% for c in recent_campaigns %}
+      <tr>
+        <td><a href="{{ url_for('communications_campaign', cid=c.id) }}" data-help="comm-camp-open" title="Отваря отчета за кампанията">#{{ c.id }}</a></td>
+        <td>{{ c.created_at[:16] }}</td>
+        <td>{{ 'Работници' if c.audience == 'workers' else 'Работодатели' }}</td>
+        <td>{{ c.subject }}</td>
+        <td>{{ c.sent_count }} / {{ c.total_count }}</td>
+        <td><span class="tag {{ 'ok' if c.status == 'done' else ('warn' if c.status in ('partial','failed') else '') }}">{{ c.status }}</span></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+<script src="{{ url_for('static', filename='comm.js') }}" defer></script>
+{% endblock %}

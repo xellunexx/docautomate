@@ -1,0 +1,16 @@
+{% extends 'base.html' %}
+{% from '_macros.html' import field, error_box %}
+{% block title %}{{ 'Промяна' if row else 'Нов запис' }} · работа в Непал{% endblock %}
+{% block body %}
+<p class="crumbs"><a href="{{ url_for('candidates') }}">База Работници</a> / <a href="{{ url_for('worker_profile', cid=worker.id) }}">трудов профил №{{ worker.ref_no or worker.id }}</a> /</p>
+<h1>{{ 'Промяна на работа в Непал' if row else 'Нова работа в Непал' }}</h1>
+<p class="intro">Запис за предишна работа на {{ worker.name_cyr or worker.name_lat }}. Работодателят тук е свободен текст, защото фирмата не е в българската база.</p>
+{{ error_box(errors) }}
+<form method="post" class="grid-form">
+  {% for f in fields %}{{ field(f, values, errors) }}{% endfor %}
+  <div class="form-actions">
+    <button class="btn primary" data-help="save" title="Записва този период от предишната работа в трудовия профил. Не променя основните данни на работника">Запиши записа</button>
+    <a class="btn link" href="{{ url_for('worker_profile', cid=worker.id) }}#nepal" data-help="cancel" title="Връща към трудовия профил без да записва новите промени">откажи</a>
+  </div>
+</form>
+{% endblock %}

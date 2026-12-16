@@ -8,8 +8,8 @@ Staff can edit or add countries in the app.
 
 COUNTRIES = [
     ("UZB", "Узбекистан", "Република Узбекистан", "Республики Узбекистан", "Республикой Узбекистан", []),
-    ("NPL", "Непал", "Федерална демократична република Непал", "Федеративной Демократической Республики Непал",
-     "Федеративной Демократической Республикой Непал", ["непал"]),
+    ("NPL", "Непал", "Република Непал", "Республики Непал",
+     "Республикой Непал", ["непал", "федерална демократична република непал"]),
     ("IND", "Индия", "Република Индия", "Республики Индия", "Республикой Индия", []),
     ("KGZ", "Киргизстан", "Киргизка република", "Кыргызской Республики", "Кыргызской Республикой",
      ["киргизия", "кыргызстан"]),
@@ -54,7 +54,7 @@ COUNTRIES = [
 # embassy that issues the D visa (used in the Invitation Letter). Editable in the app (Държави).
 COUNTRY_EN = {
     "UZB": ("Republic of Uzbekistan", ""),
-    "NPL": ("Federal Democratic Republic of Nepal", "New Delhi, India"),
+    "NPL": ("Republic of Nepal", "New Delhi, India"),
     "IND": ("Republic of India", "New Delhi, India"),
     "KGZ": ("Kyrgyz Republic", ""),
     "TJK": ("Republic of Tajikistan", ""),

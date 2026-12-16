@@ -98,9 +98,12 @@ def test_mail_schedule_and_send(client, app, monkeypatch):
     client.post("/settings/mail", data={"smtp_password": "", "smtp_host": "smtp.example.com"})
     assert mailer.settings(c)["smtp_password"] == "secret"  # empty keeps the stored password
     assert mailer.configured(c)
-    # Monday 30.11.2026 at 08:00 → daily + weekly; 1 December → daily + monthly
+    # Monday 30.11.2026 at 08:00 → daily + weekly (November's monthly report went out on the 1st);
+    # 1 December → daily + monthly, and the weekly one of 30.11 too while it is not sent (catch-up, battery D8-02)
+    c.execute("INSERT INTO mail_log (kind, period, recipients, ok, error) VALUES ('residence','2026-11','x',1,'')")
+    c.commit()
     assert [k for k, _ in mailer.due(c, datetime(2026, 11, 30, 8, 0))] == ["delays", "movement"]
-    assert [k for k, _ in mailer.due(c, datetime(2026, 12, 1, 9, 0))] == ["delays", "residence"]
+    assert [k for k, _ in mailer.due(c, datetime(2026, 12, 1, 9, 0))] == ["delays", "movement", "residence"]
 
     sent = []
 
@@ -160,3 +163,119 @@ def test_mail_settings_can_come_from_env_and_the_screen_wins(client, app, monkey
     mailer.save_settings(c, {"mail_from": "other@example.com", "smtp_host": ""})
     s = mailer.settings(c)
     assert s["mail_from"] == "other@example.com" and s["smtp_host"] == "smtp.example.com"  # empty on screen = .env
+
+
+def test_filter_button_keeps_the_period_navigation_and_the_view(client):
+    """Bug found in the UI-text audit: the От/До fields are always filled, so „Покажи“ made every period
+    'custom' and the ‹ днес › arrows disappeared; the links днес/Седмица/Месец dropped the filters."""
+    from datetime import date
+    from docautomate import reports
+    s, e = reports.month_bounds(date.today())
+    html = client.get(f"/?view=month&from={s:%d.%m.%Y}&to={e:%d.%m.%Y}&visa=3+години").data.decode()
+    assert 'data-help="cal-prev"' in html                     # still the month view with arrows
+    assert 'name="view" value="month"' in html                 # the filter form keeps the view
+    for label in ("днес", "Седмица", "Месец"):                 # navigation keeps the visa filter
+        link = [ln for ln in html.splitlines() if f">{label}</a>" in ln][0]
+        assert "visa=3" in link, label
+    # a really different period is still a custom one
+    html = client.get("/?from=01.01.2026&to=15.01.2026").data.decode()
+    assert 'data-help="cal-prev"' not in html
+
+
+def test_mail_links_default_to_the_public_address(app, monkeypatch):
+    """Found in the UI-text audit: without a saved address the e-mail links pointed at 127.0.0.1, which a
+    colleague's computer cannot open. On the server the public address (PORTAL_HOSTS) is the default."""
+    from pathlib import Path
+    from docautomate import mailer
+    from docautomate.db import connect
+    monkeypatch.setenv("PORTAL_HOSTS", "staff.example.bg, other.example.bg")
+    conn = connect(Path(app.config["DATABASE"]))
+    assert mailer.settings(conn)["base_url"] == "https://staff.example.bg"
+    conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('base_url', 'https://own.example.bg')")
+    assert mailer.settings(conn)["base_url"] == "https://own.example.bg"      # the screen still wins
+    monkeypatch.delenv("PORTAL_HOSTS")
+    conn.execute("DELETE FROM setting WHERE key='base_url'")
+    assert mailer.settings(conn)["base_url"] == "http://127.0.0.1:5000"       # office PC: as before
+
+
+def test_permit_card_shows_the_permits_received_in_the_period():
+    """Client, 03.12.2026: the period was this week (30.11–06.12) but the card listed permits from October – it
+    showed everyone still in status „Получено разрешение“. The card is the permits received inside От–До."""
+    today = date(2026, 11, 26)
+    rows = [_rows(ref_no=1, status="Получено разрешение", permit_date="2026-11-24"),   # in the period, waiting
+            _rows(ref_no=2, status="Получено разрешение", permit_date="2026-09-01"),   # long ago: not this period
+            _rows(ref_no=3, status="Получено разрешение"),                             # no date: in no period
+            _rows(ref_no=4, status="Интервю за виза", permit_date="2026-11-23"),       # in the period, moved on
+            _rows(ref_no=5, status="Получено разрешение", permit_date="2026-11-30")]   # after the period
+    out = reports.permits(rows, date(2026, 11, 23), date(2026, 11, 29), today)
+    assert [x["r"]["ref_no"] for x in out["rows"]] == [4, 1], "only the period; the earliest permit first"
+    assert [x["days"] for x in out["rows"]] == [3, 2]
+
+
+def test_dashboard_permit_card_and_visa_type_in_reports_and_mails(client, app):
+    eid, pid, cid, case_id = _setup_case(client, app)
+    c = _db(app)
+    monday, _ = reports.week_bounds(date.today())
+    # permit 70 days ago (delayed), arrival this week (an event), residence ending in 30 days: every table shows
+    c.execute("UPDATE candidate SET status='Получено разрешение', permit_date=?, visa_type='3 години',"
+              " arrival_date=?, residence_until=? WHERE id=?",
+              ((date.today() - timedelta(days=70)).isoformat(), monday.isoformat(),
+               (date.today() + timedelta(days=30)).isoformat(), cid))
+    c.commit()
+    def permit_card(page):
+        card = page[page.index('data-help="kpi-permits"'):]
+        return card[:card.index("</details>")]
+    html = client.get("/").data.decode()
+    # the default period is this week: a permit from 70 days ago is not in the card (client, 03.12.2026);
+    # it is still a delay, so the „забавяния“ card keeps it
+    assert "0</b><span>получено разрешение" in html
+    assert "70" not in permit_card(html) and "Няма получени разрешения в този период." in permit_card(html)
+    html = client.get("/reports").data.decode()
+    assert html.count("<th>Тип виза</th>") == 3 and "<td>3 години</td>" in html   # delays, week, residence
+    html = client.get(f"/reports?employer_report={eid}").data.decode()
+    assert html.count("<th>Тип виза</th>") == 4
+    with app.app_context():
+        for kind in ("delays", "movement", "residence"):
+            assert "<th>Тип виза</th>" in mailer.build(c, kind)[1], kind
+    # a permit received this week counts even after the worker moved on; the status column says where they are
+    c.execute("UPDATE candidate SET status='Интервю за виза', permit_date=? WHERE id=?", (monday.isoformat(), cid))
+    c.commit()
+    html = client.get("/").data.decode()
+    assert "1</b><span>получено разрешение" in html and "получени в периода" in html
+    card = permit_card(html)
+    assert "<th>Статус</th>" in card and "<td>Интервю за виза</td>" in card
+    assert f'<td class="num">{(date.today() - monday).days}</td>' in card
+
+
+def test_calendar_includes_filed_date_event_and_filter(client, app):
+    eid, pid, cid, case_id = _setup_case(client, app)
+    monday, sunday = reports.week_bounds(date.today())
+    rows = [_rows(filed_date=monday.isoformat(), arrival_date=sunday.isoformat())]
+    evs = reports.events(rows, monday, sunday)
+    assert [e["field"] for e in evs] == ["filed_date", "arrival_date"]
+    assert [e["label"] for e in reports.events(rows, monday, sunday, ["filed_date"])] == ["Дата на входиране"]
+
+    c = _db(app)
+    c.execute("UPDATE candidate SET filed_date=? WHERE id=?", (monday.isoformat(), cid))
+    c.commit()
+    html = client.get("/").get_data(as_text=True)
+    assert 'value="filed_date"' in html and "Дата на входиране" in html
+    assert "cal-card ev-filed_date" in html
+    filtered = client.get("/?kind=filed_date").get_data(as_text=True)
+    assert "cal-card ev-filed_date" in filtered
+    assert "cal-card ev-filed_date" not in client.get("/?kind=arrival_date").get_data(as_text=True)
+
+
+def test_mail_settings_are_for_the_super_user_only(client, app):
+    """The help text says only the super user sets up the e-mail reports (battery D9-04): a plain user gets 403
+    on the page and on a save, and the saved settings stay as they were."""
+    from conftest import make_user
+    client.post("/settings/mail", data={"smtp_host": "smtp.example.test", "smtp_port": "465"})
+    before = mailer.settings(_db(app))
+    assert before["smtp_host"] == "smtp.example.test"
+    make_user(app, "plain", "Обикновен")
+    plain = app.test_client()
+    assert plain.post("/login", data={"username": "plain", "password": "parola-123"}).status_code == 302
+    assert plain.get("/settings/mail").status_code == 403
+    assert plain.post("/settings/mail", data={"smtp_host": "evil.example.test", "smtp_port": "25"}).status_code == 403
+    assert mailer.settings(_db(app)) == before

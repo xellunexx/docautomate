@@ -1,0 +1,31 @@
+{% extends 'base.html' %}
+{% block title %}Отчети{% endblock %}
+{% block body %}
+{% include '_lease_nav.html' %}
+<h1>Отчети</h1>
+<p class="intro">Маржът: приход по фактурите (без анулираните) минус брутната заплата, осигуровките за сметка на фирмата и поетите разходи, намалени с върнатото от работниците. По работодател разходът на работника се дели според брутото, изработено при всеки работодател. Само за супер юзър.</p>
+<form method="get" class="filters">
+  <label>От месец <input type="month" name="from" value="{{ m_from }}" data-help="rp-from" title="Първият месец"></label>
+  <label>До месец <input type="month" name="to" value="{{ m_to }}" data-help="rp-to" title="Последният месец"></label>
+  <button class="btn" data-help="rp-apply" title="Смята отчета за месеците">Покажи</button>
+</form>
+{% if rep.missing %}<div class="flash warn">{% for x in rep.missing %}<p>{{ x }}</p>{% endfor %}</div>{% endif %}
+{% for title, items, first in [('По месец', rep.months, 'label'), ('По работник', rep.workers, 'name')] %}
+<section class="panel"><h2>{{ title }}</h2><table class="list">
+  <thead><tr><th></th><th>Приход</th><th>Бруто заплати</th><th>Осигуровки (фирма)</th><th>Разходи</th><th>Марж</th></tr></thead>
+  <tbody>{% for x in items %}<tr><td>{{ x[first] }}</td><td>{{ fmt(x.revenue) }}</td><td>{{ fmt(x.gross) }}</td><td>{{ fmt(x.contributions) }}</td><td>{{ fmt(x.extra) }}</td><td><strong>{{ fmt(x.margin) }}</strong></td></tr>
+  {% else %}<tr><td colspan="6" class="muted">Няма данни.</td></tr>{% endfor %}</tbody></table></section>
+{% endfor %}
+<section class="panel"><h2>По работодател</h2><table class="list">
+  <thead><tr><th></th><th>Приход</th><th>Разход (дял)</th><th>Марж</th></tr></thead>
+  <tbody>{% for x in rep.employers %}<tr><td>{{ x.name }}</td><td>{{ fmt(x.revenue) }}</td><td>{{ fmt(x.cost) }}</td><td><strong>{{ fmt(x.margin) }}</strong></td></tr>
+  {% else %}<tr><td colspan="4" class="muted">Няма данни.</td></tr>{% endfor %}</tbody></table></section>
+<section class="panel"><h2>Освобождават се до 30 / 60 дни</h2>
+  {% for n, items in freeing %}<h3>До {{ n }} {{ n|count_word('ден','дни') }} ({{ items|length }})</h3>
+  <ul>{% for st, day, again in items %}<li>№ {{ st.w.ref_no or st.w.id }} {{ st.w.name_lat or st.w.name_cyr }} – {{ st.profession or '—' }}, свободен от {{ day|bgdate }}{% if again %}, отново зает от {{ again|bgdate }}{% endif %}</li>{% else %}<li class="muted">Няма.</li>{% endfor %}</ul>{% endfor %}
+</section>
+<section class="panel"><h2>Неплатени и просрочени фактури</h2><table class="list">
+  <thead><tr><th>Работодател</th><th>Фактура</th><th>Период</th><th>Падеж</th><th>Остават</th><th>Статус</th></tr></thead>
+  <tbody>{% for x in unpaid %}<tr class="{{ 'warn-row' if x.pay.state == 'overdue' }}"><td>{{ x.r.employer }}</td><td>{{ x.r.number }}</td><td>{{ x.month }}</td><td>{{ x.r.due_date|bgdate }}</td><td>{{ fmt(x.pay.left) }}</td><td>{{ x.pay.label }}</td></tr>
+  {% else %}<tr><td colspan="6" class="muted">Няма.</td></tr>{% endfor %}</tbody></table></section>
+{% endblock %}

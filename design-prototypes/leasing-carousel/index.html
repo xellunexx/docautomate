@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="bg">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Карусел с работници · три концепции</title>
+<link rel="stylesheet" href="shared/fonts.css">
+<style>
+  :root {
+    --paper: #FAF9F6; --ink: #0B0F17; --ink-2: #3B4150; --ink-3: #6B7180; --line: rgba(11, 15, 23, .12);
+    --ease: cubic-bezier(.2, .8, .2, 1);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: grid; grid-template-rows: auto 1fr; background: var(--paper); color: var(--ink);
+    font: 400 14px/1.4 "Golos Text", "Segoe UI", system-ui, sans-serif; font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+  .bar {
+    display: flex; align-items: center; gap: 24px; padding: 0 20px; height: 48px;
+    border-bottom: 1px solid var(--line); background: var(--paper); min-width: 0;
+  }
+  .ttl { font-weight: 600; letter-spacing: -.01em; white-space: nowrap; }
+  .ttl span { color: var(--ink-3); font-weight: 400; }
+  .tabs { display: flex; gap: 4px; height: 100%; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab {
+    position: relative; display: flex; align-items: center; gap: 8px; height: 100%; padding: 0 12px;
+    border: 0; background: none; color: var(--ink-3); font: inherit; cursor: pointer; white-space: nowrap;
+    transition: color 160ms var(--ease);
+  }
+  .tab kbd {
+    display: inline-grid; place-items: center; width: 18px; height: 18px; border: 1px solid var(--line);
+    border-radius: 4px; font: 500 11px/1 inherit; color: var(--ink-3); background: #fff;
+  }
+  .tab:hover { color: var(--ink); }
+  .tab[aria-selected="true"] { color: var(--ink); font-weight: 500; }
+  .tab[aria-selected="true"] kbd { border-color: var(--ink); color: var(--ink); }
+  .tab[aria-selected="true"]::after {
+    content: ""; position: absolute; left: 12px; right: 12px; bottom: -1px; height: 2px; background: var(--ink);
+  }
+  .tab:focus-visible, .act:focus-visible { outline: 2px solid var(--ink); outline-offset: -4px; border-radius: 6px; }
+  .side { margin-left: auto; display: flex; align-items: center; gap: 16px; white-space: nowrap; }
+  .act {
+    display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; padding: 6px 0;
+    color: var(--ink-2); font: inherit; cursor: pointer; text-decoration: none;
+  }
+  .act:hover { color: var(--ink); }
+  .act svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  .sw { width: 28px; height: 16px; border-radius: 8px; border: 1px solid var(--ink-3); position: relative; transition: background 160ms var(--ease), border-color 160ms var(--ease); }
+  .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--ink-3); transition: transform 200ms var(--ease), background 160ms; }
+  .act[aria-pressed="true"] .sw { background: var(--ink); border-color: var(--ink); }
+  .act[aria-pressed="true"] .sw::after { transform: translateX(12px); background: var(--paper); }
+  .hint { color: var(--ink-3); }
+  iframe { display: block; width: 100%; height: 100%; border: 0; background: var(--paper); }
+  @media (max-width: 860px) {
+    .ttl span, .hint, .tab .long { display: none; }
+    .bar { gap: 12px; padding: 0 12px; }
+  }
+  @media (max-width: 480px) { .ttl { display: none; } .act .lbl { display: none; } }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="ttl">Карусел с работници <span>· три концепции</span></div>
+  <nav class="tabs" role="tablist" aria-label="Концепции">
+    <button class="tab" role="tab" data-n="1" aria-selected="false"><kbd>1</kbd>Швейцарско списание</button>
+    <button class="tab" role="tab" data-n="2" aria-selected="false"><kbd>2</kbd>Кинетичен подиум</button>
+    <button class="tab" role="tab" data-n="3" aria-selected="false"><kbd>3</kbd>Лента и досие</button>
+  </nav>
+  <div class="side">
+    <span class="hint">клавиши 1–3</span>
+    <button class="act" id="preview" aria-pressed="false" title="Как вижда страницата фирма без договор: без резервация и без екип">
+      <span class="sw" aria-hidden="true"></span><span class="lbl">Само преглед</span></button>
+    <a class="act" id="solo" href="c1-swiss/index.html" target="_blank" rel="noopener" title="Отваря концепцията в нов раздел">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5 7.5 8.5M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/></svg>
+      <span class="lbl">Отделно</span></a>
+  </div>
+</header>
+<iframe id="stage" title="Концепция" src="about:blank"></iframe>
+<script>
+(function () {
+  "use strict";
+  var DIRS = { 1: "c1-swiss", 2: "c2-runway", 3: "c3-filmstrip" };
+  var stage = document.getElementById("stage");
+  var solo = document.getElementById("solo");
+  var prev = document.getElementById("preview");
+  var tabs = Array.prototype.slice.call(document.querySelectorAll(".tab"));
+  var state = { n: 1, preview: false };
+
+  function readHash() {
+    var m = /^#(\d)(p?)$/.exec(location.hash);
+    if (m && DIRS[m[1]]) { state.n = +m[1]; state.preview = m[2] === "p"; }
+  }
+  function url() { return DIRS[state.n] + "/index.html" + (state.preview ? "?preview=1" : ""); }
+  function show(focusFrame) {
+    tabs.forEach(function (t) { t.setAttribute("aria-selected", String(+t.dataset.n === state.n)); });
+    prev.setAttribute("aria-pressed", String(state.preview));
+    solo.href = url();
+    var want = new URL(url(), location.href).href;
+    if (stage.src !== want) stage.src = want;
+    history.replaceState(null, "", "#" + state.n + (state.preview ? "p" : ""));
+    document.title = tabs[state.n - 1].textContent.replace(/^\d/, "").trim() + " · Карусел с работници";
+    if (focusFrame) stage.addEventListener("load", function f() { stage.removeEventListener("load", f); stage.focus(); });
+  }
+  function go(n) { if (DIRS[n] && n !== state.n) { state.n = n; show(true); } }
+
+  tabs.forEach(function (t) { t.addEventListener("click", function () { go(+t.dataset.n); }); });
+  prev.addEventListener("click", function () { state.preview = !state.preview; show(true); });
+  document.addEventListener("keydown", function (e) {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    var i = ["1", "2", "3"].indexOf(e.key);
+    if (i >= 0) { e.preventDefault(); go(i + 1); }
+  });
+  window.addEventListener("message", function (e) {
+    if (e.source === stage.contentWindow && e.data && DIRS[e.data.concept]) go(e.data.concept);
+  });
+  readHash();
+  show(false);
+})();
+</script>
+</body>
+</html>

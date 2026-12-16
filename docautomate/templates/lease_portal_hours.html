@@ -1,0 +1,43 @@
+{% extends 'lease_portal_base.html' %}
+{% block title %}Отработени часове{% endblock %}
+{% block body %}
+<h1>Отработени часове</h1>
+<p class="lp-lead">Проверете часовете за месеца. След потвърждение по тях се издава фактурата.</p>
+<div class="lp-card lp-month">
+  <a class="btn small" href="{{ url_for('lease_portal.hours', m=prev) }}" data-help="hr-prev" title="Предишният месец">‹</a>
+  <strong>Месец {{ s.first.strftime('%m.%Y') }}</strong>
+  <a class="btn small" href="{{ url_for('lease_portal.hours', m=next) }}" data-help="hr-next" title="Следващият месец">›</a>
+  <span class="lp-chip st-{{ 'free' if p.month.status == 'confirmed' else 'reserved' if p.month.status == 'disputed' else 'preparing' }}">{% if p.month.status == 'open' %}Чака вашето потвърждение до {{ p.deadline|bgdate }}{% else %}{{ p.month.label }}{% endif %}</span>
+  {% if p.month.status == 'open' and p.accepted_by_default %}<p class="small">Ако не потвърдите до тогава, часовете се смятат за приети.</p>{% endif %}
+</div>
+<section class="lp-card">
+<div class="lp-table-wrap"><table class="lp-table lp-hours">
+  <thead><tr><th>Работник</th><th>Работни дни</th>{% for t in s.types %}<th>{{ t.label }}, ч</th>{% endfor %}<th>Общо, ч</th></tr></thead>
+  <tbody>{% for x in s.rows %}
+    <tr><td><a href="{{ url_for('lease_portal.hours_grid', aid=x.a.id, m=ym) }}" data-help="hr-worker" title="Часовете по дни: преглед и въвеждане"><strong>{{ x.a.name }}</strong></a><br><span class="muted small">{{ x.a.position_title }}{% if x.a.site %} · {{ x.a.site }}{% endif %}</span></td>
+      <td>{{ x.days }}</td>{% for t in s.types %}<td>{{ fmt_h(x.per[t.key]) }}</td>{% endfor %}<td><strong>{{ fmt_h(x.total) }}</strong></td></tr>
+  {% else %}<tr><td colspan="{{ s.types|length + 3 }}" class="muted">Няма работници при вас през този месец.</td></tr>{% endfor %}</tbody>
+  {% if s.rows %}<tfoot><tr><th>Общо за месеца</th><th></th>{% for t in s.types %}<th>{{ fmt_h(s.totals[t.key]) }}</th>{% endfor %}<th>{{ fmt_h(s.total) }}</th></tr></tfoot>{% endif %}
+</table></div>
+{% if s.rows and p.month.status != 'confirmed' %}
+<div class="lp-actions">
+  {% if p.month.ended %}<form method="post" action="{{ url_for('lease_portal.hours_confirm') }}" class="inline"><input type="hidden" name="csrf" value="{{ P.csrf }}"><input type="hidden" name="kind" value="month"><input type="hidden" name="start" value="{{ p.month.start.isoformat() }}">
+    <button class="btn primary" data-help="hr-confirm" title="Потвърждава часовете за месеца; след това се заключват">Потвърждавам часовете</button></form>
+  {% else %}<span class="muted small">Месецът се потвърждава след {{ p.month.end|bgdate }}.</span>{% endif %}
+  <details><summary class="btn" data-help="hr-dispute" title="Пишете ни какво не е наред с часовете">Има несъответствие</summary>
+    <form method="post" action="{{ url_for('lease_portal.hours_dispute') }}" class="lp-form"><input type="hidden" name="csrf" value="{{ P.csrf }}"><input type="hidden" name="kind" value="month"><input type="hidden" name="start" value="{{ p.month.start.isoformat() }}">
+      <label>Какво не е наред<textarea name="note" rows="3" maxlength="2000" required data-help="hr-dispute-note" title="Работник, ден и правилните часове"></textarea></label>
+      <button class="btn small" data-help="hr-dispute-send" title="Изпраща бележката; часовете остават отворени, докато ги проверим">Изпрати</button></form></details>
+</div>{% endif %}
+</section>
+<h2>По седмици</h2>
+<section class="lp-card"><div class="lp-table-wrap"><table class="lp-table">
+  <thead><tr><th>Седмица</th><th>Състояние</th><th></th></tr></thead>
+  <tbody>{% for w in p.weeks %}
+    <tr><td>{{ w.start|bgdate }} – {{ w.end|bgdate }}</td><td>{{ w.label }}</td>
+      <td>{% if w.status != 'confirmed' and w.ended and s.rows %}<form method="post" action="{{ url_for('lease_portal.hours_confirm') }}" class="inline"><input type="hidden" name="csrf" value="{{ P.csrf }}"><input type="hidden" name="kind" value="week"><input type="hidden" name="start" value="{{ w.start.isoformat() }}">
+        <button class="btn small" data-help="hr-confirm-week" title="Потвърждава часовете за седмицата; след това се заключват">Потвърди седмицата</button></form>{% endif %}</td></tr>
+  {% endfor %}</tbody>
+</table></div></section>
+<p class="muted small">Потвърдените часове се заключват. Ако нещо трябва да се промени след това, обадете ни се.</p>
+{% endblock %}

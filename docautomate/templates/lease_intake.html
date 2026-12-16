@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>Worker Profile Questionnaire · Staff Management</title>
+<link rel="stylesheet" href="{{ url_for('lease_intake.asset', name='brand-sm.css') }}">
+<style>
+  body { margin: 0; background: #FBFBFA; color: #27282A; font-family: "Open Sans", system-ui, -apple-system, sans-serif; line-height: 1.5; }
+  .in-wrap { max-width: 760px; margin: 0 auto; padding: 18px 16px 48px; }
+  .in-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0; border-bottom: 2px solid #C8102E; margin-bottom: 20px; }
+  .in-head img { height: 34px; width: auto; min-width: 120px; }
+  .in-card { background: #ffffff; border: 1px solid #E5E7EB; border-radius: 12px; padding: 18px; margin-bottom: 16px; }
+  .in-title { margin: 0 0 6px; font-family: var(--sm-head-font); font-size: 28px; line-height: 1.2; color: #27282A; }
+  .in-lead { margin: 0 0 20px; font-size: 15px; color: #6B6F78; }
+  .in-card h2 { margin: 0 0 12px; font-family: var(--sm-head-font); font-size: 21px; line-height: 1.25; color: #27282A; }
+  .in-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+  .in-field { margin-bottom: 12px; }
+  .in-field label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; color: #27282A; }
+  .in-field input[type=text], .in-field input[type=email], .in-field input[type=number], .in-field input[type=date], .in-field select, .in-field textarea {
+    width: 100%; box-sizing: border-box; padding: 9px 11px; border: 1px solid #D1D5DB; border-radius: 8px; font: inherit; font-size: 14px; background: #fff;
+  }
+  .in-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 8px; }
+  .in-chk { display: flex; align-items: center; gap: 7px; padding: 7px 10px; border: 1px solid #E5E7EB; border-radius: 8px; font-size: 13.5px; cursor: pointer; background: #FBFBFA; }
+  .in-job { background: #FEF1E4; border: 1px solid #F3D9C0; border-radius: 10px; padding: 14px; margin-bottom: 10px; }
+  .in-job-hd { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-weight: 700; }
+  .in-btn { display: inline-flex; align-items: center; gap: 6px; padding: 10px 18px; border-radius: 999px; border: 1px solid #27282A; background: #fff; color: #27282A; font-weight: 600; cursor: pointer; font-size: 14px; }
+  .in-btn.primary { background: #C8102E; border-color: #C8102E; color: #fff; }
+  .in-btn.small { padding: 6px 12px; font-size: 12.5px; }
+  .in-err { background: #FEE2E2; border: 1px solid #DC2626; color: #7F1D1D; padding: 12px 14px; border-radius: 10px; margin-bottom: 16px; }
+  .in-ok { background: #FEF1E4; border: 1px solid #C8102E; padding: 18px; border-radius: 10px; }
+  .in-skill-grp { border-top: 1px dashed #E5E7EB; padding-top: 10px; margin-top: 10px; }
+  .in-skill-grp h3 { margin: 0 0 8px; font-size: 14px; color: #C8102E; }
+  .in-foot { margin-top: 24px; padding-top: 12px; border-top: 1px solid #E5E7EB; font-size: 12.5px; color: #6B6F78; }
+</style>
+</head>
+<body>
+<div class="in-wrap">
+  <header class="in-head">
+    <img src="{{ url_for('lease_intake.asset', name='brand/staff-management-light.svg') }}" alt="Staff Management">
+  </header>
+  <h1 class="in-title">Worker Application &amp; CV Form</h1>
+  <p class="in-lead">Staff Management</p>
+
+  {% if expired %}
+  <div class="in-err">
+    <h2>Link Expired</h2>
+    <p>This application link has expired. Please contact <strong>office@staffconsulting-bg.com</strong> for a new link.</p>
+  </div>
+  {% elif done %}
+  <div class="in-ok">
+    <h2>Thank You! Application Received</h2>
+    <p>Your answers and CV profile have been submitted to <strong>Staff Management</strong> (sent to <code>{{ notify_to }}</code>).</p>
+    <p style="font-size:13px;color:#6B6F78;">Our team will review your profile and contact you via WhatsApp or email.</p>
+  </div>
+  {% else %}
+  {% set d1 = form_data.get('desired_job', {}) %}
+  {% set d2 = form_data.get('personal', {}) %}
+  {% set d3 = form_data.get('education', {}) %}
+  {% set d4 = form_data.get('work_experience', []) %}
+  {% set d6 = form_data.get('skills', {}) %}
+  {% if errors %}
+  <div class="in-err" role="alert"><strong>Please check the following:</strong><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
+  {% endif %}
+
+  <form method="post" enctype="multipart/form-data" data-intake-form data-max-year="{{ max_year }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+
+    <section class="in-card">
+      <h2>1. Desired job</h2>
+      <div class="in-field">
+        <label>Which position are you applying for? (multiple choice)</label>
+        <div class="in-checks">
+          {% for pos in positions %}
+          <label class="in-chk"><input type="checkbox" name="positions" value="{{ pos }}" {{ 'checked' if pos in (d1.get('positions') or []) }}> {{ pos }}</label>
+          {% endfor %}
+        </div>
+      </div>
+      <div class="in-grid">
+        <div class="in-field"><label for="f-pos-other">Other position (if Other)</label><input id="f-pos-other" type="text" name="position_other" value="{{ d1.get('position_other', '') }}"></div>
+        <div class="in-field"><label for="f-sal">What monthly salary do you expect (EUR, net)?</label><input id="f-sal" type="text" name="salary_eur_net" value="{{ d1.get('salary_eur_net', '') }}" placeholder="e.g. 900"></div>
+      </div>
+      <div class="in-field">
+        <label>Can you work overtime and weekends?</label>
+        <label><input type="radio" name="overtime_weekends" value="yes" {{ 'checked' if d1.get('overtime_weekends', True) }}> Yes</label> &nbsp;
+        <label><input type="radio" name="overtime_weekends" value="no" {{ 'checked' if form_data and not d1.get('overtime_weekends') }}> No</label>
+      </div>
+    </section>
+
+    <section class="in-card">
+      <h2>2. Personal details</h2>
+      <div class="in-grid">
+        <div class="in-field"><label for="f-fn">First name(s) (as in passport) *</label><input id="f-fn" type="text" name="first_name" value="{{ d2.get('first_name', '') }}" required></div>
+        <div class="in-field"><label for="f-sn">Surname (as in passport) *</label><input id="f-sn" type="text" name="surname" value="{{ d2.get('surname', '') }}" required></div>
+        <div class="in-field"><label for="f-dob">Date of birth</label><input id="f-dob" type="text" name="date_of_birth" value="{{ d2.get('date_of_birth', '') }}" placeholder="DD.MM.YYYY"></div>
+        <div class="in-field"><label for="f-gen">Gender</label>
+          <select id="f-gen" name="gender"><option value="">Select...</option><option value="Male" {{ 'selected' if d2.get('gender') == 'Male' }}>Male</option><option value="Female" {{ 'selected' if d2.get('gender') == 'Female' }}>Female</option></select></div>
+        <div class="in-field"><label for="f-nat">Nationality</label><input id="f-nat" type="text" name="nationality" value="{{ d2.get('nationality', '') }}" placeholder="e.g. Nepal"></div>
+        <div class="in-field"><label for="f-ht">Height (cm)</label><input id="f-ht" type="text" name="height_cm" value="{{ d2.get('height_cm', '') }}"></div>
+        <div class="in-field"><label for="f-wt">Weight (kg)</label><input id="f-wt" type="text" name="weight_kg" value="{{ d2.get('weight_kg', '') }}"></div>
+        <div class="in-field"><label for="f-shoe">Shoe size</label><input id="f-shoe" type="text" name="shoe_size" value="{{ d2.get('shoe_size', '') }}"></div>
+        <div class="in-field"><label for="f-cloth">Clothing size</label><input id="f-cloth" type="text" name="clothing_size" value="{{ d2.get('clothing_size', '') }}" placeholder="e.g. M / L"></div>
+        <div class="in-field"><label for="f-addr">Home address (city, district)</label><input id="f-addr" type="text" name="home_address" value="{{ d2.get('home_address', '') }}"></div>
+        <div class="in-field"><label for="f-wa">WhatsApp number (with country code)</label><input id="f-wa" type="text" name="whatsapp" value="{{ d2.get('whatsapp', '') }}" placeholder="+977 ..."></div>
+        <div class="in-field"><label for="f-em">E-mail</label><input id="f-em" type="email" name="email" value="{{ d2.get('email', row.invite_email or '') }}"></div>
+      </div>
+      <div class="in-field"><label for="f-photo">Please upload a passport-style photo (JPG / PNG)</label><input id="f-photo" type="file" name="passport_photo" accept="image/jpeg,image/png"></div>
+    </section>
+
+    <section class="in-card">
+      <h2>3. Education</h2>
+      <div class="in-grid">
+        <div class="in-field"><label for="f-edu">Highest education</label>
+          <select id="f-edu" name="highest_education">
+            <option value="">Select...</option>
+            {% for ed in education_levels %}<option value="{{ ed }}" {{ 'selected' if d3.get('highest_education') == ed }}>{{ ed }}</option>{% endfor %}
+          </select></div>
+        <div class="in-field"><label for="f-school">Name of school or institute</label><input id="f-school" type="text" name="school_name" value="{{ d3.get('school_name', '') }}"></div>
+        <div class="in-field"><label for="f-yr">Year finished</label><input id="f-yr" type="text" name="year_finished" data-year-field value="{{ d3.get('year_finished', '') }}" placeholder="e.g. 2018 (max {{ max_year }})"></div>
+      </div>
+      <div class="in-field">
+        <label>Do you have any courses or certificates?</label>
+        <label><input type="radio" name="has_courses" value="no" {{ 'checked' if not d3.get('has_courses') }}> No</label> &nbsp;
+        <label><input type="radio" name="has_courses" value="yes" {{ 'checked' if d3.get('has_courses') }}> Yes</label>
+      </div>
+      <div data-courses-wrap {{ 'hidden' if not d3.get('has_courses') }}>
+        <div data-courses-list>
+          {% set clist = d3.get('courses_list') or ([d3.get('courses')] if d3.get('courses') else ['']) %}
+          {% for cdesc in clist %}
+          <div class="in-job" data-course-card>
+            <div class="in-job-hd"><span>Course / Certificate <span data-course-num>#{{ loop.index }}</span></span><button type="button" class="in-btn small" data-remove-course hidden>Remove</button></div>
+            <div class="in-grid">
+              <div class="in-field"><label>Course or certificate description</label><input type="text" name="course_desc" value="{{ cdesc }}" placeholder="e.g. Cook course, forklift licence, safety training"></div>
+              <div class="in-field"><label>Upload certificate (PDF / JPG / PNG, optional)</label><input type="file" name="course_cert_file" accept="application/pdf,image/jpeg,image/png"></div>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        <template data-course-tpl>
+          <div class="in-job" data-course-card>
+            <div class="in-job-hd"><span>Course / Certificate <span data-course-num></span></span><button type="button" class="in-btn small" data-remove-course>Remove</button></div>
+            <div class="in-grid">
+              <div class="in-field"><label>Course or certificate description</label><input type="text" name="course_desc" placeholder="e.g. Cook course, forklift licence, safety training"></div>
+              <div class="in-field"><label>Upload certificate (PDF / JPG / PNG, optional)</label><input type="file" name="course_cert_file" accept="application/pdf,image/jpeg,image/png"></div>
+            </div>
+          </div>
+        </template>
+        <p><button type="button" class="in-btn small" data-add-course>+ Add another course / certificate</button></p>
+      </div>
+    </section>
+
+    <section class="in-card">
+      <h2>4. Work experience <span style="font-size:13px;font-weight:400;color:#6B6F78;">(start with your last or current job; repeat for every job)</span></h2>
+      <div data-jobs-list>
+        {% for job in (d4 if d4 else [{}]) %}
+        <div class="in-job" data-job-card>
+          <div class="in-job-hd"><span>Employer <span data-job-num>#{{ loop.index }}</span></span><button type="button" class="in-btn small" data-remove-job hidden>Remove</button></div>
+          <div class="in-grid">
+            <div class="in-field"><label>Job title</label><input type="text" name="job_title" value="{{ job.get('job_title', '') }}"></div>
+            <div class="in-field"><label>Company / employer name</label><input type="text" name="job_company" value="{{ job.get('company', '') }}"></div>
+            <div class="in-field"><label>Country</label><input type="text" name="job_country" value="{{ job.get('country', '') }}"></div>
+            <div class="in-field"><label>From (month/year)</label><input type="text" name="job_from" data-year-field value="{{ job.get('from_date', '') }}" placeholder="MM/YYYY (max {{ max_year }})"></div>
+            <div class="in-field"><label>To (month/year)</label><input type="text" name="job_to" data-year-field value="{{ '' if job.get('still_working') else job.get('to_date', '') }}" placeholder="MM/YYYY (max {{ max_year }})">
+              <label style="font-weight:400;margin-top:4px;"><input type="checkbox" name="job_still" value="{{ loop.index0 }}" {{ 'checked' if job.get('still_working') }}> Still working</label></div>
+          </div>
+          <div class="in-field"><label>Main duties</label><textarea name="job_duties" rows="2">{{ job.get('duties', '') }}</textarea></div>
+        </div>
+        {% endfor %}
+      </div>
+      <template data-job-tpl>
+        <div class="in-job" data-job-card>
+          <div class="in-job-hd"><span>Employer <span data-job-num></span></span><button type="button" class="in-btn small" data-remove-job>Remove</button></div>
+          <div class="in-grid">
+            <div class="in-field"><label>Job title</label><input type="text" name="job_title"></div>
+            <div class="in-field"><label>Company / employer name</label><input type="text" name="job_company"></div>
+            <div class="in-field"><label>Country</label><input type="text" name="job_country"></div>
+            <div class="in-field"><label>From (month/year)</label><input type="text" name="job_from" data-year-field placeholder="MM/YYYY (max {{ max_year }})"></div>
+            <div class="in-field"><label>To (month/year)</label><input type="text" name="job_to" data-year-field placeholder="MM/YYYY (max {{ max_year }})">
+              <label style="font-weight:400;margin-top:4px;"><input type="checkbox" name="job_still" value="0"> Still working</label></div>
+          </div>
+          <div class="in-field"><label>Main duties</label><textarea name="job_duties" rows="2"></textarea></div>
+        </div>
+      </template>
+      <p><button type="button" class="in-btn small" data-add-job>+ Add another employer</button></p>
+      <div class="in-field" style="margin-top:12px;">
+        <label>Have you ever been refused a visa for Europe?</label>
+        <label><input type="radio" name="visa_refused_eu" value="no" {{ 'checked' if not form_data.get('visa_refused_eu') }}> No</label> &nbsp;
+        <label><input type="radio" name="visa_refused_eu" value="yes" {{ 'checked' if form_data.get('visa_refused_eu') }}> Yes</label>
+        <input type="text" name="visa_refused_note" value="{{ form_data.get('visa_refused_note', '') }}" placeholder="If yes, year & reason (optional)" style="margin-top:6px;">
+      </div>
+    </section>
+
+    <section class="in-card">
+      <h2>6. Skills and languages</h2>
+      <div class="in-field">
+        <label>Which of these can you do well? (matched to the positions in Question 1)</label>
+        {% for pos, sklist in position_skills.items() %}
+        <div class="in-skill-grp" data-skill-pos="{{ pos }}">
+          <h3>{{ pos }}</h3>
+          <div class="in-checks">
+            {% for sk in sklist %}
+            <label class="in-chk"><input type="checkbox" name="matched_skills" value="{{ sk }}" {{ 'checked' if sk in (d6.get('matched_skills') or []) }}> {{ sk }}</label>
+            {% endfor %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      <div class="in-field"><label for="f-osk">Other skills</label><input id="f-osk" type="text" name="other_skills" value="{{ d6.get('other_skills', '') }}"></div>
+      <div class="in-grid">
+        <div class="in-field"><label for="f-en">English level</label>
+          <select id="f-en" name="english_level">{% for lvl in language_levels %}<option value="{{ lvl }}" {{ 'selected' if d6.get('english_level', 'Basic') == lvl }}>{{ lvl }}</option>{% endfor %}</select></div>
+        <div class="in-field"><label for="f-hi">Hindi level</label>
+          <select id="f-hi" name="hindi_level">{% for lvl in language_levels %}<option value="{{ lvl }}" {{ 'selected' if d6.get('hindi_level', 'Good') == lvl }}>{{ lvl }}</option>{% endfor %}</select></div>
+        <div class="in-field"><label for="f-olang">Other languages and level</label><input id="f-olang" type="text" name="other_languages" value="{{ d6.get('other_languages', '') }}" placeholder="e.g. Nepali (Native)"></div>
+      </div>
+      <div class="in-grid">
+        <div class="in-field">
+          <label>Do you have a driving licence?</label>
+          <label><input type="radio" name="driving_licence" value="no" {{ 'checked' if not d6.get('driving_licence') }}> No</label> &nbsp;
+          <label><input type="radio" name="driving_licence" value="yes" {{ 'checked' if d6.get('driving_licence') }}> Yes</label>
+        </div>
+        <div class="in-field"><label for="f-dcat">Which category?</label><input id="f-dcat" type="text" name="driving_category" value="{{ d6.get('driving_category', '') }}" placeholder="e.g. B, C, Forklift"></div>
+      </div>
+      <div class="in-field sm-cream-card" style="padding:10px 12px;border-radius:8px;" data-licence-upload {{ 'hidden' if not d6.get('driving_licence') }}>
+        <div class="in-grid">
+          <div class="in-field" style="margin-bottom:0;"><label for="f-lic-front">Driving licence — Upload Front (JPG / PNG)</label>
+            <input id="f-lic-front" type="file" name="licence_front" accept="image/jpeg,image/png"></div>
+          <div class="in-field" style="margin-bottom:0;"><label for="f-lic-back">Driving licence — Upload Back (JPG / PNG)</label>
+            <input id="f-lic-back" type="file" name="licence_back" accept="image/jpeg,image/png"></div>
+        </div>
+      </div>
+      <div class="in-field">
+        <label>Are you healthy and fit for physical work?</label>
+        <label><input type="radio" name="healthy_fit" value="yes" {{ 'checked' if d6.get('healthy_fit', True) }}> Yes</label> &nbsp;
+        <label><input type="radio" name="healthy_fit" value="no" {{ 'checked' if form_data and not d6.get('healthy_fit') }}> No</label>
+      </div>
+      <div class="in-field"><label for="f-bio">Tell us about yourself in 2–3 sentences</label><textarea id="f-bio" name="bio" rows="3">{{ d6.get('bio', '') }}</textarea></div>
+      <div class="in-field"><label for="f-recs">Please upload all relevant recommendation letters from previous employers (PDF / JPG / PNG, multiple allowed)</label>
+        <input id="f-recs" type="file" name="recommendations" multiple accept="application/pdf,image/jpeg,image/png"></div>
+    </section>
+
+    <section class="in-card">
+      <h2>7. Confirmation</h2>
+      <p><label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer;">
+        <input type="checkbox" name="confirm_agreed" value="1" required>
+        <span>I confirm the information is true and I agree that <strong>Staff Consulting / Staff Management</strong> may share my CV with employers. (Yes) *</span>
+      </label></p>
+      <p><label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer;">
+        <input type="checkbox" name="media_consent" value="1" checked>
+        <span>I give written consent for Staff Management to present my passport-style photo, intro video, and work profile to vetted Bulgarian employers (I may withdraw this consent at any time via office@staffconsulting-bg.com).</span>
+      </label></p>
+      <p style="margin-top:16px;"><button class="in-btn primary" type="submit">Submit Application &amp; Generate CV</button></p>
+    </section>
+  </form>
+  {% endif %}
+
+  <footer class="in-foot">Staff Management е част от Staff Consulting · Questions &amp; replies: office@staffconsulting-bg.com</footer>
+</div>
+<script src="{{ url_for('lease_intake.asset', name='lease-intake.js') }}"></script>
+</body>
+</html>

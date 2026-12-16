@@ -1,0 +1,33 @@
+{% extends 'base.html' %}
+{% block title %}{{ 'Промяна на удръжка' if what == 'deduction' else 'Промяна на разход на фирмата' }}{% endblock %}
+{% block body %}
+{% include '_lease_nav.html' %}
+<p class="crumbs"><a href="{{ url_for('lease_admin.deductions') }}">Удръжки и разходи</a> /</p>
+<h1>{{ 'Удръжка' if what == 'deduction' else 'Разход на фирмата' }} – {{ worker }}</h1>
+<p class="intro">Сега: {{ text }}.
+{% if over %}{% elif split %} Част от месеците ѝ са минали: новата сума важи от месеца в „Промяната важи от“ (най-рано текущият), а миналите месеци остават със старата. Ако промените само „До месец“, удръжката остава един ред.
+{% elif what == 'deduction' and row.mode == 'monthly' %} Нито един от месеците ѝ не е минал – промяната е за целия период.
+{% else %} Промяната се записва в същия ред и влиза в историята.{% endif %}</p>
+{% if errors %}<div class="flash error">{% for e in errors %}<p>{{ e }}</p>{% endfor %}</div>{% endif %}
+{% if over %}<p class="muted">Всички месеци на тази удръжка са минали – тя не се променя. Миналите ведомости остават, както са.</p>
+{% else %}
+<section class="panel"><form method="post" class="form-grid">
+  <div class="field"><label for="e-kind">Вид</label><select id="e-kind" name="kind" data-help="de-kind" title="{{ 'Квартира, транспорт, аванс или друго' if what == 'deduction' else 'Квартира, транспорт или друго' }}">{% for k, lbl in kinds.items() %}<option value="{{ k }}" {{ 'selected' if v.kind == k }}>{{ lbl }}</option>{% endfor %}</select></div>
+  {% if what == 'deduction' %}<div class="field"><label for="e-label">Описание</label><input id="e-label" name="label" value="{{ v.label or '' }}" data-help="de-label" title="По желание, напр. „Квартира бул. Липа“"></div>{% endif %}
+  <div class="field"><label for="e-amount">Сума (евро)</label><input id="e-amount" name="amount" value="{{ v.amount or '' }}" inputmode="decimal" required data-help="de-amount" title="Новата сума"></div>
+  {% if what == 'cost' or row.mode == 'once' %}
+  <div class="field"><label for="e-month">Месец</label><input id="e-month" name="month" type="month" value="{{ v.month or '' }}" required data-help="de-month" title="За кой месец"></div>
+  {% elif split %}
+  <div class="field"><label for="e-eff">Промяната важи от</label><input id="e-eff" name="effective" type="month" value="{{ v.effective or '' }}" min="{{ now }}" required data-help="de-effective" title="От кой месец важи новата сума; най-рано текущият"></div>
+  <div class="field"><label for="e-to">До месец</label><input id="e-to" name="to_month" type="month" value="{{ v.to_month or '' }}" data-help="de-to" title="Последният месец; празно = докато не я спрете"></div>
+  {% else %}
+  <div class="field"><label for="e-from">От месец</label><input id="e-from" name="from_month" type="month" value="{{ v.from_month or '' }}" required data-help="de-from" title="Първият месец"></div>
+  <div class="field"><label for="e-to">До месец</label><input id="e-to" name="to_month" type="month" value="{{ v.to_month or '' }}" data-help="de-to" title="Последният месец; празно = докато не я спрете"></div>
+  {% endif %}
+  {% if what == 'cost' %}<div class="field"><label for="e-note">Бележка</label><input id="e-note" name="note" value="{{ v.note or '' }}" data-help="de-note" title="По желание"></div>{% endif %}
+  <div class="actions"><button class="btn primary" data-help="de-save" title="Записва промяната; влиза в историята">Запиши промяната</button></div>
+</form></section>
+{% endif %}
+{% if deletable %}<section class="panel danger-zone"><form method="post" action="{{ url_for('lease_admin.deduction_delete', what=what, rid=row.id) }}" class="inline">
+  <button class="btn danger" data-help="de-delete" title="Изтрива реда; възможно е само докато нито един от месеците му не е минал">Изтрий</button></form></section>{% endif %}
+{% endblock %}

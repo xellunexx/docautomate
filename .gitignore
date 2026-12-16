@@ -5,12 +5,16 @@ venv/
 .pytest_cache/
 # Local data: database, uploads and generated documents contain personal data
 data/
+data-*/
 *.db
 .env
 # Never commit real filled documents
 *.doc
 !masters/*.docx
 demo-data/
-# Synchro (the adapted infraerp) lives here on the office PC only; it is never committed
-synchro/
+# Synchro (Docautomate's own Synchro, the adapted infraerp): code under version control since 2026-12-15 (Xel);
+# its run output and demo evidence stay out
+synchro/synchro.log
+synchro/artifacts/
+synchro/demo-evidence.txt
 node_modules/

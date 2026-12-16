@@ -8,6 +8,9 @@ from docautomate import render
 from docautomate.context import sample_context
 
 MASTERS = sorted((Path(__file__).resolve().parent.parent / "masters").glob("*.docx"))
+# every shipped master, also those in sub-folders (masters/sm/ for Стаф Мениджмънт): the personal-data guards
+# look at all of them, the fill test above only at the Staff Consulting set it was written for
+ALL_MASTERS = sorted((Path(__file__).resolve().parent.parent / "masters").rglob("*.docx"))
 
 
 def _text(path):
@@ -37,7 +40,8 @@ def test_masters_are_valid_and_fill_completely(path, tmp_path):
     xml = zipfile.ZipFile(out).read("word/document.xml").decode("utf-8")
     assert "{{" not in xml and "{%" not in xml
     text = _text(out)
-    assert "ПРИМЕР ЕООД" in text or "Иванов" in text
+    # English-only masters carry the sample data in Latin (PRIMER EOOD), the others in Cyrillic
+    assert "ПРИМЕР ЕООД" in text or "Иванов" in text or "PRIMER EOOD" in text
 
 
 def _master_text(path):
@@ -48,9 +52,10 @@ def _master_text(path):
 
 
 def test_masters_hold_no_personal_data_patterns():
-    """No ЕГН/ЕИК/passport-like numbers or e-mails left in the shipped masters."""
+    """No ЕГН/ЕИК/passport-like numbers or e-mails left in the shipped masters (sub-folders included)."""
     import re
-    for path in MASTERS:
+    assert any(p.parent.name == "sm" for p in ALL_MASTERS)
+    for path in ALL_MASTERS:
         text = _master_text(path)
         assert not re.search(r"\b\d{10}\b", text), path.name             # ЕГН / phone
         assert not re.search(r"\b\d{3} ?\d{3} ?\d{3}\b", text), path.name  # ЕИК
@@ -63,12 +68,23 @@ def test_masters_hold_no_known_names():
     import os
     f = os.environ.get("DOCAUTOMATE_PII_FILE")
     if not f:
+        # a release check (DOCAUTOMATE_RELEASE=1) must not pass by skipping the one check against real names
+        if os.environ.get("DOCAUTOMATE_RELEASE") == "1":
+            pytest.fail("DOCAUTOMATE_RELEASE=1 needs DOCAUTOMATE_PII_FILE (the local list of real names)")
         pytest.skip("DOCAUTOMATE_PII_FILE not set")
     banned = [ln.strip() for ln in open(f, encoding="utf-8") if ln.strip()]
-    for path in MASTERS:
+    for path in ALL_MASTERS:
         text = _master_text(path)
         assert not [b for b in banned if b in text], path.name
 
+
+
+@pytest.mark.parametrize("path", ALL_MASTERS, ids=lambda p: p.relative_to(p.parents[1] if p.parent.name == "sm" else p.parent).as_posix())
+def test_master_file_properties_name_no_person(path):
+    """Word keeps the author and the last editor in the file: a shipped master names nobody (empty or the
+    program's own name, as derive_master writes it)."""
+    cp = docx.Document(str(path)).core_properties
+    assert cp.author in ("", "Docautomate") and cp.last_modified_by in ("", "Docautomate"), (cp.author, cp.last_modified_by)
 
 def test_contract_uses_grammar_and_russian_forms(tmp_path):
     out = render.fill_docx(next(p for p in MASTERS if p.name == "trudov-dogovor-bg-ru.docx"), sample_context(), tmp_path / "td.docx")

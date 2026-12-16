@@ -1,0 +1,170 @@
+{
+ "page": [
+  7560310,
+  10692130
+ ],
+ "margins": [
+  1170305,
+  899795,
+  899795,
+  719455
+ ],
+ "paragraphs": [
+  {
+   "jc": "both",
+   "list": false,
+   "ind": {},
+   "spacing": {},
+   "runs": []
+  },
+  {
+   "jc": "both",
+   "list": false,
+   "ind": {
+    "left": "2124",
+    "hanging": null,
+    "firstLine": "708"
+   },
+   "spacing": {},
+   "runs": [
+    "B24"
+   ]
+  },
+  {
+   "jc": "both",
+   "list": false,
+   "ind": {},
+   "spacing": {},
+   "runs": []
+  },
+  {
+   "jc": "both",
+   "list": false,
+   "ind": {
+    "left": "1418",
+    "hanging": "1418",
+    "firstLine": null
+   },
+   "spacing": {},
+   "runs": []
+  },
+  {
+   "jc": "both",
+   "list": false,
+   "ind": {},
+   "spacing": {
+    "before": null,
+    "after": "0",
+    "line": "240"
+   },
+   "runs": [
+    "24",
+    "B24",
+    "24",
+    "B24",
+    "24",
+    "B24",
+    "24",
+    "",
+    "24",
+    "B24"
+   ]
+  },
+  {
+   "jc": "both",
+   "list": false,
+   "ind": {},
+   "spacing": {
+    "before": null,
+    "after": "0",
+    "line": "240"
+   },
+   "runs": []
+  },
+  {
+   "jc": "both",
+   "list": false,
+   "ind": {},
+   "spacing": {},
+   "runs": []
+  },
+  {
+   "jc": "both",
+   "list": false,
+   "ind": {
+    "left": "2833",
+    "hanging": null,
+    "firstLine": "707"
+   },
+   "spacing": {},
+   "runs": [
+    "B24"
+   ]
+  },
+  {
+   "jc": "both",
+   "list": false,
+   "ind": {
+    "left": "1",
+    "hanging": null,
+    "firstLine": "566"
+   },
+   "spacing": {},
+   "runs": [
+    "24",
+    "B24",
+    "24",
+    "B",
+    "24"
+   ]
+  },
+  {
+   "jc": "both",
+   "list": false,
+   "ind": {
+    "left": "1",
+    "hanging": null,
+    "firstLine": "566"
+   },
+   "spacing": {},
+   "runs": []
+  },
+  {
+   "jc": "both",
+   "list": false,
+   "ind": {
+    "left": "1",
+    "hanging": null,
+    "firstLine": "566"
+   },
+   "spacing": {},
+   "runs": []
+  },
+  {
+   "jc": "both",
+   "list": false,
+   "ind": {
+    "left": "1",
+    "hanging": null,
+    "firstLine": "566"
+   },
+   "spacing": {},
+   "runs": [
+    "24"
+   ]
+  },
+  {
+   "jc": "both",
+   "list": false,
+   "ind": {
+    "left": "1",
+    "hanging": null,
+    "firstLine": "566"
+   },
+   "spacing": {},
+   "runs": [
+    "24"
+   ]
+  }
+ ]
+}

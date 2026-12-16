@@ -1,0 +1,143 @@
+{% extends 'base.html' %}
+{% block title %}Настройки на преотдаването{% endblock %}
+{% block body %}
+{% include '_lease_nav.html' %}
+<h1>Настройки на преотдаването</h1>
+<p class="intro">Числата, които може да се сменят без програмист. Порталът и изчисленията взимат стойностите оттук. Всяка промяна остава в „История на промените“.</p>
+{% if errors %}<div class="flash error">{% for x in errors %}{{ x }}<br>{% endfor %}</div>{% endif %}
+{% set meta = {} %}{% for k, label, kind, d, h in settings %}{% set _ = meta.update({k: (label, h)}) %}{% endfor %}
+{% set sel = {'docs_ready_stages': s['docs_ready_stages'].splitlines(), 'inactive_stages': s['inactive_stages'].splitlines()} %}
+<form method="post" class="panel grid-form">
+  <div class="field"><label for="s-hold_working_days">{{ meta['hold_working_days'][0] }}</label>
+    <input id="s-hold_working_days" name="hold_working_days" value="{{ s['hold_working_days'] }}" inputmode="numeric" data-help="set:hold_working_days">
+    <p class="help">{{ meta['hold_working_days'][1] }}</p>
+  </div>
+  <div class="field wide"><label for="s-holidays">{{ meta['holidays'][0] }}</label>
+    <textarea id="s-holidays" name="holidays" rows="4" data-help="set:holidays">{% for x in s['holidays'].splitlines() %}{{ x|bgdate }}
+{% endfor %}</textarea>
+    <p class="help">{{ meta['holidays'][1] }}</p>
+  </div>
+  <div class="field"><label for="s-soon_days">{{ meta['soon_days'][0] }}</label>
+    <input id="s-soon_days" name="soon_days" value="{{ s['soon_days'] }}" inputmode="numeric" data-help="set:soon_days">
+    <p class="help">{{ meta['soon_days'][1] }}</p>
+  </div>
+  <div class="field"><label for="s-notice_days">{{ meta['notice_days'][0] }}</label>
+    <input id="s-notice_days" name="notice_days" value="{{ s['notice_days'] }}" inputmode="numeric" data-help="set:notice_days">
+    <p class="help">{{ meta['notice_days'][1] }}</p>
+  </div>
+  <div class="field"><label for="s-previous_employer_display">{{ meta['previous_employer_display'][0] }}</label>
+    <select id="s-previous_employer_display" name="previous_employer_display" data-help="set:previous_employer_display" title="{{ meta['previous_employer_display'][0] }}"><option value="generalised" {{ 'selected' if s['previous_employer_display'] == 'generalised' }}>{{ choice_labels['generalised'] }}</option><option value="name" {{ 'selected' if s['previous_employer_display'] == 'name' }}>{{ choice_labels['name'] }}</option></select>
+    <p class="help">{{ meta['previous_employer_display'][1] }}</p>
+  </div>
+  <div class="field"><label for="s-birth_display">{{ meta['birth_display'][0] }}</label>
+    <select id="s-birth_display" name="birth_display" data-help="set:birth_display" title="{{ meta['birth_display'][0] }}"><option value="date" {{ 'selected' if s['birth_display'] == 'date' }}>{{ choice_labels['date'] }}</option><option value="age" {{ 'selected' if s['birth_display'] == 'age' }}>{{ choice_labels['age'] }}</option></select>
+    <p class="help">{{ meta['birth_display'][1] }}</p>
+  </div>
+  <fieldset class="field wide"><legend>{{ meta['docs_ready_stages'][0] }}</legend>
+    <div class="pick-list">{% for x in stages %}<label class="check"><input type="checkbox" name="docs_ready_stages" value="{{ x }}" {{ 'checked' if x in sel['docs_ready_stages'] }} data-help="set:docs_ready_stages" title="{{ meta['docs_ready_stages'][0] }}"> {{ x }}</label>{% endfor %}</div>
+    <p class="help">{{ meta['docs_ready_stages'][1] }}</p>
+  </fieldset>
+  <fieldset class="field wide"><legend>{{ meta['inactive_stages'][0] }}</legend>
+    <div class="pick-list">{% for x in stages %}<label class="check"><input type="checkbox" name="inactive_stages" value="{{ x }}" {{ 'checked' if x in sel['inactive_stages'] }} data-help="set:inactive_stages" title="{{ meta['inactive_stages'][0] }}"> {{ x }}</label>{% endfor %}</div>
+    <p class="help">{{ meta['inactive_stages'][1] }}</p>
+  </fieldset>
+  <div class="field wide"><label for="s-employer_of_record_id">{{ meta['employer_of_record_id'][0] }}</label>
+    <select id="s-employer_of_record_id" name="employer_of_record_id" data-help="set:employer_of_record_id" title="{{ meta['employer_of_record_id'][0] }}"><option value="">работодателят от „База Работници“</option>{% for e in employers %}<option value="{{ e.id }}" {{ 'selected' if s['employer_of_record_id'] == e.id|string }}>{{ e.name }}</option>{% endfor %}</select>
+    <p class="help">{{ meta['employer_of_record_id'][1] }}</p>
+  </div>
+  <div class="field"><label for="s-hours_confirm_days">{{ meta['hours_confirm_days'][0] }}</label>
+    <input id="s-hours_confirm_days" name="hours_confirm_days" value="{{ s['hours_confirm_days'] }}" inputmode="numeric" data-help="set:hours_confirm_days">
+    <p class="help">{{ meta['hours_confirm_days'][1] }}</p>
+  </div>
+  <div class="field"><label for="s-unconfirmed_hours_accepted">{{ meta['unconfirmed_hours_accepted'][0] }}</label>
+    <select id="s-unconfirmed_hours_accepted" name="unconfirmed_hours_accepted" data-help="set:unconfirmed_hours_accepted" title="{{ meta['unconfirmed_hours_accepted'][0] }}"><option value="off" {{ 'selected' if s['unconfirmed_hours_accepted'] == 'off' }}>{{ choice_labels['off'] }}</option><option value="on" {{ 'selected' if s['unconfirmed_hours_accepted'] == 'on' }}>{{ choice_labels['on'] }}</option></select>
+    <p class="help">{{ meta['unconfirmed_hours_accepted'][1] }}</p>
+  </div>
+  <div class="field"><label for="s-default_pay_rate">{{ meta['default_pay_rate'][0] }}</label>
+    <input id="s-default_pay_rate" name="default_pay_rate" value="{{ s['default_pay_rate'] }}" inputmode="decimal" data-help="set:default_pay_rate">
+    <p class="help">{{ meta['default_pay_rate'][1] }}</p>
+  </div>
+  <div class="field"><label for="s-employee_contribution_pct">{{ meta['employee_contribution_pct'][0] }}</label>
+    <input id="s-employee_contribution_pct" name="employee_contribution_pct" value="{{ s['employee_contribution_pct'] }}" inputmode="decimal" data-help="set:employee_contribution_pct">
+    <p class="help">{{ meta['employee_contribution_pct'][1] }}</p>
+  </div>
+  <div class="field"><label for="s-employer_contribution_pct">{{ meta['employer_contribution_pct'][0] }}</label>
+    <input id="s-employer_contribution_pct" name="employer_contribution_pct" value="{{ s['employer_contribution_pct'] }}" inputmode="decimal" data-help="set:employer_contribution_pct">
+    <p class="help">{{ meta['employer_contribution_pct'][1] }}</p>
+  </div>
+  <div class="field"><label for="s-income_tax_pct">{{ meta['income_tax_pct'][0] }}</label>
+    <input id="s-income_tax_pct" name="income_tax_pct" value="{{ s['income_tax_pct'] }}" inputmode="decimal" data-help="set:income_tax_pct">
+    <p class="help">{{ meta['income_tax_pct'][1] }}</p>
+  </div>
+  <div class="field"><label for="s-min_insurable_income">{{ meta['min_insurable_income'][0] }}</label>
+    <input id="s-min_insurable_income" name="min_insurable_income" value="{{ s['min_insurable_income'] }}" inputmode="decimal" data-help="set:min_insurable_income">
+    <p class="help">{{ meta['min_insurable_income'][1] }}</p>
+  </div>
+  <div class="field"><label for="s-max_insurable_income">{{ meta['max_insurable_income'][0] }}</label>
+    <input id="s-max_insurable_income" name="max_insurable_income" value="{{ s['max_insurable_income'] }}" inputmode="decimal" data-help="set:max_insurable_income">
+    <p class="help">{{ meta['max_insurable_income'][1] }}</p>
+  </div>
+  <div class="field"><label for="s-vat_pct">{{ meta['vat_pct'][0] }}</label>
+    <input id="s-vat_pct" name="vat_pct" value="{{ s['vat_pct'] }}" inputmode="decimal" data-help="set:vat_pct">
+    <p class="help">{{ meta['vat_pct'][1] }}</p>
+  </div>
+  <div class="field"><label for="s-own_invoice_numbering">{{ meta['own_invoice_numbering'][0] }}</label>
+    <select id="s-own_invoice_numbering" name="own_invoice_numbering" data-help="set:own_invoice_numbering" title="{{ meta['own_invoice_numbering'][0] }}"><option value="off" {{ 'selected' if s['own_invoice_numbering'] == 'off' }}>{{ choice_labels['off'] }}</option><option value="on" {{ 'selected' if s['own_invoice_numbering'] == 'on' }}>{{ choice_labels['on'] }}</option></select>
+    <p class="help">{{ meta['own_invoice_numbering'][1] }}</p>
+  </div>
+  <div class="field"><label for="s-invoice_next_number">{{ meta['invoice_next_number'][0] }}</label>
+    <input id="s-invoice_next_number" name="invoice_next_number" value="{{ s['invoice_next_number'] }}" inputmode="numeric" data-help="set:invoice_next_number">
+    <p class="help">{{ meta['invoice_next_number'][1] }}</p>
+  </div>
+  <fieldset class="field wide"><legend>Видове часове и коефициенти</legend>
+    <table class="list"><thead><tr><th>Вид</th><th>Име</th><th>Коефициент за заплатата</th><th>Коефициент за фактурата (ако няма договорена ставка)</th></tr></thead>
+    <tbody>{% for t in hour_types %}<tr><td>{{ t.key }}</td>
+      <td><input name="ht-{{ t.key }}-label" value="{{ t.label }}" data-help="ht-label" title="Името на вида часове в програмата и в портала"></td>
+      <td>{% if t.key == 'regular' %}1{% else %}<input name="ht-{{ t.key }}-pay" value="{{ t.pay_coef|replace('.', ',') }}" inputmode="decimal" size="6" data-help="ht-pay" title="Колко пъти редовната ставка на работника, напр. 1,5">{% endif %}</td>
+      <td><input name="ht-{{ t.key }}-bill" value="{{ t.bill_coef|replace('.', ',') }}" inputmode="decimal" size="6" data-help="ht-bill" title="Колко пъти редовната ставка за фактуриране, когато договорът няма ставка за този вид; празно и без ставка в договора – проформата спира"></td></tr>{% endfor %}</tbody></table>
+    <p class="help">По подразбиране са законовите минимуми към 4.12.2026: извънреден труд в работен ден 1,5 (КТ чл. 262), труд в официален празник 2 (КТ чл. 264). За извънреден труд в почивен ден законът дава поне 1,75 – програмата няма отделен вид за него. Нощният труд законът плаща с добавка на час (поне 0,15 % от минималната заплата, 0,93 евро през 2026 г.), не с коефициент – въведете коефициента по договора. Коефициентите за фактурата са като тези за заплатата, докато с клиента не се договори друго. Без коефициент такива часове не влизат във ведомостта.</p>
+  </fieldset>
+  <div class="field"><label for="s-code_minutes">{{ meta['code_minutes'][0] }}</label>
+    <input id="s-code_minutes" name="code_minutes" value="{{ s['code_minutes'] }}" inputmode="numeric" data-help="set:code_minutes">
+    <p class="help">{{ meta['code_minutes'][1] }}</p>
+  </div>
+  <div class="field"><label for="s-code_attempts">{{ meta['code_attempts'][0] }}</label>
+    <input id="s-code_attempts" name="code_attempts" value="{{ s['code_attempts'] }}" inputmode="numeric" data-help="set:code_attempts">
+    <p class="help">{{ meta['code_attempts'][1] }}</p>
+  </div>
+  <div class="field"><label for="s-codes_per_hour">{{ meta['codes_per_hour'][0] }}</label>
+    <input id="s-codes_per_hour" name="codes_per_hour" value="{{ s['codes_per_hour'] }}" inputmode="numeric" data-help="set:codes_per_hour">
+    <p class="help">{{ meta['codes_per_hour'][1] }}</p>
+  </div>
+  <div class="field"><label for="s-device_days">{{ meta['device_days'][0] }}</label>
+    <input id="s-device_days" name="device_days" value="{{ s['device_days'] }}" inputmode="numeric" data-help="set:device_days">
+    <p class="help">{{ meta['device_days'][1] }}</p>
+  </div>
+  <div class="field"><label for="s-portal_name">{{ meta['portal_name'][0] }}</label>
+    <input id="s-portal_name" name="portal_name" value="{{ s['portal_name'] }}" data-help="set:portal_name">
+    <p class="help">{{ meta['portal_name'][1] }}</p>
+  </div>
+  <h2>Линк за преглед (бъдещи клиенти)</h2>
+  <div class="field"><label for="s-preview_days">{{ meta['preview_days'][0] }}</label>
+    <input id="s-preview_days" name="preview_days" value="{{ s['preview_days'] }}" inputmode="numeric" data-help="set:preview_days">
+    <p class="help">{{ meta['preview_days'][1] }}</p>
+  </div>
+  <div class="field"><label for="s-preview_max_days">{{ meta['preview_max_days'][0] }}</label>
+    <input id="s-preview_max_days" name="preview_max_days" value="{{ s['preview_max_days'] }}" inputmode="numeric" data-help="set:preview_max_days">
+    <p class="help">{{ meta['preview_max_days'][1] }}</p>
+  </div>
+  <div class="field"><label for="s-preview_card">{{ meta['preview_card'][0] }}</label>
+    <select id="s-preview_card" name="preview_card" data-help="set:preview_card" title="{{ meta['preview_card'][0] }}"><option value="short" {{ 'selected' if s['preview_card'] == 'short' }}>{{ choice_labels['short'] }}</option><option value="full" {{ 'selected' if s['preview_card'] == 'full' }}>{{ choice_labels['full'] }}</option></select>
+    <p class="help">{{ meta['preview_card'][1] }}</p>
+  </div>
+  <div class="field"><label for="s-portal_contact">{{ meta['portal_contact'][0] }}</label>
+    <input id="s-portal_contact" name="portal_contact" value="{{ s['portal_contact'] }}" data-help="set:portal_contact">
+    <p class="help">{{ meta['portal_contact'][1] }}</p>
+  </div>
+  <div class="field"><label for="s-intake_notify_email">{{ meta['intake_notify_email'][0] }}</label>
+    <input id="s-intake_notify_email" name="intake_notify_email" value="{{ s['intake_notify_email'] }}" data-help="set:intake_notify_email">
+    <p class="help">{{ meta['intake_notify_email'][1] }}</p>
+  </div>
+  <div class="form-actions"><button class="btn primary" data-help="save-settings" title="Записва настройките; важат веднага">Запиши настройките</button></div>
+</form>
+{% endblock %}

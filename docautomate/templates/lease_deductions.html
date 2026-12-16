@@ -1,0 +1,40 @@
+{% extends 'base.html' %}
+{% block title %}Удръжки и разходи{% endblock %}
+{% block body %}
+{% include '_lease_nav.html' %}
+<h1>Удръжки и разходи</h1>
+<p class="intro">Удръжки от заплатата на работника (квартира, транспорт, аванс, друго) – месечни или еднократни – и разходите, които фирмата поема за работника през месеца. Удръжка от същия вид като поет разход връща разхода и маржът го отчита.</p>
+{% if errors %}<div class="flash error">{% for e in errors %}<p>{{ e }}</p>{% endfor %}</div>{% endif %}
+<section class="panel"><h2>Нова удръжка</h2>
+<form method="post" class="form-grid"><input type="hidden" name="what" value="deduction">
+  <div class="field"><label for="d-worker">Работник</label><select id="d-worker" name="worker" required data-help="dd-worker" title="От чия заплата">{% for w in workers %}<option value="{{ w.id }}">№ {{ w.ref_no or w.id }} {{ w.name_lat or w.name_cyr }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="d-kind">Вид</label><select id="d-kind" name="kind" data-help="dd-kind" title="Квартира, транспорт, аванс или друго">{% for k, v in kinds.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="d-label">Описание</label><input id="d-label" name="label" data-help="dd-label" title="По желание, напр. „Квартира бул. Липа“"></div>
+  <div class="field"><label for="d-amount">Сума (евро)</label><input id="d-amount" name="amount" inputmode="decimal" required data-help="dd-amount" title="Сума за месеца или еднократно"></div>
+  <div class="field"><label for="d-mode">Колко пъти</label><select id="d-mode" name="mode" data-help="dd-mode" title="Всеки месец или само веднъж"><option value="monthly">всеки месец</option><option value="once">еднократно</option></select></div>
+  <div class="field"><label for="d-from">От месец</label><input id="d-from" name="from_month" type="month" value="{{ ym }}" required data-help="dd-from" title="Първият месец (за еднократна – месецът)"></div>
+  <div class="field"><label for="d-to">До месец</label><input id="d-to" name="to_month" type="month" data-help="dd-to" title="Последният месец; празно = докато не я спрете"></div>
+  <div class="actions"><button class="btn primary" data-help="dd-add" title="Записва удръжката">Добави</button></div>
+</form></section>
+<section class="panel"><h2>Нов разход на фирмата</h2>
+<form method="post" class="form-grid"><input type="hidden" name="what" value="cost">
+  <div class="field"><label for="c-worker">Работник</label><select id="c-worker" name="worker" required data-help="cs-worker" title="За кой работник е разходът">{% for w in workers %}<option value="{{ w.id }}">№ {{ w.ref_no or w.id }} {{ w.name_lat or w.name_cyr }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="c-kind">Вид</label><select id="c-kind" name="kind" data-help="cs-kind" title="Квартира, транспорт или друго">{% for k, v in cost_kinds.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="c-amount">Сума (евро)</label><input id="c-amount" name="amount" inputmode="decimal" required data-help="cs-amount" title="Колко е платила фирмата"></div>
+  <div class="field"><label for="c-month">Месец</label><input id="c-month" name="month" type="month" value="{{ ym }}" required data-help="cs-month" title="За кой месец"></div>
+  <div class="field"><label for="c-note">Бележка</label><input id="c-note" name="note" data-help="cs-note" title="По желание"></div>
+  <div class="actions"><button class="btn primary" data-help="cs-add" title="Записва разхода">Добави</button></div>
+</form></section>
+<section class="panel"><h2>Удръжки</h2><table class="list">
+  <thead><tr><th>Работник</th><th>Вид</th><th>Сума</th><th>Период</th><th></th></tr></thead>
+  <tbody>{% for d in deductions %}<tr><td>{{ names.get(d.candidate_id, '—') }}</td><td>{{ kinds[d.kind] }}{% if d.label %} – {{ d.label }}{% endif %}</td><td>{{ fmt(d.amount) }}</td>
+    <td>{% if d.mode == 'once' %}еднократно, {{ d.from_month }}{% else %}всеки месец от {{ d.from_month }}{% if d.to_month %} до {{ d.to_month }}{% endif %}{% endif %}</td>
+    <td><a class="btn small" href="{{ url_for('lease_admin.deduction_edit', what='deduction', rid=d.id) }}" data-help="dd-edit" title="Промяна на сумата, вида, описанието или месеците; изтриване, докато нито един месец не е минал">Промени</a>
+      {% if d.mode == 'monthly' and not d.to_month %}<form method="post" action="{{ url_for('lease_admin.deduction_stop', did=d.id) }}" class="inline"><button class="btn small" data-help="dd-stop" title="Удръжката спира след миналия месец">Спри</button></form>{% endif %}</td></tr>
+  {% else %}<tr><td colspan="5" class="muted">Няма.</td></tr>{% endfor %}</tbody></table></section>
+<section class="panel"><h2>Разходи на фирмата</h2><table class="list">
+  <thead><tr><th>Работник</th><th>Вид</th><th>Сума</th><th>Месец</th><th>Бележка</th><th></th></tr></thead>
+  <tbody>{% for c in costs %}<tr><td>{{ names.get(c.candidate_id, '—') }}</td><td>{{ cost_kinds[c.kind] }}</td><td>{{ fmt(c.amount) }}</td><td>{{ c.month }}</td><td>{{ c.note }}</td>
+    <td><a class="btn small" href="{{ url_for('lease_admin.deduction_edit', what='cost', rid=c.id) }}" data-help="cs-edit" title="Промяна на сумата, вида, месеца или бележката; изтриване, докато месецът не е минал">Промени</a></td></tr>
+  {% else %}<tr><td colspan="6" class="muted">Няма.</td></tr>{% endfor %}</tbody></table></section>
+{% endblock %}

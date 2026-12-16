@@ -1,0 +1,53 @@
+{% extends 'base.html' %}
+{% block title %}Кампания #{{ camp.id }} — Комуникация{% endblock %}
+{% block body %}
+<div id="comm-campaign-live" data-cid="{{ camp.id }}" data-status="{{ camp.status }}"></div>
+<div class="toolbar">
+  <div>
+    <h1>Кампания #{{ camp.id }}: {{ camp.subject }}</h1>
+    <p class="intro">Дата: {{ camp.created_at[:16] }} | Аудитория: {{ 'Работници' if camp.audience == 'workers' else 'Работодатели' }} | Статус: <strong>{{ camp.status }}</strong></p>
+    <p id="comm-live-stats" class="muted small">Изпратени: {{ camp.sent_count }} / {{ camp.total_count }} | Неуспешни: {{ camp.failed_count }} | Пропуснати: {{ camp.skipped_count }}</p>
+  </div>
+  <div class="form-actions">
+    <a class="btn" href="{{ url_for('communications', audience=camp.audience) }}" data-help="comm-back" title="Връща към страницата за ново изпращане">Към Комуникация</a>
+    <a class="btn" href="{{ url_for('communications_history') }}" data-help="comm-history-link" title="Списък с всички кампании">История</a>
+    {% if camp.failed_count %}
+    <form method="post" action="{{ url_for('communications_retry', cid=camp.id) }}" class="inline">
+      <button class="btn primary" data-help="comm-retry" title="Изпраща повторно само към неуспешните получатели">Повтори неуспешните</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+{% if attachments %}
+<section class="card">
+  <h2>Прикачени файлове</h2>
+  <ul>{% for a in attachments %}<li>{{ a.original_name }} ({{ (a.size / 1024)|round(1) }} КБ)</li>{% endfor %}</ul>
+</section>
+{% endif %}
+
+<section class="card">
+  <h2>Получатели</h2>
+  <table class="list">
+    <thead><tr><th>Получател</th><th>Имейл</th><th>Тема</th><th>Статус</th><th>Детайли</th></tr></thead>
+    <tbody>
+      {% for r in recipients %}
+      <tr>
+        <td>
+          {% if r.entity_type == 'candidate' %}
+          <a href="{{ url_for('candidate', cid=r.entity_id) }}" target="_blank" data-help="comm-rec-open" title="Отваря досието на работника">{{ r.recipient_name }}</a>
+          {% else %}
+          <a href="{{ url_for('employer', eid=r.entity_id) }}" target="_blank" data-help="comm-rec-open" title="Отваря досието на работодателя">{{ r.recipient_name }}</a>
+          {% endif %}
+        </td>
+        <td>{{ r.email }}</td>
+        <td>{{ r.rendered_subject }}</td>
+        <td><span class="tag {{ 'ok' if r.status == 'sent' else ('warn' if r.status in ('failed','skipped') else '') }}">{{ r.status }}</span></td>
+        <td class="small">{{ r.sent_at[:16] if r.sent_at else r.error }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+<script src="{{ url_for('static', filename='comm.js') }}" defer></script>
+{% endblock %}

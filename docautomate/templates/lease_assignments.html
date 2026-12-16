@@ -1,0 +1,42 @@
+{% extends 'base.html' %}
+{% block title %}Кой къде работи{% endblock %}
+{% block body %}
+{% include '_lease_nav.html' %}
+<h1>Кой къде работи</h1>
+<p class="intro">Назначенията: кой работник при кой работодател е, на кой обект и до кога. Статусът се изчислява от датите: Планирано (още не е започнало), Активно, Приключило, Прекратено. Червено: свършва до {{ soon }} {{ soon|count_word('ден','дни') }}.</p>
+<form method="get" class="filters">
+  <div class="lease-subtabs">
+    <a href="{{ url_for('lease_admin.assignments', view='list', client=client) }}" class="{{ 'on' if view == 'list' }}" data-help="as-view-list" title="Списък на назначенията">Списък</a>
+    <a href="{{ url_for('lease_admin.assignments', view='calendar', by=by, client=client, m=ym) }}" class="{{ 'on' if view == 'calendar' }}" data-help="as-view-cal" title="Календар за месеца">Календар</a>
+  </div>
+  <input type="hidden" name="view" value="{{ view }}">
+  <label>Работодател <select name="client" data-help="as-client" title="Само назначенията при този работодател"><option value="">всички</option>{% for c in clients %}<option value="{{ c.id }}" {{ 'selected' if client == c.id }}>{{ c.name }}</option>{% endfor %}</select></label>
+  {% if view == 'list' %}<label>Статус <select name="status" data-help="as-status" title="Само назначенията с този статус">{% for k, v in filters %}<option value="{{ k }}" {{ 'selected' if f_status == k }}>{{ v }}</option>{% endfor %}</select></label>
+  {% else %}<label>По <select name="by" data-help="as-by" title="Ред за всеки работник или за всеки работодател"><option value="worker" {{ 'selected' if by == 'worker' }}>работник</option><option value="employer" {{ 'selected' if by == 'employer' }}>работодател</option></select></label>
+    <input type="hidden" name="m" value="{{ ym }}">{% endif %}
+  <button class="btn" data-help="as-apply" title="Прилага избора">Покажи</button>
+</form>
+{% if view == 'list' %}
+<section class="panel"><div class="table-wrap"><table class="list">
+  <thead><tr><th>Работник</th><th>Работодател</th><th>Обект</th><th>Длъжност</th><th>От</th><th>До</th><th>Статус</th><th></th></tr></thead>
+  <tbody>{% for a in rows %}
+    <tr class="{{ 'warn-row' if a.days_left is not none and a.days_left <= soon and a.status == 'active' }}"><td>№ {{ a.ref_no or a.candidate_id }} {{ a.name }}</td><td>{{ a.client_name or '—' }}</td><td>{{ a.site or '—' }}</td><td>{{ a.position_title or '—' }}</td>
+      <td>{{ a.start|bgdate }}</td><td>{{ a.eff_end|bgdate if a.eff_end else 'без край' }}{% if a.days_left is not none and a.status == 'active' %}<br><span class="muted small">{{ a.days_left|count_word('остава','остават') }} {{ a.days_left }} {{ a.days_left|count_word('ден','дни') }}</span>{% endif %}</td>
+      <td>{{ a.status_label }}{% if not a.leasing %} <span class="tag">без преотдаване</span>{% endif %}</td>
+      <td><a class="btn small" href="{{ url_for('lease_admin.assignment', aid=a.id) }}" data-help="as-open" title="Условия, удължаване, прекратяване">отвори</a></td></tr>
+  {% else %}<tr><td colspan="8" class="muted">Няма.</td></tr>{% endfor %}</tbody>
+</table></div></section>
+{% else %}
+<p><a class="btn small" href="{{ url_for('lease_admin.assignments', view='calendar', by=by, client=client, m=prev) }}" data-help="as-prev" title="Предишният месец">‹</a>
+  <strong>{{ ym[5:] }}.{{ ym[:4] }}</strong>
+  <a class="btn small" href="{{ url_for('lease_admin.assignments', view='calendar', by=by, client=client, m=next) }}" data-help="as-next" title="Следващият месец">›</a></p>
+<section class="panel"><div class="table-wrap"><table class="list cal">
+  <thead><tr><th>{{ 'Работник' if by == 'worker' else 'Работодател' }}</th>{% for d in cal.days %}<th class="{{ 'we' if d.weekday() >= 5 }}{{ ' today' if d == cal.today }}">{{ d.day }}</th>{% endfor %}</tr></thead>
+  <tbody>{% for key, line in cal.lines %}
+    <tr><th>{{ key[0] }}</th>{% for d in cal.days %}{% set xs = line[d] %}
+      <td class="{{ 'on st-' ~ xs[0].status if xs }}{{ ' we' if d.weekday() >= 5 }}" title="{% for a in xs %}{{ a.name }} – {{ a.client_name or '' }}; {% endfor %}">{% if xs %}{% if by == 'employer' %}{{ xs|length }}{% else %}■{% endif %}{% endif %}</td>{% endfor %}</tr>
+  {% else %}<tr><td colspan="{{ cal.days|length + 1 }}" class="muted">Няма назначения през този месец.</td></tr>{% endfor %}</tbody>
+</table></div></section>
+<p class="muted small">По работник: ■ = на работа този ден (посочете за работодателя). По работодател: колко работници работят при него този ден.</p>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,2 @@
+<p><strong>{{ employer }}</strong> иска удължаване на назначението на <strong>{{ a.name }}</strong> до {{ new_end|bgdate }} (сега до {{ a.eff_end|bgdate if a.eff_end else 'без край' }}).{% if note %} Бележка: „{{ note }}“{% endif %}</p>
+<p>Одобрете или откажете: <a href="{{ base }}/leasing/assignments/{{ a.id }}">Преотдаване → Кой къде работи</a>.</p>

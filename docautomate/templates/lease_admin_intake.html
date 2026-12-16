@@ -1,0 +1,37 @@
+{% extends 'base.html' %}
+{% block title %}Анкети на кандидати – преотдаване{% endblock %}
+{% block body %}
+{% include '_lease_nav.html' %}
+<h1>Анкети на кандидати (имейл → автоматична автобиография)</h1>
+<p class="intro">Всички попълнени анкети се изпращат автоматично на <strong>{{ notify_email }}</strong> и генерират брандирана автобиография (PDF) от раздели 2, 3, 4, 6 и 7.</p>
+<section class="panel">
+  <h2>Нов линк за анкета</h2>
+  <form method="post" action="{{ url_for('lease_admin.intake_create') }}" class="grid-form">
+    <div class="field"><label for="in-cand">Работник (по избор)</label>
+      <select id="in-cand" name="candidate_id" data-help="in-cand" title="Изберете работник от базата или оставете за нов кандидат">
+        <option value="">Нов кандидат (без запис в базата)</option>
+        {% for c in candidates %}<option value="{{ c.id }}">{{ c.name_lat or c.name_cyr }} (№ {{ c.ref_no or c.id }})</option>{% endfor %}
+      </select></div>
+    <div class="field"><label for="in-email">Имейл на кандидата (по избор)</label>
+      <input id="in-email" type="email" name="invite_email" placeholder="име@домейн.бг" data-help="in-email"></div>
+    <div class="field"><label for="in-days">Валиден (дни)</label>
+      <input id="in-days" type="number" name="valid_days" value="14" min="1" max="90" data-help="in-days"></div>
+    <div class="form-actions"><button class="btn primary" data-help="in-create" title="Създава личен линк за анкетата на кандидата">Създай линк</button></div>
+  </form>
+  {% if created_url %}
+  <div class="flash ok" style="margin-top:12px;">Готов линк за кандидата (копирайте и пратете): <br><code>{{ created_url }}</code></div>
+  {% endif %}
+</section>
+<section class="panel"><div class="table-wrap"><table class="list">
+  <thead><tr><th>#</th><th>Кандидат</th><th>Статус</th><th>Създадена / Попълнена</th><th>Автобиография / Файлове</th><th>Имейл ({{ notify_email }})</th><th></th></tr></thead>
+  <tbody>{% for r in rows %}
+    <tr><td>{{ r.id }}</td>
+      <td>{{ r.full_name or r.invite_email or 'Нов кандидат' }}{% if r.candidate_id %}<br><span class="muted small">№ {{ r.candidate_id }}</span>{% endif %}</td>
+      <td>{{ r.status }}</td>
+      <td>{{ r.submitted_at or r.created_at }}</td>
+      <td>{% if r.generated_cv_file %}<a href="{{ url_for('lease_admin.intake_file', iid=r.id, kind='cv') }}" data-help="in-cv" title="Изтегля генерираната автобиография">Автобиография (PDF)</a>{% else %}—{% endif %} · {{ r.file_count }} ф.</td>
+      <td>{{ r.notify_sent_at or r.notify_error or '—' }}</td>
+      <td><a class="btn small" href="{{ url_for('lease_admin.intake_detail', iid=r.id) }}" data-help="in-open" title="Отваря пълната анкета">отвори</a></td></tr>
+  {% else %}<tr><td colspan="7" class="muted">Няма създадени анкети.</td></tr>{% endfor %}</tbody>
+</table></div></section>
+{% endblock %}

@@ -1,64 +1,263 @@
 {% extends 'base.html' %}
 {% block title %}{{ c.name_cyr }} – {{ c.ctype }}{% endblock %}
 {% block body %}
-<p class="crumbs"><a href="{{ url_for('cases') }}">Случаи</a> /</p>
-<div class="head-row">
-  <h1>{{ c.name_cyr }}</h1>
+{% set n_gen = tpls|rejectattr('no_text')|list|length %}
+{% set n_ready = tpls|rejectattr('no_text')|rejectattr('missing')|list|length %}
+{% set active_step = sm.step if sm else (case_route.step if case_route else none) %}
+{% set active_hist = sm.history if sm else (case_route.history if case_route else []) %}
+{% set active_info = none if sm else (case_route.info if case_route else none) %}
+{% set cur_status = season.status if season else (active_step.current if active_step else (c.worker_status or '')) %}
+{% if cur_status in ('Пристигнал', 'Регистрация в Миграция', 'Подаден за ЛК', 'Получена ЛК', 'Работи') %}{% set cur_ph = 'ph-live' %}
+{% elif cur_status in ('Интервю за виза', 'Подаден за виза', 'Получена виза', 'Купен билет') %}{% set cur_ph = 'ph-visa' %}
+{% elif cur_status in ('Подаден АЗ', 'Подаден Миграция', 'Получено разрешение', 'Подаден за апостил') %}{% set cur_ph = 'ph-mig' %}
+{% else %}{% set cur_ph = 'ph-prep' %}{% endif %}
+
+<p class="crumbs"><a href="{{ url_for('cases') }}">Случаи</a> / <a href="{{ url_for('candidate', cid=c.candidate_id) }}">{{ c.name_cyr }}</a> / Случай</p>
+<div class="head-row page-head">
+  <div>
+    <h1>{{ c.name_cyr }}</h1>
+    <p class="page-sub">
+      {% if c.ref_no %}<span class="ref">№ {{ c.ref_no }}</span>{% endif %}
+      {% if cur_status %}<span class="pill {{ cur_ph }}">{{ cur_status }}</span>{% endif %}
+      {% if active_info and active_info.days_in_status is not none %}
+        <span class="{{ 'late late-' ~ active_info.delay if active_info.delay else 'days' }}">{{ active_info.days_in_status }} {{ active_info.days_in_status|days_bg }}</span>
+      {% endif %}
+      <span class="muted">{{ c.ctype }}</span>
+    </p>
+  </div>
   <div class="actions">
-    <a class="btn" href="{{ url_for('case_edit', case_id=c.id) }}" title="Променя кандидата, работодателя, вида случай или условията по договора">Редактирай случая</a>
-    <a class="btn" href="{{ url_for('case_edit', copy=c.id) }}" title="Създава нов случай с копие на условията: за друг кандидат или за удължаване. Този случай не се променя.">Копирай като нов</a>
+    <a class="btn" href="{{ url_for('case_edit', case_id=c.id) }}" data-help="edit" title="Отваря формуляра на случая: работник, работодател, вид случай, условия по договора">Редактирай случая</a>
+    <a class="btn" href="{{ url_for('case_edit', copy=c.id) }}" data-help="copy" title="Отваря нов случай с копие на условията (без № на договора и входящия номер). Записва се с „Запиши случая“. Този случай не се променя.">Копирай като нов</a>
   </div>
 </div>
-<p class="intro">Проверете празните полета и натиснете „Генерирай PDF“. Всеки път се прави нов комплект; старите остават в историята.</p>
-<dl class="facts">
-  <div><dt>Вид случай</dt><dd>{{ c.ctype }}</dd></div>
-  <div><dt>Работодател</dt><dd><a href="{{ url_for('employer', eid=c.employer_id) }}" title="Отваря работодателя за преглед и редакция">{{ c.employer }}</a></dd></div>
-  <div><dt>Длъжност</dt><dd>{% if c.position_id %}<a href="{{ url_for('position', pid=c.position_id) }}" title="Отваря длъжността: НКПД, обосновка, ДХ">{{ c.position }}</a>{% else %}<span class="warn-text" title="Изберете длъжност с „Редактирай случая“, иначе обосновката и ДХ излизат празни">не е избрана</span>{% endif %}</dd></div>
-  <div><dt>Кандидат</dt><dd><a href="{{ url_for('candidate', cid=c.candidate_id) }}" title="Отваря кандидата за преглед и редакция">{{ c.name_lat or c.name_cyr }}</a></dd></div>
-  {% if c.copied_from_id %}<div><dt>Копие на</dt><dd><a href="{{ url_for('case_view', case_id=c.copied_from_id) }}" title="Отваря случая, от който е копиран този">случай №{{ c.copied_from_id }}</a></dd></div>{% endif %}
-</dl>
 
-<section class="panel">
-  <div class="head-row"><h2>Документи за генериране ({{ tpls|length }})</h2>
-    <form method="post" action="{{ url_for('case_generate', case_id=c.id) }}">
-      <button class="btn primary" {{ 'disabled' if not tpls }} title="Попълва всички {{ tpls|length }} бланки с данните на случая и прави PDF. Новият комплект се добавя в историята отдолу.">Генерирай PDF ({{ tpls|length }} документа)</button>
-    </form>
-  </div>
-  <p class="help">Бланките идват от вида случай „{{ c.ctype }}“. Списъкът се сменя в меню Бланки.</p>
-  {% if not pdf %}<p class="flash error">Няма програма за PDF (LibreOffice или Word). Ще се направят само Word файлове.</p>{% endif %}
-  {% if tpls %}
-  <ul class="tpl-list">
-  {% for item in tpls %}
-    <li>
-      <b>{{ item.t.name }}</b>
-      {% if item.missing %}
-        <span class="tag warn" title="Тези полета ще излязат като празен ред „……“">{{ item.missing|length }} {{ 'празно поле' if item.missing|length == 1 else 'празни полета' }}</span>
-        <details><summary title="Показва кои полета са празни">Покажи кои</summary><p class="small">{% for k, label in item.missing %}{{ label }}{{ ', ' if not loop.last }}{% endfor %}</p>
-        <p class="help">Празните полета излизат като „……“ за попълване на ръка. Ако трябва да са напечатани, попълнете ги в кандидата, работодателя, длъжността или с „Редактирай случая“.</p></details>
-      {% else %}<span class="tag ok" title="Всички полета на тази бланка имат стойност">всичко е попълнено</span>{% endif %}
-    </li>
-  {% endfor %}
-  </ul>
-  {% else %}
-  <p class="empty">Няма бланки за вида „{{ c.ctype }}“. Отметнете ги в <a href="{{ url_for('templates') }}" title="Отваря списъка с бланки">меню Бланки</a>.</p>
+{% if season %}
+<section class="panel season-panel" id="season">
+  <h2>Приключен сезон</h2>
+  <p class="help">Приключен на {{ c.season_closed_at[:10]|bgdate }}, когато за работника е отворен нов случай. Тук са статусът, датите от графика и файловете му от този сезон; текущите са в профила на работника.</p>
+  <dl class="facts">
+    <div><dt>Статус</dt><dd><span class="pill">{{ season.status }}</span>{% if season.last_status and season.last_status != season.status %} <span class="muted">(последен статус в графика: {{ season.last_status }})</span>{% endif %}</dd></div>
+    {% if season.visa_type %}<div><dt>Тип виза</dt><dd>{{ season.visa_type }}</dd></div>{% endif %}
+    {% if season.in_no %}<div><dt>Входящ номер</dt><dd>{{ season.in_no }}</dd></div>{% endif %}
+    {% if season.contact %}<div><dt>Контакт</dt><dd>{{ season.contact }}</dd></div>{% endif %}
+    {% for k, v in season.dates.items() %}<div><dt>{{ season_dates.get(k, k) }}</dt><dd>{{ v|bgdate }}</dd></div>{% endfor %}
+  </dl>
+  {% if season_files %}
+  <h3>Файлове от сезона ({{ season_files|length }})</h3>
+  <ul class="files">{% for a in season_files %}<li><span class="muted">{{ attach_labels.get(a.category, a.category) }}:</span> <a href="{{ url_for('attachment_get', aid=a.id) }}" target="_blank" rel="noopener" data-help="season-file" title="Отваря файла от приключения сезон">{{ a.original_name }}</a></li>{% endfor %}</ul>
+  {% else %}<p class="help">Няма файлове от този сезон.</p>{% endif %}
+</section>
+{% endif %}
+
+{% set hist_dates = namespace(map={}) %}
+{% for h in active_hist %}{% if h.new_status not in hist_dates.map %}{% set _ = hist_dates.map.update({h.new_status: h.changed_at[:10]}) %}{% endif %}{% endfor %}
+<section class="route-band" aria-label="{{ 'Етапи на случая' if sm else 'Етапи на работника и обобщение на случая' }}">
+  {% if active_step %}
+  <ol class="route-full">
+    {% set rns = namespace(done=true) %}
+    {% for s in active_step.path %}
+      {% if s in ('Пристигнал', 'Регистрация в Миграция', 'Подаден за ЛК', 'Получена ЛК', 'Работи') %}{% set ph = 'ph-live' %}
+      {% elif s in ('Интервю за виза', 'Подаден за виза', 'Получена виза', 'Купен билет') %}{% set ph = 'ph-visa' %}
+      {% elif s in ('Подаден АЗ', 'Подаден Миграция', 'Получено разрешение', 'Подаден за апостил') %}{% set ph = 'ph-mig' %}
+      {% else %}{% set ph = 'ph-prep' %}{% endif %}
+      {% if s == active_step.current %}
+        {% set rns.done = false %}
+        <li class="rs {{ ph }} cur is-cur{{ ' ' ~ active_info.delay if active_info and active_info.delay }}" aria-current="step">
+          <span class="rs-dot" aria-hidden="true"></span>
+          <span class="rs-lbl">{{ s }}</span>
+          <span class="rs-when">{% if active_info and active_info.days_in_status is not none %}{{ active_info.days_in_status }} {{ active_info.days_in_status|days_bg }}{% elif s in hist_dates.map %}{{ hist_dates.map[s]|bgdate }}{% else %}текущ етап{% endif %}</span>
+        </li>
+      {% elif rns.done and active_step.current in active_step.path %}
+        <li class="rs {{ ph }} done is-done">
+          <span class="rs-dot" aria-hidden="true">✓</span>
+          <span class="rs-lbl">{{ s }}</span>
+          <span class="rs-when">{{ hist_dates.map[s]|bgdate if s in hist_dates.map else '' }}</span>
+        </li>
+      {% else %}
+        <li class="rs {{ ph }}{{ ' next is-next' if s == active_step.next }}">
+          <span class="rs-dot" aria-hidden="true"></span>
+          <span class="rs-lbl">{{ s }}</span>
+          <span class="rs-when">{{ 'следващ' if s == active_step.next else '' }}</span>
+        </li>
+      {% endif %}
+    {% endfor %}
+  </ol>
   {% endif %}
+  <div class="case-route-summary">
+    <div class="case-route-item"><span class="case-route-k">Вид случай</span><span class="case-route-v">{{ c.ctype }}</span></div>
+    <div class="case-route-item"><span class="case-route-k">Готови бланки</span><span class="case-route-v">{{ n_ready }} от {{ tpls|length }}</span></div>
+    <div class="case-route-item"><span class="case-route-k">Последен комплект</span><span class="case-route-v">{% if gens %}{{ gens[0].created_at[:16]|bgdate }} {{ gens[0].created_at[11:16] }} ({{ gens|length }}){% else %}няма генериран{% endif %}</span></div>
+  </div>
 </section>
 
-<h2>История на генерираните документи</h2>
-<p class="help">Най-новият комплект е най-горе. PDF се отваря за преглед и печат; „Word“ сваля файл за ръчна корекция.</p>
-{% if gens %}
-{% for g in gens %}
-<section class="gen">
-  <div class="head-row"><h3>{{ g.created_at[:16]|bgdate }} {{ g.created_at[11:16] }}</h3>
-    {% if files[g.id]|selectattr('pdf_name')|list %}<a class="btn" href="{{ url_for('generated_zip', gen_id=g.id) }}" title="Сваля всички PDF от този комплект в един .zip файл">Свали всички PDF (zip)</a>{% endif %}</div>
-  <ul class="files">
-  {% for f in files[g.id] %}
-    <li>{% if f.pdf_name %}<a href="{{ url_for('generated_file', gen_id=g.id, name=f.pdf_name) }}" target="_blank" title="Отваря PDF в нов раздел за преглед и печат">{{ f.template_name }} (PDF)</a>{% else %}{{ f.template_name }}{% endif %}
-      {% if f.docx_name %} · <a href="{{ url_for('generated_file', gen_id=g.id, name=f.docx_name, dl=1) }}" title="Сваля попълнения Word файл за ръчна корекция">Word</a>{% endif %}
-      {% if f.error %} <span class="tag warn">{{ f.error }}</span>{% endif %}</li>
-  {% endfor %}
-  </ul>
+<div class="case-cols">
+  <section class="panel case-col-docs">
+    <div class="head-row">
+      <div>
+        <h2>Документи за генериране ({{ n_gen }})</h2>
+        <span class="muted">{{ n_ready }} от {{ tpls|length }} готови</span>
+      </div>
+      <form method="post" action="{{ url_for('case_generate', case_id=c.id) }}">
+        <button class="btn primary" data-help="generate" {{ 'disabled' if not n_gen }} title="Попълва бланките на този вид случай с данните на случая и прави Word и PDF. Бланка без текст на длъжността не се генерира. Новият комплект се появява най-горе в „История на генерираните документи“ (вдясно на страницата).">Генерирай документи ({{ n_gen }})</button>
+      </form>
+    </div>
+    <p class="help">Бланките идват от вида случай „{{ c.ctype }}“ и страната на произход. Всеки път се прави нов комплект (Word и PDF); старите остават в историята.</p>
+    {% if stale_workplace %}<p class="flash warn">Адрес на месторабота „{{ stale_workplace }}“ вече не е в адресите на работодателя, а излиза в документите. Изберете адрес в <a href="{{ url_for('candidate', cid=c.candidate_id) }}" title="Отваря профила на работника, където се избира адресът на месторабота">профила на работника</a> или го върнете при <a href="{{ url_for('employer', eid=c.employer_id) }}" title="Отваря работодателя и адресите му на месторабота">работодателя</a>.</p>{% endif %}
+    {% if not pdf %}<p class="flash error">На сървъра няма програма за PDF. Ще се направят само Word файлове.</p>{% endif %}
+    {% if tpls %}
+    <ul class="tpl-list docs">
+    {% for item in tpls %}
+      {% set doc_state = 'missing' if (item.no_text or item.missing) else 'ready' %}
+      <li class="doc {{ doc_state }}">
+        <span class="doc-ic" aria-hidden="true">{{ '✓' if doc_state == 'ready' else '⚠' }}</span>
+        <div class="doc-n">
+          <b>{{ item.t.name }}</b>
+          {% if item.no_text %}
+            <small class="doc-warn">Няма текст в длъжността – не се генерира</small>
+          {% elif item.missing %}
+            <small class="doc-warn">Липсват {{ item.missing|length }} {{ 'поле' if item.missing|length == 1 else 'полета' }}</small>
+            <details><summary data-help="missing" title="Показва кои полета са празни">Покажи кои</summary><p class="small">{% for k, label in item.missing %}{{ label }}{{ ', ' if not loop.last }}{% endfor %}</p>
+            <p class="help">Празните полета излизат като „……“ за попълване на ръка. Ако трябва да са напечатани, попълнете ги в профила на работника или на работодателя, в длъжността или с „Редактирай случая“.</p></details>
+          {% else %}
+            <small>Готов</small>
+          {% endif %}
+        </div>
+      </li>
+    {% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty">Няма бланки за вида „{{ c.ctype }}“. Отметнете ги в <a href="{{ url_for('templates') }}" data-help="templates" title="Отваря списъка с бланки">меню Бланки</a>.</p>
+    {% endif %}
+  </section>
+
+  <div class="case-side">
+    <section class="panel case-facts">
+      <h2>Условия по договора</h2>
+      <dl class="facts">
+        <div><dt>Вид случай</dt><dd>{{ c.ctype }}</dd></div>
+        <div><dt>Работодател</dt><dd><a href="{{ url_for('employer', eid=c.employer_id) }}" data-help="employer" title="Отваря работодателя за преглед и редакция">{{ c.employer }}</a></dd></div>
+        <div><dt>Длъжност</dt><dd>{% if c.position_id %}<a href="{{ url_for('position', pid=c.position_id) }}" data-help="position" title="Отваря длъжността: НКПД, заплата, обосновка, ДХ">{{ c.position }}</a>{% if c.position_nkpd %} <span class="muted">(НКПД {{ c.position_nkpd }})</span>{% else %} <span class="tag warn" title="Липсва код по НКПД – отворете длъжността, за да го попълните">без НКПД</span>{% endif %}{% else %}<span class="warn-text" title="Изберете длъжност с „Редактирай случая“, иначе обосновката и ДХ не се генерират">не е избрана</span>{% endif %}</dd></div>
+        <div><dt>Заплата</dt><dd>{% if salary_info and salary_info[0] %}{{ salary_info[0] }} {{ salary_info[1] }} <span class="muted">({{ salary_info[2] }})</span>{% else %}<span class="tag warn" title="Липсва заплата за трудовия договор – попълнете в случая, в длъжността, при работника или минималната в „Консултант“">няма заплата</span>{% endif %}</dd></div>
+        <div><dt>Работник</dt><dd><a href="{{ url_for('candidate', cid=c.candidate_id) }}" data-help="worker" title="Отваря работника за преглед и редакция">{{ c.name_lat or c.name_cyr }}</a></dd></div>
+        {% if c.copied_from_id %}<div><dt>Копие на</dt><dd><a href="{{ url_for('case_view', case_id=c.copied_from_id) }}" data-help="copied-from" title="Отваря случая, от който е копиран този">случай №{{ c.copied_from_id }}</a></dd></div>{% endif %}
+      </dl>
+    </section>
+
+    <section class="panel case-stage-history">
+      <h2>История на етапите</h2>
+      {% if active_hist %}
+      <ol class="hist">
+        {% for h in active_hist %}
+        {% set hs = h.new_status %}
+        {% if hs in ('Пристигнал', 'Регистрация в Миграция', 'Подаден за ЛК', 'Получена ЛК', 'Работи') %}{% set hph = 'ph-live' %}
+        {% elif hs in ('Интервю за виза', 'Подаден за виза', 'Получена виза', 'Купен билет') %}{% set hph = 'ph-visa' %}
+        {% elif hs in ('Подаден АЗ', 'Подаден Миграция', 'Получено разрешение', 'Подаден за апостил') %}{% set hph = 'ph-mig' %}
+        {% else %}{% set hph = 'ph-prep' %}{% endif %}
+        <li>
+          <span class="hist-d">{{ h.changed_at[:10]|bgdate }}</span>
+          <span class="pill {{ hph }}">{{ hs }}</span>
+          {% if h.changed_by %}<span class="muted">{{ h.changed_by }}</span>{% endif %}
+        </li>
+        {% endfor %}
+      </ol>
+      {% else %}
+      <p class="help">Още няма сменени етапи.</p>
+      {% endif %}
+    </section>
+
+    <section class="panel case-col-history">
+      <h2>История на генерираните документи</h2>
+      <p class="help">Най-новият комплект е най-горе. PDF се отваря за преглед и печат; „Word“ сваля файл за ръчна корекция.</p>
+      {% if gens %}
+      {% for g in gens %}
+      <section class="gen">
+        <div class="head-row"><h3>{{ g.created_at[:16]|bgdate }} {{ g.created_at[11:16] }}</h3>
+          {% if files[g.id]|selectattr('pdf_name')|list %}<a class="btn small" href="{{ url_for('generated_zip', gen_id=g.id) }}" data-help="zip-pdf" title="Сваля всички PDF от този комплект в един .zip файл">Свали всички PDF (zip)</a>{% endif %}</div>
+        <ul class="files gen-list">
+        {% for f in files[g.id] %}
+          <li>{% if f.pdf_name %}<a href="{{ url_for('generated_file', gen_id=g.id, name=f.pdf_name) }}" target="_blank" data-help="file-pdf" title="Отваря PDF в нов раздел за преглед и печат">{{ f.template_name }} (PDF)</a>{% else %}{{ f.template_name }}{% endif %}
+            {% if f.docx_name %} · <a href="{{ url_for('generated_file', gen_id=g.id, name=f.docx_name, dl=1) }}" data-help="file-docx" title="Сваля попълнения Word файл за ръчна корекция">Word</a>{% endif %}
+            {% if f.error %} <span class="tag warn">{{ f.error }}</span>{% endif %}</li>
+        {% endfor %}
+        </ul>
+      </section>
+      {% endfor %}
+      {% else %}<p class="empty">Още не са генерирани документи. Натиснете „Генерирай документи“ вляво. Всеки комплект се пази тук с дата и час; старите не се изтриват.</p>{% endif %}
+    </section>
+  </div>
+</div>
+
+{% if sm %}
+{% set st = sm.step %}
+<section class="panel" id="sm-pipeline">
+  <div class="head-row"><h2>Процес на Стаф Мениджмънт</h2></div>
+  <p class="help">Етапите и сроковете на този случай се пазят в самия случай. Профилът на работника остава непроменен; файловете се качват в профила му и се ползват от проверките тук.</p>
+  <ol class="stepper" aria-label="Етапи на случая">
+    {% set ns = namespace(done=true) %}
+    {% for s in st.path %}
+      {% if s == st.current %}{% set ns.done = false %}<li class="cur" aria-current="step">{{ s }}</li>
+      {% elif ns.done and st.current in st.path %}<li class="done">{{ s }}</li>
+      {% else %}<li class="{{ 'next' if s == st.next }}">{{ s }}</li>{% endif %}
+    {% endfor %}
+  </ol>
+  {% if st.next %}
+    {% set blanks = st.checks|selectattr('blank')|list %}
+    <h3>Към „{{ st.next }}“ трябва:</h3>
+    <ul class="checks">
+    {% for chk in st.checks if not chk.blank %}
+      <li class="{{ 'ok' if chk.ok else ('bad' if chk.hard else 'soft') }}"><span class="mark" aria-hidden="true">{{ '✓' if chk.ok else ('✗' if chk.hard else '!') }}</span>
+        <span>{{ chk.label }}{% if not chk.ok and chk.link %} – <a href="{{ chk.link }}" data-help="fix-link" title="Отваря мястото, където се попълва">попълнете</a>{% endif %}{% if not chk.ok and not chk.hard %} <span class="help">(препоръчително, не спира стъпката)</span>{% endif %}</span></li>
+    {% else %}
+      {% if not blanks %}<li class="ok"><span class="mark" aria-hidden="true">✓</span><span>Няма какво да се проверява.</span></li>{% endif %}
+    {% endfor %}
+    </ul>
+    {% if blanks %}{% set nb = blanks|rejectattr('ok')|list|length %}
+    <details class="blanks"><summary data-help="blanks" title="Кои полета ще излязат като празен ред „……“ във всяка бланка. Не спират стъпката.">Бланки: {{ blanks|length - nb }} без празни полета, {{ nb }} с празни полета</summary>
+      <ul class="checks">{% for chk in blanks %}<li class="{{ 'ok' if chk.ok else 'soft' }}"><span class="mark" aria-hidden="true">{{ '✓' if chk.ok else '!' }}</span><span>{{ chk.text }}</span></li>{% endfor %}</ul>
+    </details>{% endif %}
+    {% if st.generate %}<p class="help">Тази стъпка генерира документите на случая. Ако генерирането не успее, етапът не се сменя.</p>{% endif %}
+    {% if st.manual %}<p class="help">{{ st.manual }}</p>{% endif %}
+    <form method="post" action="{{ url_for('sm_next_step', case_id=c.id) }}">
+      <input type="hidden" name="expected" value="{{ st.next }}">
+      <button class="btn primary" data-help="sm-next-step" {{ 'disabled' if st.blocked }} title="{{ 'Първо попълнете отбелязаното с ✗' if st.blocked else 'Проверява данните' ~ (', генерира документите' if st.generate else '') ~ ' и сменя етапа на „' ~ st.next ~ '“. Записва се в историята на случая.' }}">Следваща стъпка: {{ st.next }}</button>
+    </form>
+  {% else %}
+    <p class="help">{{ st.note }}</p>
+  {% endif %}
+  <h3>Срокове</h3>
+  {% if sm.deadlines %}<ul class="deadlines">{% for level, text, link in sm.deadlines %}<li class="dl-{{ level or 'none' }}"><a href="{{ link }}" data-help="deadline" title="Отваря мястото, където се вижда и сменя датата">{{ text }}</a></li>{% endfor %}</ul>
+  {% else %}<p class="help">Няма срокове в следващите 14 дни.</p>{% endif %}
 </section>
-{% endfor %}
-{% else %}<p class="empty">Още не са генерирани документи. Натиснете „Генерирай PDF“ горе. Всеки комплект се пази тук с дата и час; старите не се изтриват.</p>{% endif %}
+
+<section class="panel" id="sm-schedule">
+  <h2>График на случая</h2>
+  <p class="help">Датите не сменят етапа сами. Те се ползват от проверките и сроковете на този случай.</p>
+  <form method="post" action="{{ url_for('sm_progress', case_id=c.id) }}" class="grid-form">
+    <label>Входящ номер <input name="in_no" value="{{ sm.progress.in_no or '' }}" data-help="sm-in-no" title="Входящият номер на подадените документи по този случай"></label>
+    {% for key, label in sm.date_fields %}
+    <label>{{ label }} <input name="{{ key }}" value="{{ sm.progress[key]|bgdate }}" placeholder="дд.мм.гггг" data-help="sm-date" title="Дата от графика на този случай; попълва се дд.мм.гггг и не сменя етапа сама"></label>
+    {% endfor %}
+    <div><button class="btn" data-help="sm-save-schedule" title="Записва входящия номер и датите на този случай, без да сменя етапа">Запиши графика</button></div>
+  </form>
+</section>
+
+<section class="panel" id="sm-employers">
+  <h2>Фирми по случая</h2>
+  <p class="help">Основният работодател на случая е преходният работодател — юридическият работодател, в чието име се подават документите. Клиентските фирми се свързват с роли, без да се вписват в програмата предварително.</p>
+  {% if sm.employer_links %}
+  <table class="list"><thead><tr><th>Фирма</th><th>Роля</th><th>Бележка</th><th></th></tr></thead><tbody>
+  {% for l in sm.employer_links %}
+    <tr><td><a href="{{ url_for('employer', eid=l.employer_id) }}" data-help="linked-employer" title="Отваря фирмата за преглед и редакция">{{ l.employer }}</a></td><td>{{ l.role }}</td><td>{{ l.notes or '—' }}</td>
+      <td><form method="post" action="{{ url_for('sm_employer_link_delete', case_id=c.id, link_id=l.id) }}"><button class="btn link" data-help="remove-employer-link" title="Премахва тази роля на фирмата от случая; фирмата и случаят остават">махни</button></form></td></tr>
+  {% endfor %}
+  </tbody></table>
+  {% else %}<p class="empty">Още няма свързани клиентски фирми.</p>{% endif %}
+  <form method="post" action="{{ url_for('sm_employer_link_add', case_id=c.id) }}" class="inline-form">
+    <label>Фирма <select name="employer_id" data-help="sm-employer" title="Фирмата, която се свързва със случая в допълнителна роля">{% for e in sm.employers %}<option value="{{ e.id }}">{{ e.name }}</option>{% endfor %}</select></label>
+    <label>Роля <select name="role_code" data-help="sm-role" title="Ролята на фирмата в този случай, например клиентска фирма">{% for r in sm.roles %}<option value="{{ r.code }}">{{ r.label }}</option>{% endfor %}</select></label>
+    <label>Бележка <input name="notes" placeholder="обект, период, договор" data-help="sm-notes" title="Свободна бележка към връзката на фирмата с този случай"></label>
+    <button class="btn" data-help="add-employer-link" title="Свързва избраната фирма със случая в избраната роля">Свържи фирма</button>
+  </form>
+</section>
+{% endif %}
 {% endblock %}

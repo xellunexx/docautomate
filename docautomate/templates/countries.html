@@ -2,20 +2,20 @@
 {% block title %}Държави{% endblock %}
 {% block body %}
 <h1>Държави</h1>
-<p class="intro">Всяко поле на ред се записва с „Запиши реда“. Формите се ползват в бланките: „гражданин на <b>Република Узбекистан</b>“, на руски „гражданин <b>Республики Узбекистан</b>“, „выдан <b>Республикой Узбекистан</b>“.</p>
+<p class="intro">Страните на произход и как се пишат в документите: „гражданин на <b>Република Узбекистан</b>“, на руски „гражданин <b>Республики Узбекистан</b>“, „выдан <b>Республикой Узбекистан</b>“, на английски – в Invitation Letter. Промяна на ред се записва с „Запиши реда“ на същия ред.</p>
 <table class="list">
-  <thead><tr>{% for f in fields %}<th>{{ f.label }}</th>{% endfor %}<th></th></tr></thead>
+  <thead><tr>{% for f in fields %}<th title="{{ f.help }}">{{ f.label }}</th>{% endfor %}<th></th></tr></thead>
   <tbody>
   {% for r in rows %}
   <tr>
     {% for f in fields %}<td>{% if loop.first %}<form method="post" id="co-{{ r.id }}"><input type="hidden" name="id" value="{{ r.id }}"></form>{% endif %}
-      <input form="co-{{ r.id }}" name="{{ f.name }}" value="{{ r[f.name] or '' }}" aria-label="{{ f.label }}" size="{{ 4 if f.name == 'iso3' else 18 }}"></td>{% endfor %}
-    <td><button form="co-{{ r.id }}" class="btn small" title="Записва промените на тази държава">Запиши реда</button></td>
+      <input form="co-{{ r.id }}" name="{{ f.name }}" value="{{ r[f.name] or '' }}" aria-label="{{ f.label }}" size="{{ 4 if f.name == 'iso3' else 18 }}" data-help="f:{{ f.name }}" title="{{ f.label }}{{ '. ' ~ f.help if f.help }}"></td>{% endfor %}
+    <td><button form="co-{{ r.id }}" class="btn small" data-help="save" title="Записва промените на тази държава. Влизат в документите от следващото генериране">Запиши реда</button></td>
   </tr>
   {% endfor %}
   <tr>
-    {% for f in fields %}<td>{% if loop.first %}<form method="post" id="co-new"></form>{% endif %}<input form="co-new" name="{{ f.name }}" placeholder="{{ 'нова държава' if loop.first }}" aria-label="{{ f.label }}" size="{{ 4 if f.name == 'iso3' else 18 }}"></td>{% endfor %}
-    <td><button form="co-new" class="btn small primary" title="Добавя новата държава от последния ред">Добави държавата</button></td>
+    {% for f in fields %}<td>{% if loop.first %}<form method="post" id="co-new"></form>{% endif %}<input form="co-new" name="{{ f.name }}" placeholder="{{ 'нова държава' if loop.first }}" aria-label="{{ f.label }}" size="{{ 4 if f.name == 'iso3' else 18 }}" data-help="f:{{ f.name }}" title="{{ f.label }}{{ '. ' ~ f.help if f.help }}"></td>{% endfor %}
+    <td><button form="co-new" class="btn small primary" data-help="add" title="Добавя новата държава от последния ред">Добави държавата</button></td>
   </tr>
   </tbody>
 </table>

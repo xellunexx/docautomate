@@ -21,7 +21,7 @@
   <tbody>
   {% for key, (label, example) in placeholders.items() %}
   <tr>
-    <td><code class="copy" title="Кликнете, за да копирате">{{ ('{%p for x in ' ~ key ~ ' %}') if key in list_fields else ('{{ ' ~ key ~ ' }}') }}</code></td>
+    <td><code class="copy" data-help="copy" title="Кликнете, за да копирате">{{ ('{%p for x in ' ~ key ~ ' %}') if key in list_fields else ('{{ ' ~ key ~ ' }}') }}</code></td>
     <td>{{ label }}</td><td class="muted">{{ example }}</td>
   </tr>
   {% endfor %}

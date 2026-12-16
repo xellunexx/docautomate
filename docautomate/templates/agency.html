@@ -1,0 +1,18 @@
+{% extends 'base.html' %}
+{% block title %}Консултант{% endblock %}
+{% block body %}
+<p class="crumbs"><a href="{{ url_for('home') }}">Табло</a> /</p>
+<div class="head-row"><h1>Консултант</h1></div>
+<p class="intro">Вашите данни, които винаги са едни и същи в документите (жълтите полета в Заявлението),
+  и минималната работна заплата, която влиза в трудовите договори, когато нито в случая, нито при работника не е въведена друга заплата.</p>
+<form method="post" class="grid-form one-col panel narrow" style="margin:0">
+  {% for key, label, help in keys %}
+  <div class="field">
+    <label for="f-{{ key }}">{{ label }}</label>
+    <input id="f-{{ key }}" name="{{ key }}" value="{{ vals.get(key, '') }}" data-help="a:{{ key }}" title="{{ label }}. {{ help }}">
+    <p class="help">{{ help }}</p>
+  </div>
+  {% endfor %}
+  <div class="form-actions"><button class="btn primary" data-help="save" title="Записва данните. Влизат в документите от следващото генериране">Запиши</button></div>
+</form>
+{% endblock %}

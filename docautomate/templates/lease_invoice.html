@@ -1,0 +1,49 @@
+{% extends 'base.html' %}
+{% block title %}Фактура{% endblock %}
+{% block body %}
+{% include '_lease_nav.html' %}
+<p><a href="{{ url_for('lease_admin.invoices') }}" data-help="iv-back" title="Обратно към фактурите">← Фактури</a></p>
+<h1>{{ 'Фактура № ' ~ r.number if r.status == 'issued' else 'Проформа' }} – {{ r.employer }}, {{ month }}</h1>
+<p class="intro">{{ label }}{% if pay %} · {{ pay.label }}: платено {{ fmt(pay.paid) }}, остават {{ fmt(pay.left) }} евро{% endif %} · без ДДС {{ fmt(r.net) }} · ДДС {{ vat_pct }}% {{ fmt(r.vat) }} · <strong>общо {{ fmt(r.gross) }} евро</strong> · часове {{ fmt_h(r.hours) }}{% if not accepted %} · <span class="tag warn">часовете още не са потвърдени</span>{% endif %}</p>
+<p><a class="btn small" href="{{ url_for('lease_admin.invoice_file', iid=r.id, kind='pdf') }}" target="_blank" rel="noopener" data-help="iv-pdf" title="Проформата или данните на фактурата като PDF – отваря се в нов раздел">PDF</a>
+  <a class="btn small" href="{{ url_for('lease_admin.invoice_file', iid=r.id, kind='annex') }}" target="_blank" rel="noopener" data-help="iv-annex" title="Приложение с часовете по работник и ден – отваря се в нов раздел">Приложение (часове)</a></p>
+{% if errors %}<div class="flash error">{% for e in errors %}<p>{{ e }}</p>{% endfor %}</div>{% endif %}
+{% set paid_pro = r.status == 'approved' and pay and pay.state == 'paid' and pay.paid > 0 %}
+{% if paid_pro %}
+<section class="panel"><h2>Проформата е платена – издайте фактурата</h2>
+<p>Платена изцяло{% if pay.last %}, последно плащане на {{ pay.last|bgdate }}{% endif %}. Издайте данъчната фактура: {% if own_numbering %}програмата дава следващия номер сама{% else %}номерът е от счетоводната програма{% endif %}. Плащанията остават към нея.</p>
+<form method="post" class="form-grid"><input type="hidden" name="action" value="issue">
+  {% if not own_numbering %}<div class="field"><label for="number">Номер</label><input id="number" name="number" required data-help="iv-number" title="Номерът от счетоводната програма"></div>{% endif %}
+  <div class="field"><label for="issue_date">Дата на издаване</label><input id="issue_date" name="issue_date" placeholder="дд.мм.гггг" required data-help="iv-issue" title="Датата на фактурата"></div>
+  <div class="field"><label for="due_date">Падеж</label><input id="due_date" name="due_date" placeholder="дд.мм.гггг" data-help="iv-due" title="Празно = датата + срока на плащане в договора"></div>
+  <div class="actions"><button class="btn primary" data-help="iv-issue-paid" title="Записва номера и датите на фактурата; плащанията по проформата остават към нея">Издай фактура</button></div>
+</form></section>
+{% endif %}
+<section class="panel"><table class="list">
+  <thead><tr><th>Работник</th><th>Длъжност</th><th>Вид</th><th>Часове</th><th>Ставка</th><th>Сума</th></tr></thead>
+  <tbody>{% for ln in lines %}<tr><td>{{ ln.worker }}</td><td>{{ ln.position }}</td><td>{{ labels.get(ln.hour_type, ln.hour_type) }}</td><td>{{ fmt_h(ln.hours) }}</td><td>{{ fmt(ln.rate) }}{% if ln.fallback %} <span class="tag" title="Няма договорена ставка за този вид часове: редовната ставка по коефициента">*</span>{% endif %}</td><td>{{ fmt(ln.amount) }}</td></tr>{% endfor %}</tbody>
+</table></section>
+{% if r.status == 'proforma' %}
+<form method="post" class="inline"><input type="hidden" name="action" value="approve"><button class="btn primary" data-help="iv-approve" title="Одобрява проформата; после се записва данъчната фактура">Одобри проформата</button></form>
+{% elif r.status == 'approved' and not paid_pro %}
+<section class="panel"><h2>Данъчна фактура</h2>
+<form method="post" class="form-grid"><input type="hidden" name="action" value="issue">
+  {% if not own_numbering %}<div class="field"><label for="number">Номер</label><input id="number" name="number" required data-help="iv-number" title="Номерът от счетоводната програма"></div>{% endif %}
+  <div class="field"><label for="issue_date">Дата на издаване</label><input id="issue_date" name="issue_date" placeholder="дд.мм.гггг" required data-help="iv-issue" title="Датата на фактурата"></div>
+  <div class="field"><label for="due_date">Падеж</label><input id="due_date" name="due_date" placeholder="дд.мм.гггг" data-help="iv-due" title="Празно = датата + срока на плащане в договора"></div>
+  <div class="actions"><button class="btn primary" data-help="iv-record" title="Записва номера и датите; фактурата се вижда в портала">Запиши фактурата</button></div>
+</form></section>
+{% endif %}
+{% if r.status in ('approved', 'issued') %}
+<section class="panel"><h2>{{ 'Плащания по проформата' if r.status == 'approved' else 'Плащания' }}</h2>
+{% if r.status == 'approved' %}<p class="help">Плащане преди фактурата: когато проформата е платена изцяло, горе се показва „Издай фактура“. Плащанията остават към фактурата.</p>{% endif %}
+<table class="list"><thead><tr><th>Дата</th><th>Сума</th><th>Бележка</th></tr></thead>
+<tbody>{% for p in pay.payments %}<tr><td>{{ p.paid_on|bgdate }}</td><td>{{ fmt(p.amount) }}</td><td>{{ p.note }}</td></tr>{% else %}<tr><td colspan="3" class="muted">Няма.</td></tr>{% endfor %}</tbody></table>
+<form method="post" class="form-grid"><input type="hidden" name="action" value="pay">
+  <div class="field"><label for="paid_on">Дата</label><input id="paid_on" name="paid_on" placeholder="дд.мм.гггг" required data-help="iv-paid-on" title="Кога е платено"></div>
+  <div class="field"><label for="amount">Сума (евро)</label><input id="amount" name="amount" inputmode="decimal" required data-help="iv-amount" title="Платената сума"></div>
+  <div class="field"><label for="note">Бележка</label><input id="note" name="note" data-help="iv-note" title="По желание, напр. банка"></div>
+  <div class="actions"><button class="btn primary" data-help="iv-pay" title="Записва плащането">Запиши плащане</button></div>
+</form></section>
+{% endif %}
+{% endblock %}

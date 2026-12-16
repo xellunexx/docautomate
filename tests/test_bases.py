@@ -159,9 +159,9 @@ def test_new_case_takes_employer_position_and_visa_from_worker(client, app):
     c.commit()
     ext = c.execute("SELECT id FROM case_type WHERE is_extension=1").fetchone()[0]
     html = client.get(f"/cases/new?candidate_id={cid}").data.decode()
-    assert re.search(rf'<option value="{eid}"\s+selected', html)
-    assert re.search(rf'<option value="{pid}"[^>]*selected', html)
-    assert re.search(rf'<option value="{ext}"\s+selected', html)
+    # opened from the worker's page the employer and position are the profile's, fixed (client, 03.12.2026)
+    assert f'name="employer_id" value="{eid}"' in html and f'name="position_id" value="{pid}"' in html
+    assert re.search(rf'<option value="{ext}"\s+selected', html), "the case type still follows the visa type"
 
 
 def test_old_database_is_migrated(tmp_path):
@@ -190,3 +190,127 @@ def test_old_database_is_migrated(tmp_path):
     create_app(data_dir=data, testing=True)
     assert c.execute("SELECT count(*) FROM employer_address").fetchone()[0] == 1
     assert [r[0] for r in c.execute("SELECT ref_no FROM candidate ORDER BY id")] == [1001, 1002]
+
+
+def test_worker_gets_the_employers_only_position_and_new_position_box_is_folded(client, app):
+    uzb = _uzb(app)
+    eid = _id_from(client.post("/employers/new", data=_employer("САМО ЕДНА ООД")))
+    c = _db(app)
+    pid = c.execute("INSERT INTO position (employer_id, title) VALUES (?, 'Общ работник')", (eid,)).lastrowid
+    c.commit()
+    r = client.post("/candidates/new", data=_worker(eid, uzb, passport_no="ONE1"))   # no position chosen
+    assert r.status_code == 302
+    assert c.execute("SELECT position_id FROM candidate WHERE id=?", (_id_from(r),)).fetchone()[0] == pid
+    # two positions: nothing is guessed
+    c.execute("INSERT INTO position (employer_id, title) VALUES (?, 'Готвач')", (eid,)); c.commit()
+    r = client.post("/candidates/new", data=_worker(eid, uzb, passport_no="ONE2"))
+    assert c.execute("SELECT position_id FROM candidate WHERE id=?", (_id_from(r),)).fetchone()[0] is None
+    # the "new position" box is hidden behind "+ нова длъжност" until needed
+    page = client.get("/candidates/new").get_data(as_text=True)
+    assert 'id="pos-new-toggle"' in page and re.search(r'id="f-position_new"[^>]*hidden', page)
+    assert re.search(r'id="f-position_new_nkpd"[^>]*hidden', page)
+    assert re.search(r'id="f-position_new_salary"[^>]*hidden', page)
+
+
+def test_inline_new_position_saves_nkpd_and_salary_and_feeds_documents(client, app):
+    from docautomate.context import build_context
+    c = _db(app)
+    uzb = c.execute("SELECT id FROM country WHERE iso3='UZB'").fetchone()[0]
+    r = client.post("/employers/new", data=_employer("Уран Тест ЕООД"))
+    eid = _id_from(r)
+
+    # Inline "+ нова длъжност" stores NKPD and default position salary in one step
+    r = client.post("/candidates/new", data={
+        **_worker(eid, uzb, passport_no="NKPD1", visa_type="3 години"),
+        "position_new": "Общ работник",
+        "position_new_nkpd": "9622 0001",
+        "position_new_salary": "750",
+    })
+    assert r.status_code == 302
+    cid = _id_from(r)
+    pos = c.execute("SELECT * FROM position WHERE employer_id=? AND title='Общ работник'", (eid,)).fetchone()
+    assert pos is not None and pos["nkpd"] == "96220001" and pos["salary"] == "750"
+
+    # Position page shows NKPD and salary fields BEFORE the AI panel
+    pos_html = client.get(f"/positions/{pos['id']}").get_data(as_text=True)
+    assert pos_html.index('name="nkpd"') < pos_html.index('id="ai-panel"')
+    assert pos_html.index('name="salary"') < pos_html.index('id="ai-panel"')
+
+    # Employer page lists NKPD and salary columns
+    emp_html = client.get(f"/employers/{eid}").get_data(as_text=True)
+    assert "96220001" in emp_html and "750" in emp_html
+
+    # Worker page surfaces NKPD and position-level salary
+    cand_html = client.get(f"/candidates/{cid}").get_data(as_text=True)
+    assert "Код по НКПД:" in cand_html and "96220001" in cand_html
+    assert "750.00" in cand_html and "въведена при длъжността" in cand_html
+
+    # Case context inherits NKPD and salary from position; worker and case salaries override in order
+    ct_id = c.execute("SELECT id FROM case_type WHERE residence_period='3 години' ORDER BY id LIMIT 1").fetchone()[0]
+    case_id = c.execute(
+        'INSERT INTO "case" (candidate_id, employer_id, position_id, case_type_id, currency) VALUES (?,?,?,?,?)',
+        (cid, eid, pos["id"], ct_id, "евро"),
+    ).lastrowid
+    c.commit()
+    ctx = build_context(c, case_id)
+    assert ctx["position"]["nkpd"] == "96220001"
+    assert ctx["case"]["salary"] == "750.00" and ctx["case"]["salary_source"] == "въведена при длъжността"
+
+    # Case view displays both NKPD and resolved salary
+    cv_html = client.get(f"/cases/{case_id}").get_data(as_text=True)
+    assert "96220001" in cv_html and "750.00 евро" in cv_html
+
+    # Worker salary overrides position salary
+    c.execute("UPDATE candidate SET salary='820' WHERE id=?", (cid,)); c.commit()
+    ctx2 = build_context(c, case_id)
+    assert ctx2["case"]["salary"] == "820.00" and ctx2["case"]["salary_source"] == "въведена при работника"
+
+    # Case salary overrides worker and position salary
+    c.execute('UPDATE "case" SET salary=? WHERE id=?', ("910", case_id)); c.commit()
+    ctx3 = build_context(c, case_id)
+    assert ctx3["case"]["salary"] == "910.00" and ctx3["case"]["salary_source"] == "въведена в случая"
+
+    # Clearing position/worker/case salaries falls back to Консултант min_wage
+    c.execute("UPDATE position SET salary='' WHERE id=?", (pos["id"],))
+    c.execute("UPDATE candidate SET salary='' WHERE id=?", (cid,))
+    c.execute('UPDATE "case" SET salary="" WHERE id=?', (case_id,))
+    c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('agency.min_wage', '700'), ('agency.min_wage_currency', 'евро')")
+    c.commit()
+    ctx4 = build_context(c, case_id)
+    assert ctx4["case"]["salary"] == "700.00" and ctx4["case"]["salary_source"] == "минимална"
+
+
+def test_worker_form_position_nkpd_class_autofill_and_visa_order(client, app):
+    c = _db(app)
+    npl = c.execute("SELECT id FROM country WHERE iso3='NPL'").fetchone()[0]
+    eid = _id_from(client.post("/employers/new", data=_employer("Поръчка ЕООД")))
+    pid = c.execute("INSERT INTO position (employer_id, title) VALUES (?, 'Общ работник')", (eid,)).lastrowid
+    c.commit()
+
+    # Worker form layout: NKPD & class beside position, visa_type before residence_address, contact folded in extra
+    page = client.get("/candidates/new").get_data(as_text=True)
+    assert page.index('id="f-position_id"') < page.index('id="f-position_nkpd"') < page.index('id="f-position_class"')
+    assert page.index('name="visa_type"') < page.index('name="residence_address"')
+    extra_block = page[page.index('class="field wide extra-fields"'):]
+    assert 'name="contact"' in extra_block
+
+    # Saving worker fills NKPD and occupation_class onto the selected position once
+    r = client.post("/candidates/new", data={
+        **_worker(eid, npl, passport_no="CLS1", visa_type="3 години"),
+        "position_id": str(pid),
+        "position_nkpd": "9622 0001",
+        "position_class": "неквалифицирани работници",
+    })
+    assert r.status_code == 302
+    pos = c.execute("SELECT nkpd, occupation_class FROM position WHERE id=?", (pid,)).fetchone()
+    assert (pos["nkpd"], pos["occupation_class"]) == ("96220001", "неквалифицирани работници")
+
+    # Next worker form exposes data-nkpd and data-class on the position option for auto-fill
+    page2 = client.get("/candidates/new").get_data(as_text=True)
+    assert 'data-nkpd="96220001"' in page2 and 'data-class="неквалифицирани работници"' in page2
+
+    # Position page keeps title & nkpd prominent, folds secondary fields & AI/text blocks
+    pos_html = client.get(f"/positions/{pid}").get_data(as_text=True)
+    assert pos_html.index('name="title"') < pos_html.index('name="nkpd"') < pos_html.index('id="pos-extra"')
+    assert pos_html.index('id="pos-extra"') < pos_html.index('name="salary"') < pos_html.index('id="pos-texts"')
+    assert pos_html.index('id="pos-texts"') < pos_html.index('id="ai-panel"')

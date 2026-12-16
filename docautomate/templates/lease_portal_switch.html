@@ -1,0 +1,13 @@
+{% extends 'lease_portal_base.html' %}
+{% block title %}Друг линк{% endblock %}
+{% block body %}
+<section class="lp-card lp-narrow">
+  <h1>Отворихте друг линк</h1>
+  <p>На това устройство вече сте влезли в портала като <strong>{{ P.employer }}</strong>. Линкът, който отворихте, е друг. Ако продължите, ще излезете от сегашния вход и ще потвърдите имейла за новия линк с еднократен код.</p>
+  <form method="post" action="{{ action }}" class="inline">
+    <input type="hidden" name="csrf" value="{{ P.csrf }}">
+    <button class="btn primary" data-help="sw-go" title="Излиза от сегашния вход и отваря новия линк">Продължи с новия линк</button>
+  </form>
+  <a class="btn" href="{{ url_for('lease_portal.home') }}" data-help="sw-stay" title="Остава в портала със сегашния вход">Остани</a>
+</section>
+{% endblock %}

@@ -1,0 +1,21 @@
+{% extends 'lease_portal_base.html' %}
+{% block title %}Фактури{% endblock %}
+{% block body %}
+<h1>Фактури</h1>
+<p class="lp-lead">Фактурите се издават веднъж месечно по потвърдените часове. Към всяка има приложение с часовете по работник.</p>
+<div class="lp-counters">
+  <div class="lp-counter"><span>За плащане</span><strong>{{ fmt(to_pay) }} евро</strong>{% if next_due %}<span class="small">Фактура {{ next_due.r.number }} · падеж {{ next_due.r.due_date|bgdate }}</span>{% endif %}</div>
+  {% if proforma %}<div class="lp-counter"><span>Следваща фактура (проформа)</span><strong>{{ fmt(proforma.r.gross) }} евро</strong><span class="small">{{ proforma.month }} · {{ fmt_h(proforma.r.hours) }} ч{% if not proforma.accepted %} · чака потвърждение на часовете{% endif %}{% if proforma.pro and proforma.pro.state == 'paid' %} · платена, фактурата предстои{% endif %}</span></div>{% endif %}
+  <div class="lp-counter"><span>Ставка по договора</span><strong>{% for r in rates %}{{ r.position }}: {{ fmt(r.rate) }}{{ '; ' if not loop.last }}{% else %}—{% endfor %}</strong><span class="small">евро/ч без ДДС · по позиция, според договора</span></div>
+</div>
+<section class="lp-card"><div class="lp-table-wrap"><table class="lp-table">
+  <thead><tr><th>Фактура</th><th>Период</th><th>Часове</th><th>Без ДДС, евро</th><th>ДДС, евро</th><th>Общо, евро</th><th>Падеж</th><th>Статус</th><th>Документи</th></tr></thead>
+  <tbody>{% for x in rows %}{% set r = x.r %}
+    <tr><td>{{ r.number if r.status == 'issued' else 'Проформа' }}</td><td>{{ x.month }}</td><td>{{ fmt_h(r.hours) }}</td>
+      <td>{{ fmt(r.net) }}</td><td>{{ fmt(r.vat) }}</td><td><strong>{{ fmt(r.gross) }}</strong></td>
+      <td>{{ r.due_date|bgdate if r.due_date else '—' }}</td>
+      <td>{% if x.pay %}{{ x.pay.label }}{% if x.pay.state == 'paid' and x.pay.last %} {{ x.pay.last[8:10] }}.{{ x.pay.last[5:7] }}{% endif %}{% elif x.pro and x.pro.paid > 0 %}{{ x.pro.label }}{% if x.pro.state == 'paid' and x.pro.last %} {{ x.pro.last[8:10] }}.{{ x.pro.last[5:7] }}{% endif %}{% elif not x.accepted %}Чака часовете{% else %}{{ x.label }}{% endif %}</td>
+      <td><a href="{{ url_for('lease_portal.invoice_pdf', iid=r.id) }}" target="_blank" rel="noopener" data-help="iv-pdf" title="Проформата или данните на фактурата като PDF – отваря се в нов раздел">PDF</a> · <a href="{{ url_for('lease_portal.invoice_annex', iid=r.id) }}" target="_blank" rel="noopener" data-help="iv-annex" title="Приложение: часовете по работник и ден – отваря се в нов раздел">Часове</a></td></tr>
+  {% else %}<tr><td colspan="9" class="muted">Още няма фактури.</td></tr>{% endfor %}</tbody>
+</table></div></section>
+{% endblock %}

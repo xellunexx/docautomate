@@ -1,0 +1,69 @@
+{% extends 'base.html' %}
+{% block title %}Анкета #{{ row.id }} – преотдаване{% endblock %}
+{% block body %}
+{% include '_lease_nav.html' %}
+<p class="crumbs"><a href="{{ url_for('lease_admin.intake_list') }}" data-help="in-back" title="Обратно към списъка с анкети">← Анкети</a> /</p>
+<h1>Анкета #{{ row.id }} — {{ answers.get('personal', {}).get('first_name', '') }} {{ answers.get('personal', {}).get('surname', '') }}</h1>
+<p class="intro">Статус: <strong>{{ row.status }}</strong> · Попълнена: {{ row.submitted_at or 'още чака' }} · Изпратена до {{ notify_email }}: {{ row.notify_sent_at or row.notify_error or '—' }}</p>
+
+{% if row.status in ('submitted', 'approved') %}
+<section class="panel">
+  <h2>Действия и генерирана автобиография</h2>
+  <div class="form-actions" style="display:flex;gap:10px;flex-wrap:wrap;">
+    {% if row.generated_cv_file %}<a class="btn" href="{{ url_for('lease_admin.intake_file', iid=row.id, kind='cv') }}" data-help="in-dl-cv" title="Отваря генерираната брандирана автобиография (PDF)">Отвори автобиография (PDF)</a>{% endif %}
+    <form method="post" action="{{ url_for('lease_admin.intake_regen_cv', iid=row.id) }}" class="inline">
+      <button class="btn" data-help="in-regen" title="Прегенерира брандираната автобиография (PDF) от отговорите">Прегенерирай автобиография</button>
+    </form>
+    <form method="post" action="{{ url_for('lease_admin.intake_approve', iid=row.id) }}" class="inline">
+      <button class="btn primary" data-help="in-approve" title="Одобрява анкетата и прехвърля автобиографията, снимката, опита и съгласието в профила на работника">Одобри и запиши в профила</button>
+    </form>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>1. Желана работа (само за офиса — не влиза в автобиографията за работодател)</h2>
+  <p><strong>Позиции:</strong> {{ (answers.get('desired_job', {}).get('positions') or [])|join(', ') }} {{ answers.get('desired_job', {}).get('position_other', '') }}<br>
+  <strong>Очаквана заплата (евро, нето):</strong> {{ answers.get('desired_job', {}).get('salary_eur_net') or '—' }} · <strong>Извънреден труд / уикенди:</strong> {{ 'Да' if answers.get('desired_job', {}).get('overtime_weekends') else 'Не' }}</p>
+</section>
+
+<section class="panel">
+  <h2>2. Лични данни (контактите остават само за офиса)</h2>
+  <p><strong>Дата на раждане:</strong> {{ answers.get('personal', {}).get('date_of_birth') or '—' }} · <strong>Пол:</strong> {{ answers.get('personal', {}).get('gender') or '—' }} · <strong>Националност:</strong> {{ answers.get('personal', {}).get('nationality') or '—' }}<br>
+  <strong>Ръст/Тегло/Обувки/Дрехи:</strong> {{ answers.get('personal', {}).get('height_cm') }} см / {{ answers.get('personal', {}).get('weight_kg') }} кг / {{ answers.get('personal', {}).get('shoe_size') }} / {{ answers.get('personal', {}).get('clothing_size') }}<br>
+  <strong>Адрес:</strong> {{ answers.get('personal', {}).get('home_address') or '—' }} · <strong>Чат телефон:</strong> {{ answers.get('personal', {}).get('whatsapp') or '—' }} · <strong>Имейл:</strong> {{ answers.get('personal', {}).get('email') or '—' }}</p>
+</section>
+
+<section class="panel">
+  <h2>3 &amp; 4. Образование и трудов стаж</h2>
+  <p><strong>Образование:</strong> {{ answers.get('education', {}).get('highest_education') or '—' }} — {{ answers.get('education', {}).get('school_name') }} ({{ answers.get('education', {}).get('year_finished') }})<br>
+  <strong>Курсове/сертификати:</strong> {{ answers.get('education', {}).get('courses') or '—' }}<br>
+  <strong>Отказвана виза за Европа:</strong> {{ ('Да: ' ~ answers.get('visa_refused_note', '')) if answers.get('visa_refused_eu') else 'Не' }}</p>
+  <ul>{% for j in (answers.get('work_experience') or []) %}
+    <li><strong>{{ j.job_title }}</strong> · {{ j.company }} ({{ j.country }}, {{ j.from_date }} – {{ j.to_date }})<br><span class="muted small">{{ j.duties }}</span></li>
+  {% endfor %}</ul>
+</section>
+
+<section class="panel">
+  <h2>6 &amp; 7. Умения, езици, файлове и съгласие</h2>
+  <p><strong>Умения:</strong> {{ (answers.get('skills', {}).get('matched_skills') or [])|join(', ') }} {{ answers.get('skills', {}).get('other_skills', '') }}<br>
+  <strong>Езици:</strong> Английски: {{ answers.get('skills', {}).get('english_level') }}, Хинди: {{ answers.get('skills', {}).get('hindi_level') }} {{ answers.get('skills', {}).get('other_languages', '') }}<br>
+  <strong>Шофьорска книжка:</strong> {{ ('Да (' ~ answers.get('skills', {}).get('driving_category', '') ~ ')') if answers.get('skills', {}).get('driving_licence') else 'Не' }} · <strong>Здрав и годен:</strong> {{ 'Да' if answers.get('skills', {}).get('healthy_fit') else 'Не' }}</p>
+  <p><strong>За кандидата:</strong> {{ answers.get('skills', {}).get('bio') or '—' }}</p>
+  <p><strong>Потвърждение и съгласие:</strong> {{ 'Да (' ~ answers.get('confirmation', {}).get('confirmed_at', '') ~ ')' if answers.get('confirmation', {}).get('agreed') else 'Не' }} · Медийно съгласие: {{ 'Да' if answers.get('confirmation', {}).get('media_consent') else 'Не' }}</p>
+  {% if files %}
+  {% set kind_labels = {
+    'photo': 'Снимка',
+    'licence_front': 'Шофьорска книжка (лице)',
+    'licence_back': 'Шофьорска книжка (гръб)',
+    'licence': 'Шофьорска книжка',
+    'certificate': 'Сертификат / курс',
+    'recommendation': 'Препоръка'
+  } %}
+  <ul>{% for f in files %}
+    <li>[{{ kind_labels.get(f.kind, f.kind) }}] <a href="{{ url_for('lease_admin.intake_file', iid=row.id, kind='att', fid=f.id) }}" data-help="in-att" title="Отваря качения файл">{{ f.original_name or f.stored_name }}</a></li>
+  {% endfor %}</ul>{% endif %}
+</section>
+{% else %}
+<p class="muted">Кандидатът още не е изпратил анкетата.</p>
+{% endif %}
+{% endblock %}

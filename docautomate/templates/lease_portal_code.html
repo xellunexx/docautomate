@@ -1,0 +1,23 @@
+{% extends 'lease_portal_base.html' %}
+{% block title %}Потвърждение на имейла{% endblock %}
+{% block body %}
+<section class="lp-card lp-narrow">
+  <h1>Потвърдете имейла си</h1>
+  <p>За да не може препратен линк да се ползва от други хора, при първо отваряне на всяко устройство въвеждате еднократен код.</p>
+  {% if error %}<p class="flash error">{{ error }}</p>{% endif %}
+  {% if live %}
+    {% if delivery == 'mail' %}<p>Изпратихме код на <strong>{{ email }}</strong>. Важи {{ minutes }} минути.</p>
+    {% else %}<p>Кодът е при {{ P.brand }}. Обадете се на вашия контакт там и го поискайте. Важи {{ minutes }} минути.</p>{% endif %}
+    <form method="post" action="{{ url_for('lease_portal.code') }}" class="lp-code">
+      <input type="hidden" name="csrf" value="{{ P.csrf }}">
+      <label for="code">Код от 6 цифри</label>
+      <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required data-help="code-input">
+      <button class="btn primary" data-help="code-check" title="Проверява кода и отваря портала">Влез</button>
+    </form>
+  {% endif %}
+  <form method="post" action="{{ url_for('lease_portal.code_send') }}">
+    <input type="hidden" name="csrf" value="{{ P.csrf }}">
+    <button class="btn {{ '' if live else 'primary' }}" data-help="code-send" title="Изпраща нов код на имейла от договора (или до вашия контакт, ако няма поща)">{{ 'Изпрати нов код' if live else 'Изпрати код' }}</button>
+  </form>
+</section>
+{% endblock %}

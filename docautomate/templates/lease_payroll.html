@@ -1,0 +1,28 @@
+{% extends 'base.html' %}
+{% block title %}Ведомост{% endblock %}
+{% block body %}
+{% include '_lease_nav.html' %}
+<h1>Ведомост – {{ month }}</h1>
+<p><a href="{{ url_for('lease_admin.deductions') }}" class="btn small" data-help="py-deductions" title="Удръжки от заплатите и разходи на фирмата">Удръжки и разходи</a></p>
+<p class="intro">Заплатата на всеки работник за месеца от въведените часове и ставката му в назначението: часове по вид, бруто, осигуровки, данък, удръжки, нето. Ставките за осигуровки и данък са от „Настройки“; програмата не ги знае сама.</p>
+<form method="get" class="filters">
+  <a class="btn small" href="{{ url_for('lease_admin.payroll', m=prev) }}" data-help="py-prev" title="Предишният месец">‹</a>
+  <strong>{{ month }}</strong>
+  <a class="btn small" href="{{ url_for('lease_admin.payroll', m=next) }}" data-help="py-next" title="Следващият месец">›</a>
+  {% if pr.rows and not pr.problems %}<a class="btn" href="{{ url_for('lease_admin.payroll_export', m=ym, fmt='xlsx') }}" data-help="py-xlsx" title="Ведомостта за счетоводството като Excel">Excel</a>
+  <a class="btn" href="{{ url_for('lease_admin.payroll_export', m=ym, fmt='csv') }}" data-help="py-csv" title="Ведомостта като CSV (точка и запетая, десетична запетая)">CSV</a>{% endif %}
+</form>
+{% if pr.problems %}<div class="flash warn"><p>Ведомостта не може да се смята, докато не попълните настройките:</p><ul>{% for p in pr.problems %}<li>{{ p }}</li>{% endfor %}</ul>
+  {% if current_user.is_super %}<p><a href="{{ url_for('lease_admin.settings') }}" data-help="py-settings" title="Ставките за осигуровки, данък и коефициентите">Настройки</a></p>{% endif %}</div>{% endif %}
+<section class="panel"><div class="table-wrap"><table class="list">
+  <thead><tr><th>Работник</th>{% for t in pr.types %}<th>{{ t.label }}, ч</th>{% endfor %}<th>Бруто</th><th>Осигуровки</th><th>Данък</th><th>Удръжки</th><th>Нето</th><th>Неудържано</th><th>Осигуровки (фирма)</th></tr></thead>
+  <tbody>{% for r in pr.rows %}{% set s = r.slip %}
+    <tr><td>№ {{ r.ref_no or r.cid }} {{ r.name }}{% if r.error %}<br><span class="tag warn">{{ r.error }}</span>{% endif %}</td>
+      {% for t in pr.types %}<td>{{ fmt_h(r.hours.get(t.key)) }}</td>{% endfor %}
+      {% if s %}<td>{{ fmt(s.gross) }}</td><td>{{ fmt(s.employee_contributions) }}</td><td>{{ fmt(s.tax) }}</td><td>{{ fmt(s.deductions_total) }}</td><td><strong>{{ fmt(s.net) }}</strong></td><td>{{ fmt(s.shortfall) if s.shortfall else '' }}</td><td>{{ fmt(s.employer_contributions) }}</td>
+      {% else %}<td colspan="7" class="muted">—</td>{% endif %}</tr>
+  {% else %}<tr><td colspan="{{ pr.types|length + 8 }}" class="muted">Няма часове за този месец.</td></tr>{% endfor %}</tbody>
+  {% if pr.totals %}<tfoot><tr><th>Общо</th>{% for t in pr.types %}<th></th>{% endfor %}<th>{{ fmt(pr.totals.gross) }}</th><th>{{ fmt(pr.totals.employee_contributions) }}</th><th>{{ fmt(pr.totals.tax) }}</th><th>{{ fmt(pr.totals.deductions_total) }}</th><th>{{ fmt(pr.totals.net) }}</th><th>{{ fmt(pr.totals.shortfall) }}</th><th>{{ fmt(pr.totals.employer_contributions) }}</th></tr></tfoot>{% endif %}
+</table></div></section>
+<p class="muted small">Неудържано: удръжки, които не се събират в заплатата за месеца (нетото не става отрицателно).</p>
+{% endblock %}

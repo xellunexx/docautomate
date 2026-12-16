@@ -1,0 +1,41 @@
+{
+ "master": "deklaracia-zhilishte.docx",
+ "about": "Декларация за жилище (един работник), made from the client's own filled declaration. Patterns mark data spots by their place in the sentence; they hold no personal data.",
+ "paragraphs": [
+  {
+   "index": 2,
+   "pattern": "Аз, (?P<dol>долуподписаният), управителя (?P<rep>.+?) с ЕГН (?P<egn>\\d+), в качеството си на собственик управител на (?P<emp>.+?), ЕИК (?P<eik>[\\d  ]+?), със седалище и адрес на управление: (?P<addr>.+)",
+   "fields": {
+    "dol": "employer.rep_dolupodpisan|lower",
+    "rep": "employer.rep_name",
+    "egn": "employer.rep_egn",
+    "emp": "employer.name",
+    "eik": "employer.eik",
+    "addr": "employer.address"
+   }
+  },
+  {
+   "index": 5,
+   "pattern": "За целия период на пребиваването на долупосоченото лице ще предоставя жилище и адресна регистрация на адрес: (?P<addr>.+)",
+   "fields": {
+    "addr": "candidate.residence_address"
+   }
+  },
+  {
+   "index": 6,
+   "pattern": "(?P<names>.+?), (?P<gr>гражданин|гражданка) на (?P<cit>.+?), (?P<rod>роден|родена) на (?P<dob>[\\d.]+) г\\. в (?P<pob>.+?), (?P<bc>.+?) съгласно паспорт № (?P<pno>\\S+?), издаден на (?P<iss>[\\d.]+) г\\. валиден до (?P<exp>[\\d.]+) г\\.",
+   "fields": {
+    "names": "candidate.names",
+    "gr": "candidate.grazhdanin",
+    "cit": "candidate.citizenship",
+    "rod": "candidate.roden",
+    "dob": "candidate.birth_date",
+    "pob": "candidate.birth_place",
+    "bc": "candidate.birth_country",
+    "pno": "candidate.passport_no",
+    "iss": "candidate.passport_issue_date",
+    "exp": "candidate.passport_expiry"
+   }
+  }
+ ]
+}

@@ -1,0 +1,28 @@
+{% extends 'base.html' %}
+{% block title %}Клиенти и договори{% endblock %}
+{% block body %}
+{% include '_lease_nav.html' %}
+<h1>Клиенти и договори</h1>
+<p class="intro">Работодателите, на които се преотдават работници: данни за контакт и фактури, договори със ставките и личните линкове към портала. Фирмата се създава в „База Работодатели“ и тук се добавя като клиент.</p>
+<form method="post" action="{{ url_for('lease_admin.client_add') }}" class="inline-form panel">
+  <label for="add-employer">Добави клиент</label>
+  <select id="add-employer" name="employer_id" required data-help="add-employer" title="Работодател от „База Работодатели“, който още не е клиент">
+    <option value="">— изберете работодател —</option>
+    {% for e in others %}<option value="{{ e.id }}">{{ e.name }}</option>{% endfor %}
+  </select>
+  <button class="btn primary" data-help="add-client" title="Добавя избрания работодател като клиент и отваря картата му">Добави</button>
+  <a class="btn link" href="{{ url_for('employer') }}" data-help="new-employer" title="Нова фирма в „База Работодатели“ (шестте задължителни полета); после я добавете тук">нов работодател</a>
+</form>
+<section class="panel">
+  {% if rows %}
+  <div class="table-wrap"><table class="list">
+    <thead><tr><th>Фирма</th><th>ЕИК</th><th>Контакт</th><th>Договори</th><th>Активни линкове</th></tr></thead>
+    <tbody>{% for r in rows %}
+      <tr><td><a href="{{ url_for('lease_admin.client', eid=r.id) }}">{{ r.name }}</a>{% if r.public_label %}<br><span class="muted small">{{ r.public_label }}</span>{% endif %}</td>
+        <td>{{ r.eik }}</td><td>{{ r.contact_name or '—' }}<br><span class="muted small">{{ r.contact_email }}</span></td>
+        <td>{{ r.ncontracts }}{% if r.nsigned %} ({{ r.nsigned }} подписан{{ 'и' if r.nsigned > 1 }}){% endif %}</td>{% set n = working.get(r.id, {}) %}<td>{{ n.full or 0 }}{% if n.preview %} + {{ n.preview }} за преглед{% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty">Още няма клиенти. Изберете работодател горе.</p>{% endif %}
+</section>
+{% endblock %}

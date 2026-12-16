@@ -1,0 +1,30 @@
+{% extends 'base.html' %}
+{% block title %}{{ st.w.name_lat or st.w.name_cyr }} – видео представяне{% endblock %}
+{% block body %}
+{% include '_lease_nav.html' %}
+<p class="crumbs"><a href="{{ url_for('lease_admin.workers') }}">Работници</a> / <a href="{{ url_for('lease_admin.worker', cid=st.w.id) }}">№ {{ st.w.ref_no or st.w.id }} {{ st.w.name_lat or st.w.name_cyr }}</a> /</p>
+<h1>{{ st.w.name_lat or st.w.name_cyr }} – видео представяне</h1>
+<section class="panel">
+  <video class="lease-admin-video" controls autoplay playsinline preload="metadata" style="display:block;width:100%;max-height:75vh;border-radius:8px;background:#000">
+    <source src="{{ video_src }}" type="{{ video_type }}">
+    {% if subtitles_src %}<track kind="subtitles" srclang="bg" label="Български" src="{{ subtitles_src }}" default>{% endif %}
+    Браузърът не може да пусне видеото.
+  </video>
+  <p class="muted small" style="margin-top:10px">
+    <a class="btn small" href="{{ url_for('lease_admin.worker', cid=st.w.id) }}">← Обратно към профила</a>
+    <a class="btn small" href="{{ video_src }}" download>Изтегли видео (MP4)</a>
+    {% if subtitles_src %}· Българските субтитри са включени по подразбиране{% else %}· Няма качени субтитри{% endif %}
+  </p>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+document.querySelectorAll('video.lease-admin-video').forEach(function (v) {
+  function enableBg() {
+    if (v.textTracks && v.textTracks.length) v.textTracks[0].mode = 'showing';
+  }
+  enableBg();
+  v.addEventListener('loadedmetadata', enableBg, { once: true });
+});
+</script>
+{% endblock %}
