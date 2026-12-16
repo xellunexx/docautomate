@@ -87,9 +87,7 @@ def test_new_case_from_the_cases_menu_still_chooses_the_worker(client, app):
     r = client.post("/cases/new", data={**TERMS, "candidate_id": str(first), "employer_id": str(other),
                                         "case_type_id": str(ct["Единно разрешение – 3 години (чл. 24и)"])})
     assert r.status_code == 302 and _status(app, first) == "Нов", "any new case starts the worker at „Нов“"
-    sm = next(i for n, i in ct.items() if n.startswith("Стаф Мениджмънт") and "3 години" in n)
-    r = client.post("/cases/new", data={**TERMS, "candidate_id": str(cid), "employer_id": str(eid), "case_type_id": str(sm)})
-    assert r.status_code == 302 and _status(app, cid) == "Работещ", "Стаф Мениджмънт: the stage lives in the case"
+    # Стаф Мениджмънт keeps the stage in the case: test_instance_case_types, on its own database
 
 
 def test_a_worker_without_an_employer_is_told_to_choose_it_in_the_profile(client, app):

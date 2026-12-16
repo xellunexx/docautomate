@@ -151,10 +151,34 @@ def _seed_data_dir(tmp_path_factory):
     return seed
 
 
+@pytest.fixture(scope="session")
+def _seed_data_dir_sm(tmp_path_factory):
+    """The same for the Стаф Мениджмънт program: its database is seeded with its own case types and master links."""
+    seed = tmp_path_factory.mktemp("seed-sm") / "data"
+    before = os.environ.get("DOCAUTOMATE_PORTAL_KEY")
+    os.environ["DOCAUTOMATE_PORTAL_KEY"] = "stafconsult"
+    try:
+        create_app(data_dir=seed, testing=True)
+    finally:
+        if before is None:
+            os.environ.pop("DOCAUTOMATE_PORTAL_KEY", None)
+        else:
+            os.environ["DOCAUTOMATE_PORTAL_KEY"] = before
+    return seed
+
+
 @pytest.fixture
-def app(tmp_path, _seed_data_dir):
+def sm_instance(monkeypatch):
+    """Run the test as the Стаф Мениджмънт program (DOCAUTOMATE_PORTAL_KEY=stafconsult). Its database holds only its
+    own case types, so a test of Стаф Мениджмънт cases needs this, not the Стаф Консултинг default."""
+    monkeypatch.setenv("DOCAUTOMATE_PORTAL_KEY", "stafconsult")
+
+
+@pytest.fixture
+def app(tmp_path, request):
+    sm = os.environ.get("DOCAUTOMATE_PORTAL_KEY") == "stafconsult"
     target = tmp_path / "data"
-    shutil.copytree(_seed_data_dir, target)
+    shutil.copytree(request.getfixturevalue("_seed_data_dir_sm" if sm else "_seed_data_dir"), target)
     return create_app(data_dir=target, testing=True)
 
 

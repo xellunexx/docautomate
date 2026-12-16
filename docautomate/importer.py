@@ -297,11 +297,19 @@ def _get_or_create_position(conn, employer_id, title, stats):
 
 
 def _case_type_id(conn, visa: str) -> int:
-    name = VISA_TYPE_MAP.get(visa.strip().lower(), visa.strip()) if visa else VISA_TYPE_MAP["3 години"]
-    row = conn.execute("SELECT id FROM case_type WHERE name=?", (name,)).fetchone()
+    """This program's case type for the visa (case_pipeline.case_type_for_visa); a new one of this program's when
+    there is none, so the import never lands on the other program's types."""
+    from . import case_pipeline
+    v = visa.strip() if visa else "3 години"
+    row = case_pipeline.case_type_for_visa(conn, "Удължаване" if v.lower() == "удължаване" else v)
     if row:
         return row["id"]
-    return conn.execute("INSERT INTO case_type (name, residence_period) VALUES (?,?)", (name, name)).lastrowid
+    name, family = VISA_TYPE_MAP.get(v.lower(), v), case_pipeline.instance_family()
+    row = conn.execute("SELECT id FROM case_type WHERE name=? AND pipeline_family=?", (name, family)).fetchone()
+    if row:
+        return row["id"]
+    return conn.execute("INSERT INTO case_type (name, residence_period, pipeline_family) VALUES (?,?,?)",
+                        (name, v, family)).lastrowid
 
 
 def _find_candidate(conn, rec_id, passport, name, dob, name_lat=""):

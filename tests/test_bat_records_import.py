@@ -21,6 +21,10 @@ ROW = {"Име": "Рана Бикас", "Статус": "Нов", "Име лат
        "Номер паспорт": "PA1000001"}
 
 
+# the Стаф Мениджмънт import runs on the Стаф Мениджмънт database, which holds only its own case types
+pytestmark = pytest.mark.usefixtures("sm_instance")
+
+
 def _db(app):
     return connect(Path(app.config["DATABASE"]))
 

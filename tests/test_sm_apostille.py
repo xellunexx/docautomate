@@ -252,13 +252,15 @@ def test_sm_invalid_status_with_a_date_writes_nothing(sm_client, sm_app):
 
 
 def test_sc_sm_family_case_at_apostille_writes_no_date(app):
-    """SM-family case types exist in every instance; in Стаф Консултинг nothing about apostille is written."""
+    """A Стаф Мениджмънт type in the Стаф Консултинг database (none is seeded there any more; an old one kept for
+    its cases): nothing about apostille is written."""
     from docautomate import case_pipeline
     cid = _worker(app)
     conn = _db(app)
     eid = conn.execute("INSERT INTO employer (name, eik, address, rep_name) VALUES (?,?,?,?)",
                        ("СК Фирма ООД", "987654321", "София", "Петър Петров")).lastrowid
-    ct = conn.execute("SELECT id FROM case_type WHERE pipeline_family='sm' ORDER BY sort_order LIMIT 1").fetchone()[0]
+    ct = conn.execute("INSERT INTO case_type (name, residence_period, pipeline_family) VALUES"
+                      " ('Стар СМ вид', '3 години', 'sm')").lastrowid
     case_id = conn.execute('INSERT INTO "case" (candidate_id, employer_id, case_type_id, contract_months)'
                            " VALUES (?,?,?,36)", (cid, eid, ct)).lastrowid
     conn.commit()

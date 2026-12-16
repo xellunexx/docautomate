@@ -704,19 +704,20 @@ def init_db(conn: sqlite3.Connection) -> None:
         for k, v in AGENCY_DEFAULTS.items():
             conn.execute("INSERT INTO settings (key, value) VALUES (?,?)"
                          " ON CONFLICT(key) DO UPDATE SET value=excluded.value", (k, v))
-    for name, ground, period, ext, sort in DEFAULT_CASE_TYPES:
-        conn.execute(
-            "INSERT OR IGNORE INTO case_type (name, legal_ground, residence_period, is_extension, sort_order)"
-            " VALUES (?,?,?,?,?)",
-            (name, ground, period, ext, sort),
-        )
-    # a1: Staff Management types are additive; existing Staff Consulting rows keep pipeline_family='sc'.
-    for name, ground, period, ext, sort in A1_SM_CASE_TYPES:
+    # The two programs have separate databases and each holds only its own case types (client, 16.12.2026). Both
+    # sets used to be seeded into every database, and Стаф Мениджмънт then opened cases on a Стаф Консултинг type.
+    # The other program's types go on every start; one that still has cases stays until they are moved.
+    from .case_pipeline import instance_family
+    family = instance_family()
+    own = A1_SM_CASE_TYPES if family == "sm" else DEFAULT_CASE_TYPES
+    for name, ground, period, ext, sort in own:
         conn.execute(
             "INSERT OR IGNORE INTO case_type (name, legal_ground, residence_period, is_extension, sort_order,"
-            " pipeline_family) VALUES (?,?,?,?,?, 'sm')",
-            (name, ground, period, ext, sort),
+            " pipeline_family) VALUES (?,?,?,?,?,?)",
+            (name, ground, period, ext, sort, family),
         )
+    conn.execute('DELETE FROM case_type WHERE pipeline_family<>? AND NOT EXISTS'
+                 ' (SELECT 1 FROM "case" c WHERE c.case_type_id=case_type.id)', (family,))
     for code, label, sort in A1_EMPLOYER_ROLES:
         conn.execute("INSERT OR IGNORE INTO a1_employer_role (code, label, sort_order) VALUES (?,?,?)",
                      (code, label, sort))

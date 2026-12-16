@@ -36,7 +36,9 @@ def test_leasing_shows_all_statuses_except_nov_and_otkaz(lapp, staff):  # noqa: 
 def test_stale_sm_nov_case_does_not_hide_progressed_worker(lapp, staff):  # noqa: F811
     ns = seed(lapp)
     conn = db(lapp)
-    ct = conn.execute("SELECT id FROM case_type WHERE pipeline_family='sm' ORDER BY id LIMIT 1").fetchone()[0]
+    # the leasing test app is a Стаф Консултинг database, which holds no Стаф Мениджмънт type of its own
+    ct = conn.execute("INSERT INTO case_type (name, residence_period, pipeline_family) VALUES"
+                      " ('СМ вид', '3 години', 'sm')").lastrowid
     w = "INSERT INTO candidate (name_lat, name_cyr, gender, status, employer_id) VALUES (?,?,?,?,?)"
     c_prog = conn.execute(w, ("StaleCase Progressed", "Стар Случай", "M", "Подаден Миграция", ns.eor)).lastrowid
     case_prog = conn.execute('INSERT INTO "case" (candidate_id, employer_id, case_type_id) VALUES (?,?,?)',

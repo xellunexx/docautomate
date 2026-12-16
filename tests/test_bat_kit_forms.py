@@ -48,7 +48,7 @@ def test_country_without_a_name_is_refused(client, app):
     assert _db(app).execute("SELECT count(*) FROM country").fetchone()[0] == n
 
 
-def test_case_type_create_keeps_a_known_family_and_replaces_an_unknown_one(client, app):
+def test_a_created_case_type_belongs_to_this_program_whatever_family_the_form_sends(client, app):
     client.post("/case-types", data={"name": "Вид СМ", "pipeline_family": pipeline.FAMILY_SM, "is_extension": "1"})
     client.post("/case-types", data={"name": "Вид непознат", "pipeline_family": "непознато"})
     n = _db(app).execute("SELECT count(*) FROM case_type").fetchone()[0]
@@ -56,7 +56,7 @@ def test_case_type_create_keeps_a_known_family_and_replaces_an_unknown_one(clien
     d = _db(app)
     assert d.execute("SELECT count(*) FROM case_type").fetchone()[0] == n
     sm = d.execute("SELECT * FROM case_type WHERE name='Вид СМ'").fetchone()
-    assert sm["pipeline_family"] == pipeline.FAMILY_SM and sm["is_extension"] == 1
+    assert sm["pipeline_family"] == pipeline.FAMILY_SC and sm["is_extension"] == 1
     other = d.execute("SELECT * FROM case_type WHERE name='Вид непознат'").fetchone()
     assert other["pipeline_family"] == pipeline.FAMILY_SC
     assert "Вид СМ" in client.get("/case-types").get_data(as_text=True)

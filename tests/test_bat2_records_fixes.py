@@ -60,6 +60,7 @@ def test_the_workers_generate_creates_a_3_month_case_the_case_form_accepts(clien
     assert forms.check_case(dict(case)) == {}
 
 
+@pytest.mark.usefixtures("sm_instance")
 def test_sm_import_of_a_3_month_type_creates_a_case_the_case_form_accepts(app):
     conn = _db(app)
     spec = sm_import.EmployerSpec(name="Тест Логистикс ЕООД", eik="208552561", address="гр. София, ул. Седалищна 2",

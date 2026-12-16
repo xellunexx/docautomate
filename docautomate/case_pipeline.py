@@ -7,7 +7,24 @@ from __future__ import annotations
 
 import sqlite3
 
-from . import pipeline
+from . import pipeline, portal
+
+
+def instance_family() -> str:
+    """The program this database belongs to. The two programs have separate databases, and each holds and uses only
+    its own case types (client, 16.12.2026: Мениджмънт не пише в Консулт и обратното)."""
+    return pipeline.FAMILY_SM if portal.instance_key() == "stafconsult" else pipeline.FAMILY_SC
+
+
+def case_type_for_visa(conn: sqlite3.Connection, visa_type: str):
+    """This program's case type for a worker's „Тип виза“: „Удължаване“ gets the first extension type, any other the
+    first non-extension type with that residence period. None when this program has no such type."""
+    fam = instance_family()
+    if visa_type == "Удължаване":
+        return conn.execute("SELECT * FROM case_type WHERE is_extension=1 AND pipeline_family=?"
+                            " ORDER BY sort_order, id LIMIT 1", (fam,)).fetchone()
+    return conn.execute("SELECT * FROM case_type WHERE is_extension=0 AND residence_period=? AND pipeline_family=?"
+                        " ORDER BY sort_order, id LIMIT 1", (visa_type, fam)).fetchone()
 
 PROGRESS_FIELDS = (
     "in_no", "filed_date", "permit_date", "visa_interview_date", "visa_date", "ticket_date",

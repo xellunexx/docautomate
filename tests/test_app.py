@@ -213,13 +213,14 @@ def test_masters_installed_once(app, tmp_path):
     create_app(data_dir=Path(app.config["DATA_DIR"]), testing=True)  # second start
     conn = connect(Path(app.config["DATABASE"]))
     assert conn.execute("SELECT count(*) FROM doc_template").fetchone()[0] == N_MASTERS
-    # a1: the SC links stay exactly as before; each seeded SM mirror receives the same master set.
+    # the SC links stay exactly as before; this Стаф Консултинг database holds no Стаф Мениджмънт types
+    # (test_instance_case_types checks that the Стаф Мениджмънт database gets the same master set)
     sc_n = conn.execute("SELECT count(*) FROM case_type_template l JOIN case_type ct ON ct.id=l.case_type_id"
                         " WHERE ct.pipeline_family='sc'").fetchone()[0]
     sm_n = conn.execute("SELECT count(*) FROM case_type_template l JOIN case_type ct ON ct.id=l.case_type_id"
                         " WHERE ct.pipeline_family='sm'").fetchone()[0]
     assert sc_n == N_LINKS
-    assert sm_n == N_LINKS
+    assert sm_n == 0
     conn.close()
 
 

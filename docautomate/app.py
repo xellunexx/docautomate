@@ -994,9 +994,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                         " ORDER BY created_at DESC, id DESC LIMIT 1", (cid,)).fetchone()
         if old is None:
             visa = w["visa_type"] or ""
-            ct = d.execute("SELECT id FROM case_type WHERE (?='Удължаване' AND is_extension=1)"
-                           " OR (?<>'Удължаване' AND is_extension=0 AND residence_period=?)"
-                           " ORDER BY sort_order LIMIT 1", (visa,) * 3).fetchone() if visa else None
+            ct = case_pipeline.case_type_for_visa(d, visa) if visa else None
             employer_id = w["employer_id"] or fallback_employer_id
             vals = {**CASE_DEFAULTS, **case_pipeline.case_defaults(visa),
                     "candidate_id": cid, "employer_id": employer_id,
@@ -1113,11 +1111,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
 
     # ------------------------------------------------------------ documents from the worker profile
     def _case_type_for_visa(visa_type):
-        d = get_db()
-        if visa_type == "Удължаване":
-            return d.execute("SELECT * FROM case_type WHERE is_extension=1 ORDER BY sort_order LIMIT 1").fetchone()
-        return d.execute("SELECT * FROM case_type WHERE is_extension=0 AND residence_period=? ORDER BY sort_order"
-                         " LIMIT 1", (visa_type,)).fetchone()
+        return case_pipeline.case_type_for_visa(get_db(), visa_type)
 
     def worker_doc_plan(cid, stage="main"):
         """What „Генерирай документи“ would do now: the case type from „Тип виза“, the existing case (if any),
@@ -1995,10 +1989,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 values["employer_id"] = values["employer_id"] or w["employer_id"]
                 if values["employer_id"] == w["employer_id"]:
                     values["position_id"] = w["position_id"]
-                ct = d.execute(
-                    "SELECT id FROM case_type WHERE (?='Удължаване' AND is_extension=1)"
-                    " OR (?<>'Удължаване' AND is_extension=0 AND residence_period=?)"
-                    " ORDER BY sort_order LIMIT 1", (w["visa_type"],) * 3).fetchone()
+                ct = case_pipeline.case_type_for_visa(d, w["visa_type"])
                 if ct and w["visa_type"]:
                     values["case_type_id"] = ct["id"]
         if locked:
@@ -2036,7 +2027,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                     p = d.execute("SELECT employer_id FROM position WHERE id=?", (links["position_id"],)).fetchone()
                     if not p or p["employer_id"] != links["employer_id"]:
                         raise forms.FormError({"position_id": "Длъжността не е на избрания работодател."})
-                new_ct = d.execute("SELECT * FROM case_type WHERE id=?", (links["case_type_id"],)).fetchone()
+                new_ct = d.execute("SELECT * FROM case_type WHERE id=? AND pipeline_family=?",   # this program's only
+                                   (links["case_type_id"], case_pipeline.instance_family())).fetchone()
                 if not new_ct:
                     raise forms.FormError({"Вид случай": "Вид случай: няма такъв вид"})
                 if row and new_ct["id"] != row["case_type_id"] and \
@@ -2107,7 +2099,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
             candidates=d.execute("SELECT id, name_cyr, name_lat, passport_no FROM candidate ORDER BY name_cyr").fetchall(),
             employers=d.execute("SELECT id, name FROM employer ORDER BY name").fetchall(),
             positions=d.execute("SELECT id, employer_id, title, nkpd FROM position ORDER BY title").fetchall(),
-            case_types=d.execute("SELECT * FROM case_type ORDER BY sort_order, name").fetchall(),
+            case_types=d.execute("SELECT * FROM case_type WHERE pipeline_family=? ORDER BY sort_order, name",
+                           (case_pipeline.instance_family(),)).fetchall(),
             type_terms=_type_terms, generic_terms={k: CASE_DEFAULTS[k] for k in TYPE_TERM_FIELDS},
         )
 
@@ -2516,13 +2509,15 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
     def templates():
         d = get_db()
         rows = d.execute("SELECT * FROM doc_template ORDER BY is_active DESC, sort_order, name").fetchall()
-        types = d.execute("SELECT * FROM case_type ORDER BY sort_order, name").fetchall()
+        types = d.execute("SELECT * FROM case_type WHERE pipeline_family=? ORDER BY sort_order, name",
+                           (case_pipeline.instance_family(),)).fetchall()
         links = {(r["case_type_id"], r["template_id"]) for r in d.execute("SELECT * FROM case_type_template")}
         return render_template("templates.html", rows=rows, types=types, links=links)
 
     def _case_type_ids(values):
         """The ticked case types that exist: anything else in the form (not a number, an unknown id) is left out."""
-        known = {r[0] for r in get_db().execute("SELECT id FROM case_type")}
+        known = {r[0] for r in get_db().execute("SELECT id FROM case_type WHERE pipeline_family=?",
+                                                (case_pipeline.instance_family(),))}
         ids = set()
         for v in values:
             s = str(v).strip()
@@ -2636,9 +2631,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         if request.method == "POST":
             name = request.form.get("name", "").strip()
             if name:
-                family = request.form.get("pipeline_family", pipeline.FAMILY_SC)
-                if family not in pipeline.FAMILY_LABELS:
-                    family = pipeline.FAMILY_SC
+                family = case_pipeline.instance_family()   # a new type belongs to this program, whatever the form says
                 d.execute("INSERT INTO case_type (name, legal_ground, residence_period, is_extension, sort_order,"
                           " pipeline_family) VALUES (?,?,?,?,?,?)",
                           (name, request.form.get("legal_ground", "").strip(),
@@ -2648,19 +2641,21 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 flash("Видът случай е добавен.", "ok")
             return redirect(url_for("case_types"))
         return render_template("case_types.html",
-                               rows=d.execute("SELECT * FROM case_type ORDER BY sort_order, name").fetchall(),
-                               families=pipeline.FAMILY_LABELS)
+                               rows=d.execute("SELECT * FROM case_type WHERE pipeline_family=? ORDER BY sort_order, name",
+                           (case_pipeline.instance_family(),)).fetchall(),
+                               families={case_pipeline.instance_family():
+                                         pipeline.FAMILY_LABELS[case_pipeline.instance_family()]})
 
     @app.post("/case-types/<int:ctid>")
     def case_type_save(ctid):
-        _one("SELECT id FROM case_type WHERE id=?", ctid)
-        family = request.form.get("pipeline_family", pipeline.FAMILY_SC)
+        family = case_pipeline.instance_family()   # the other program's types are not shown and cannot be saved here
+        _one("SELECT id FROM case_type WHERE id=? AND pipeline_family=?", ctid, family)
         _update("case_type", ctid, {
             "name": request.form.get("name", "").strip() or "Без име",
             "legal_ground": request.form.get("legal_ground", "").strip(),
             "residence_period": request.form.get("residence_period", "").strip(),
             "is_extension": 1 if request.form.get("is_extension") else 0,
-            "pipeline_family": family if family in pipeline.FAMILY_LABELS else pipeline.FAMILY_SC,
+            "pipeline_family": family,
         }, touch=False)
         flash("Видът случай е записан.", "ok")
         return redirect(url_for("case_types"))

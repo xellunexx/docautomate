@@ -52,6 +52,10 @@ def test_sm_apostille_deadlines_and_stall():
     assert pipeline.stalled_days(w, TODAY) is None  # the SC path does not know the SM-only stage
 
 
+# Стаф Мениджмънт cases live in the Стаф Мениджмънт database, which holds only its own case types
+pytestmark = pytest.mark.usefixtures("sm_instance")
+
+
 def _db(app):
     return connect(Path(app.config["DATABASE"]))
 
@@ -61,13 +65,13 @@ def _sm_type(conn, period="3 години", ext=0):
                         " AND is_extension=? ORDER BY sort_order LIMIT 1", (period, ext)).fetchone()
 
 
-def test_sm_case_types_roles_and_sc_defaults_exist(app):
+def test_sm_case_types_and_roles_exist_and_no_sc_type(app):
     conn = _db(app)
     try:
         sm = _sm_type(conn)
         assert sm and sm["pipeline_family"] == "sm"
         assert conn.execute("SELECT count(*) FROM case_type WHERE pipeline_family='sm'").fetchone()[0] == 3
-        assert conn.execute("SELECT count(*) FROM case_type WHERE pipeline_family='sc'").fetchone()[0] == 3
+        assert conn.execute("SELECT count(*) FROM case_type WHERE pipeline_family='sc'").fetchone()[0] == 0
         roles = {r["code"] for r in conn.execute("SELECT code FROM a1_employer_role")}
         assert {"employer_of_record", "client"} <= roles
         # the seeded SM mirrors can generate the same master-document set as their SC counterparts

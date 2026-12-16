@@ -43,7 +43,9 @@ def test_the_documents_stage_of_a_staff_management_case_wins_over_the_worker_sta
     from docautomate import lease_source
     ns = seed(lapp)
     conn = db(lapp)
-    ct = conn.execute("SELECT id FROM case_type WHERE pipeline_family='sm' ORDER BY id LIMIT 1").fetchone()[0]
+    # the leasing test app is a Стаф Консултинг database, which holds no Стаф Мениджмънт type of its own
+    ct = conn.execute("INSERT INTO case_type (name, residence_period, pipeline_family) VALUES"
+                      " ('СМ вид', '3 години', 'sm')").lastrowid
     case_id = conn.execute('INSERT INTO "case" (candidate_id, employer_id, case_type_id) VALUES (?,?,?)',
                            (ns.ramesh, ns.eor, ct)).lastrowid
     conn.execute("INSERT INTO a1_case_progress (case_id, status, arrival_date, residence_until) VALUES (?,?,?,?)",
