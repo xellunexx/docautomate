@@ -88,7 +88,7 @@
     </tbody></table>{% else %}<p class="empty">Няма получени разрешения в този период.</p>{% endif %}
   </details>
   <details class="kpi {{ 'red' if residence.red else ('orange' if residence.orange else '') }}" data-sheet-details data-sheet-title="Пребиваване изтича скоро">
-    <summary data-help="kpi-residence" title="Дни до „Срок на пребиваване“: червено 0–60, оранжево 61–90, жълто 91–120, без „Отказ“, „Уволнен“ и „Избягал“. Кликнете за списъците.">
+    <summary data-help="kpi-residence" title="Дни до „Срок на пребиваване“: червено 0–60, оранжево 61–90, жълто 91–120, без „Отказ“, „Уволнен“, „Избягал“ и „Приключил договор“. Кликнете за списъците.">
       <b>{{ res_soon }}</b><span>пребиваване изтича скоро</span>
       <small><span class="res-red">{{ residence.red|length }}</span> · <span class="res-orange">{{ residence.orange|length }}</span> · <span class="res-yellow">{{ residence.yellow|length }}</span> · изтекли {{ residence.expired|length }} · без дата {{ residence.none|length }}</small>
       {{ spark(res_soon, 10) }}</summary>

@@ -118,7 +118,7 @@ def _bg(d) -> str:
 # ------------------------------------------------------------------ who is pending
 # Client, 04.12.2026: the „Интервю за виза“ DATE decides („1 месец след тази дата“), not the status. A worker is listed
 # when that date is today or later, whatever the status, except the statuses that end the process.
-OUT = sched.EXTRA_STATUSES   # Отказ, Уволнен, Избягал
+OUT = sched.EXTRA_STATUSES   # Отказ, Уволнен, Избягал, Приключил договор
 
 _ROWS_SQL = """
 SELECT ca.id, ca.name_lat, ca.birth_date, ca.passport_no, ca.visa_interview_date, ca.employer_id, ca.status,
@@ -184,7 +184,7 @@ def group_for(conn, employer_id: int) -> dict | None:
 
 
 def changed(conn) -> list[dict]:
-    """Sent/marked requests whose worker (not in Отказ / Уволнен / Избягал) now has a different interview date."""
+    """Sent/marked requests whose worker (not in an end status: Отказ / Уволнен / Избягал / Приключил договор) now has a different interview date."""
     out = []
     for r in conn.execute(
             "SELECT ir.*, ca.name_lat, ca.visa_interview_date AS now_date, e.name AS employer_name"

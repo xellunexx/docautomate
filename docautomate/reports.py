@@ -110,7 +110,7 @@ def by_status(rows) -> list[tuple[str, int]]:
 
 def residence(rows, today: date | None = None) -> dict:
     """Each worker in exactly one group: red / orange / yellow, expired, no date (задание 08). Workers whose
-    process has ended (Отказ, Уволнен, Избягал) are left out: nobody extends their residence (D8-03)."""
+    process has ended (Отказ, Уволнен, Избягал, Приключил договор) are left out: nobody extends their residence (D8-03)."""
     groups = {"red": [], "orange": [], "yellow": [], "expired": [], "none": []}
     for r in rows:
         if r["status"] in sched.EXTRA_STATUSES:

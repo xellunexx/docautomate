@@ -293,7 +293,23 @@ def housing_workers(conn, cand, employer_id=None, visa_type: str = "") -> list[s
         rows += conn.execute(
             "SELECT * FROM candidate WHERE employer_id=? AND visa_type=? AND trim(residence_address)=? AND id<>?"
             " ORDER BY name_cyr", (employer_id, visa, addr, cand["id"])).fetchall()
-    return ["/ ".join(x for x in (r["name_cyr"], r["name_lat"]) if x) for r in rows]
+    return [_housing_line(conn, r) for r in rows]
+
+
+def _housing_line(conn, r) -> str:
+    """One worker of the declaration, as the client wrote it on 16.12.2026: „Име/ Name, гражданка на <държава>,
+    дата на раждане <дата>, номер паспорт <№>“. A part with no data is left out, never printed empty."""
+    parts = ["/ ".join(x for x in (r["name_cyr"], r["name_lat"]) if x)]
+    country = conn.execute("SELECT name, name_official FROM country WHERE id=?",
+                           (r["citizenship_id"],)).fetchone() if r["citizenship_id"] else None
+    if country:
+        word = grammar.gender_forms(r["gender"], grammar.CANDIDATE_FORMS)["grazhdanin"]
+        parts.append(f"{word} на {country['name_official'] or country['name']}")
+    if r["birth_date"]:
+        parts.append("дата на раждане " + grammar.fmt_date(r["birth_date"]))
+    if (r["passport_no"] or "").strip():
+        parts.append("номер паспорт " + r["passport_no"].strip())
+    return ", ".join(p for p in parts if p)
 
 
 def assemble(cand: dict, emp: dict, pos: dict, case: dict, ctype: dict,

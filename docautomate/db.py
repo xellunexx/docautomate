@@ -1,7 +1,9 @@
 """SQLite storage. One file, no server: data/docautomate.db next to the app."""
 from __future__ import annotations
 
+import re
 import sqlite3
+from functools import lru_cache
 from pathlib import Path
 
 from flask import current_app, g
@@ -251,9 +253,33 @@ def data_dir() -> Path:
     return Path(current_app.config["DATA_DIR"])
 
 
+@lru_cache(maxsize=512)
+def _like_pattern(pattern: str, escape: str | None) -> re.Pattern:
+    out, i = [], 0
+    while i < len(pattern):
+        ch = pattern[i]
+        if escape and ch == escape and i + 1 < len(pattern):
+            out.append(re.escape(pattern[i + 1].casefold()))
+            i += 2
+            continue
+        out.append(".*" if ch == "%" else "." if ch == "_" else re.escape(ch.casefold()))
+        i += 1
+    return re.compile("".join(out), re.S)
+
+
+def unicode_like(pattern, value, escape=None):
+    """SQL LIKE that ignores letter case in every alphabet. SQLite's own LIKE folds only A-Z, so a search for
+    „виктори“ never found „ВИКТОРИ 2017 ООД“ (client, 16.12.2026): every search of the program goes through LIKE."""
+    if pattern is None or value is None:
+        return None
+    return int(_like_pattern(str(pattern), escape).fullmatch(str(value).casefold()) is not None)
+
+
 def connect(path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(path, detect_types=0)
     conn.row_factory = sqlite3.Row
+    conn.create_function("like", 2, unicode_like, deterministic=True)   # replaces the built-in LIKE operator
+    conn.create_function("like", 3, unicode_like, deterministic=True)   # ... and LIKE ... ESCAPE
     conn.execute("PRAGMA foreign_keys = ON")
     if __import__("os").environ.get("DOCAUTOMATE_FAST_DB") == "1":
         conn.execute("PRAGMA synchronous = OFF")
@@ -493,6 +519,16 @@ _ADDED_COLUMNS = {
     # REPORTS-1: candidate ids are reused by SQLite after a delete; the deleted worker's history is tagged
     "status_history": [
         ("deleted_at", "TEXT"),
+    ],
+    # a returning worker (client, 16.12.2026): a new case closes the previous season into its case (app.py,
+    # _close_season). season = JSON of the worker's status and График values at that moment; the season's files
+    # get attachment.case_id. A file with case_id NULL belongs to the worker's current season.
+    '"case"': [
+        ("season_closed_at", "TEXT"),
+        ("season", "TEXT NOT NULL DEFAULT ''"),
+    ],
+    "attachment": [
+        ("case_id", 'INTEGER REFERENCES "case"(id) ON DELETE SET NULL'),
     ],
 }
 

@@ -13,8 +13,10 @@ STATUSES = (
     "Пристигане България", "Работещ",
 )
 # Statuses that existed in Airtable but are not in the задание. Kept so old records stay readable;
-# no delay colour for them.
-EXTRA_STATUSES = ("Отказ", "Уволнен", "Избягал")
+# no delay colour for them. Every one ends the worker's process (no residence extension, no insurance).
+# „Приключил договор“ (client, 16.12.2026): the contract ran its full term; also the status of an earlier case
+# closed when the worker comes back for a new season (app.case_edit, close_season).
+EXTRA_STATUSES = ("Отказ", "Уволнен", "Избягал", "Приключил договор")
 ALL_STATUSES = STATUSES + EXTRA_STATUSES
 
 # Стаф Мениджмънт (the instance with DOCAUTOMATE_PORTAL_KEY=stafconsult): the leased worker's documents are
@@ -321,7 +323,7 @@ STATUS_COLOR = {
     "Подаден Миграция": "cyanLight2", "Подаден АЗ": "blueLight2", "Получено разрешение": "orangeLight1",
     "Интервю за виза": "orangeLight2", "Преминал интервю": "redLight2", "Получена виза": "grayLight2",
     "Пристигане България": "purpleLight2", "Работещ": "greenLight2", "Отказ": "redBright",
-    "Уволнен": "cyanLight2", "Избягал": "tealLight2",
+    "Уволнен": "cyanLight2", "Избягал": "tealLight2", "Приключил договор": "grayLight2",
 }
 VISA_COLOR = {"3 години": "greenLight2", "1 година": "blueLight2", "Удължаване": "cyanLight2",
               "3 месеца": "tealLight2"}

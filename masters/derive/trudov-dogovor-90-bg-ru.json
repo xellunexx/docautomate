@@ -1,6 +1,6 @@
 {
  "master": "trudov-dogovor-90-bg-ru.docx",
- "about": "Her blank 90-day form (BG) in the left column, keeping its formatting; the translation in the right column, one row per paragraph. Signature rows: employer left, worker right, each label in both languages. Generic patterns only, no personal data. Decisions: paragraph 16 takes the position's place of work instead of her one restaurant; the salary in words and the 20 /двадесет/ days stay as in her form.",
+ "about": "Her blank 90-day form (BG) in the left column, keeping its formatting; the translation in the right column, one row per paragraph. Signature rows: employer left, worker right, each label in both languages. Generic patterns only, no personal data. Decisions: paragraph 16 takes the position's place of work instead of her one restaurant; the 20 /двадесет/ days stay as in her form. Client, 16.12.2026 (her edited copy of a filled contract): no ЕГН/ЛНЧ - the passport number follows the birth date; no salary-in-words blank.",
  "paragraphs": [
   {
    "index": 2,
@@ -49,7 +49,7 @@
   },
   {
    "index": 9,
-   "pattern": "2\\. (?P<n>_+), (?P<rod>роден) на (?P<bd>_+) г\\. ЕГН/ЛНЧ (?P<l>_+), (?P<gr>гражданин) на (?P<c>Република _+), документ за самоличност (?P<p>_+), издаден на (?P<i>_+) г\\. валиден до (?P<x>_+) г\\. от (?P<by>Република _+), (?P<nar>наричан) за краткост .*",
+   "pattern": "2\\. (?P<n>_+), (?P<rod>роден) на (?P<bd>_+) г\\.(?P<l> ЕГН/ЛНЧ _+), (?P<gr>гражданин) на (?P<c>Република _+)(?P<p>, документ за самоличност _+), издаден на (?P<i>_+) г\\. валиден до (?P<x>_+) г\\. от (?P<by>Република _+), (?P<nar>наричан) за краткост .*",
    "fields": {
     "n": {
      "text": "{{ candidate.names }}"
@@ -62,7 +62,7 @@
      "text": "{{ candidate.birth_date }}"
     },
     "l": {
-     "text": "{{ candidate.lnch }}"
+     "text": ", номер на паспорт {{ candidate.passport_no }}"
     },
     "gr": {
      "text": "{{ candidate.grazhdanin }}",
@@ -72,7 +72,7 @@
      "text": "{{ candidate.citizenship }}"
     },
     "p": {
-     "text": "{{ candidate.passport_no }}"
+     "text": ""
     },
     "i": {
      "text": "{{ candidate.passport_issue_date }}"
@@ -112,13 +112,16 @@
   },
   {
    "index": 23,
-   "pattern": "6\\.1\\. Основно месечно трудово възнаграждение в размер на (?P<s>_+) \\(_+\\) (?P<c>евро)\\.",
+   "pattern": "6\\.1\\. Основно месечно трудово възнаграждение в размер на (?P<s>_+)(?P<w> \\(_+\\)) (?P<c>евро)\\.",
    "fields": {
     "s": {
      "text": "{{ case.salary }}"
     },
     "c": {
      "text": "{{ case.currency }}"
+    },
+    "w": {
+     "text": ""
     }
    }
   },
@@ -158,7 +161,7 @@
   "2": "№ {{ case.contract_no }}/{{ case.contract_date }} г.",
   "5": "Сегодня, {{ case.contract_date }} г., между:",
   "7": "1. {{ employer.name }}, с адресом и местонахождением управления: {{ employer.address }}, ЕИК: {{ employer.eik }}, в лице {{ employer.rep_name }} – {{ employer.rep_role }}, ЕГН {{ employer.rep_egn }}, далее для краткости **РАБОТОДАТЕЛЬ**, с одной стороны, и",
-  "9": "2. {{ candidate.names }}, {{ candidate.ru_rodilsya }} {{ candidate.birth_date }} г., ЕГН/ЛНЧ {{ candidate.lnch }}, {{ candidate.ru_grazhdanin }} {{ candidate.citizenship_ru_gen }}, документ, удостоверяющий личность, {{ candidate.passport_no }}, выдан {{ candidate.passport_issue_date }} г., действителен до {{ candidate.passport_expiry }} г., выдан {{ candidate.citizenship_ru_instr }}, {{ candidate.ru_imenuemyi }} для краткости **РАБОТНИК**, с другой стороны, на основании **ст. 68, ч. 1, п. 1 во взаимосвязи со ст. 68, ч. 3 и ст. 70, ч. 1 Кодекса труда и ст. 24, ч. 2 Закона о трудовой миграции и трудовой мобильности** заключили настоящий срочный трудовой договор с испытательным сроком.",
+  "9": "2. {{ candidate.names }}, {{ candidate.ru_rodilsya }} {{ candidate.birth_date }} г., номер паспорта {{ candidate.passport_no }}, {{ candidate.ru_grazhdanin }} {{ candidate.citizenship_ru_gen }}, выдан {{ candidate.passport_issue_date }} г., действителен до {{ candidate.passport_expiry }} г., выдан {{ candidate.citizenship_ru_instr }}, {{ candidate.ru_imenuemyi }} для краткости **РАБОТНИК**, с другой стороны, на основании **ст. 68, ч. 1, п. 1 во взаимосвязи со ст. 68, ч. 3 и ст. 70, ч. 1 Кодекса труда и ст. 24, ч. 2 Закона о трудовой миграции и трудовой мобильности** заключили настоящий срочный трудовой договор с испытательным сроком.",
   "12": "ПРЕДМЕТ, СРОК ДОГОВОРА",
   "13": "И МЕСТО РАБОТЫ",
   "15": "1. РАБОТОДАТЕЛЬ поручает, а РАБОТНИК принимает выполнять должность {{ position.title_ru }}, код по НКПД: {{ position.nkpd }}, с обязанностями, утверждёнными РАБОТОДАТЕЛЕМ в должностной инструкции, которая является неотъемлемой частью настоящего трудового договора;",
@@ -168,7 +171,7 @@
   "19": "5. Трудовой договор считается окончательно заключённым и вступает в силу после регистрации занятости в Агентстве по занятости и въезда РАБОТНИКА на территорию Республики Болгария.",
   "21": "ВОЗНАГРАЖДЕНИЕ",
   "22": "6. РАБОТНИК получает следующие вознаграждения:",
-  "23": "6.1. Основная месячная заработная плата в размере {{ case.salary }} (______________) {{ case.currency }}.",
+  "23": "6.1. Основная месячная заработная плата в размере {{ case.salary }} {{ case.currency }}.",
   "24": "6.2. Дополнительное вознаграждение за трудовой стаж и профессиональный опыт – 0,6% за каждый год стажа у настоящего работодателя и за каждый год стажа на той же, сходной или аналогичной работе, должности или профессии.",
   "25": "6.3. Другие специфические дополнительные вознаграждения, рассчитываемые в порядке, установленном внутренними нормативными актами РАБОТОДАТЕЛЯ.",
   "26": "6.4. Вознаграждения выплачиваются ежемесячно, до конца месяца, следующего за месяцем, к которому они относятся.",

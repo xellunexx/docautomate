@@ -6,7 +6,7 @@
 {% set active_step = sm.step if sm else (case_route.step if case_route else none) %}
 {% set active_hist = sm.history if sm else (case_route.history if case_route else []) %}
 {% set active_info = none if sm else (case_route.info if case_route else none) %}
-{% set cur_status = active_step.current if active_step else (c.worker_status or '') %}
+{% set cur_status = season.status if season else (active_step.current if active_step else (c.worker_status or '')) %}
 {% if cur_status in ('Пристигнал', 'Регистрация в Миграция', 'Подаден за ЛК', 'Получена ЛК', 'Работи') %}{% set cur_ph = 'ph-live' %}
 {% elif cur_status in ('Интервю за виза', 'Подаден за виза', 'Получена виза', 'Купен билет') %}{% set cur_ph = 'ph-visa' %}
 {% elif cur_status in ('Подаден АЗ', 'Подаден Миграция', 'Получено разрешение', 'Подаден за апостил') %}{% set cur_ph = 'ph-mig' %}
@@ -30,6 +30,24 @@
     <a class="btn" href="{{ url_for('case_edit', copy=c.id) }}" data-help="copy" title="Отваря нов случай с копие на условията (без № на договора и входящия номер). Записва се с „Запиши случая“. Този случай не се променя.">Копирай като нов</a>
   </div>
 </div>
+
+{% if season %}
+<section class="panel season-panel" id="season">
+  <h2>Приключен сезон</h2>
+  <p class="help">Приключен на {{ c.season_closed_at[:10]|bgdate }}, когато за работника е отворен нов случай. Тук са статусът, датите от графика и файловете му от този сезон; текущите са в профила на работника.</p>
+  <dl class="facts">
+    <div><dt>Статус</dt><dd><span class="pill">{{ season.status }}</span>{% if season.last_status and season.last_status != season.status %} <span class="muted">(последен статус в графика: {{ season.last_status }})</span>{% endif %}</dd></div>
+    {% if season.visa_type %}<div><dt>Тип виза</dt><dd>{{ season.visa_type }}</dd></div>{% endif %}
+    {% if season.in_no %}<div><dt>Входящ номер</dt><dd>{{ season.in_no }}</dd></div>{% endif %}
+    {% if season.contact %}<div><dt>Контакт</dt><dd>{{ season.contact }}</dd></div>{% endif %}
+    {% for k, v in season.dates.items() %}<div><dt>{{ season_dates.get(k, k) }}</dt><dd>{{ v|bgdate }}</dd></div>{% endfor %}
+  </dl>
+  {% if season_files %}
+  <h3>Файлове от сезона ({{ season_files|length }})</h3>
+  <ul class="files">{% for a in season_files %}<li><span class="muted">{{ attach_labels.get(a.category, a.category) }}:</span> <a href="{{ url_for('attachment_get', aid=a.id) }}" target="_blank" rel="noopener" data-help="season-file" title="Отваря файла от приключения сезон">{{ a.original_name }}</a></li>{% endfor %}</ul>
+  {% else %}<p class="help">Няма файлове от този сезон.</p>{% endif %}
+</section>
+{% endif %}
 
 {% set hist_dates = namespace(map={}) %}
 {% for h in active_hist %}{% if h.new_status not in hist_dates.map %}{% set _ = hist_dates.map.update({h.new_status: h.changed_at[:10]}) %}{% endif %}{% endfor %}

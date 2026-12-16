@@ -83,6 +83,20 @@
       {% for f in fields %}{{ field(f, values, errors) }}{% endfor %}
     </div>
   </fieldset>
+  {% if season_box %}{% set ss = season_box.summary %}
+  <fieldset class="wide season-close">
+    <legend>Предишен сезон на работника</legend>
+    <label class="check"><input type="checkbox" name="close_season" value="1" {{ 'checked' if season_box.checked }} data-help="close-season" title="Нов сезон: предишният случай се приключва със статус „Приключил договор“ и запазва статуса, входящия номер, датите от графика и файловете си. Работникът започва на чисто – остават паспортът, свидетелството за съдимост и контактът.">
+      Приключи предишния случай и започни нов сезон</label>
+    {% if ss and ss.has %}
+    <p class="help">Сега при работника: статус „{{ ss.status or '—' }}“{% if ss.in_no %}, входящ № {{ ss.in_no }}{% endif %}, {{ ss.dates }} дати в графика, {{ ss.files }} файла (без паспорта и свидетелството за съдимост). При запис те отиват в предишния случай; новият започва в статус „Нов“ с празни дати и само с паспорта, свидетелството за съдимост и контакта.</p>
+    {% elif ss %}
+    <p class="help">Работникът още няма предишен сезон (статус, дати или файлове) – няма какво да се приключва.</p>
+    {% else %}
+    <p class="help">Ако избраният работник вече е минал сезон (статус, дати в графика или файлове), при запис той се приключва в предишния му случай; новият започва в статус „Нов“ само с паспорта, свидетелството за съдимост и контакта.</p>
+    {% endif %}
+  </fieldset>
+  {% endif %}
   <div class="savebar wide">
     <span class="savebar-msg" role="status" aria-live="polite">Записано</span>
     <div class="savebar-acts">

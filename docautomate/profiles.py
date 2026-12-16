@@ -175,7 +175,8 @@ def _profile_data(cid):
     if worker is None:
         abort(404)
     files = {}
-    for a in d.execute("SELECT * FROM attachment WHERE owner_type='worker' AND owner_id=? ORDER BY uploaded_at, id",
+    for a in d.execute("SELECT * FROM attachment WHERE owner_type='worker' AND owner_id=? AND case_id IS NULL"
+                       " ORDER BY uploaded_at, id",
                        (cid,)):
         files.setdefault(a["category"], []).append(a)
     history = d.execute("SELECT * FROM a2_employment_history WHERE candidate_id=?"

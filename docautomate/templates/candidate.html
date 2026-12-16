@@ -358,7 +358,7 @@
   <h2>Случаи на работника</h2>
   {% if cases %}
   <table class="list"><thead><tr><th>Вид случай (отваря случая)</th><th>Работодател</th><th>Създаден</th><th>Действие</th></tr></thead><tbody>
-  {% for c in cases %}<tr><td><a href="{{ url_for('case_view', case_id=c.id) }}" data-help="case-open" title="Отваря случая">{{ c.ctype }}</a></td><td>{{ c.employer }}</td><td class="muted">{{ c.created_at[:10]|bgdate }}</td>
+  {% for c in cases %}<tr><td><a href="{{ url_for('case_view', case_id=c.id) }}" data-help="case-open" title="Отваря случая">{{ c.ctype }}</a>{% if c.season_closed_at %} <span class="tag" title="Приключен сезон: статусът, датите от графика и файловете му са в случая">приключен {{ c.season_closed_at[:10]|bgdate }}</span>{% endif %}</td><td>{{ c.employer }}</td><td class="muted">{{ c.created_at[:10]|bgdate }}</td>
   <td><a href="{{ url_for('case_edit', copy=c.id, candidate_id=row.id) }}" data-help="case-copy" title="Отваря нов случай с копие на условията (без № на договора и входящия номер). Записва се едва с „Запиши случая“. Старият не се променя.">Копирай като нов случай</a></td></tr>{% endfor %}
   </tbody></table>
   {% else %}<p class="empty">Работникът още няма случай. Натиснете „+ Нов случай за работника“ горе.</p>{% endif %}
@@ -429,12 +429,21 @@
   const posSel = document.getElementById('f-position_id');
   const posNkpd = document.getElementById('f-position_nkpd');
   const posClass = document.getElementById('f-position_class');
-  function syncPositionMeta(preserveTyped) {
+  // A code the person typed is theirs: choosing a position (or employer) that has no stored code keeps it, so
+  // it reaches the position on save. Before 16.12.2026 every dropdown change emptied the field: a code typed
+  // first and the position chosen second was silently lost.
+  [posNkpd, posClass].forEach(function (el) {
+    if (el) el.addEventListener('input', function () { el.dataset.typed = '1'; });
+  });
+  function putMeta(el, stored, onLoad) {
+    if (!el) return;
+    if (onLoad && el.value.trim()) return;             // page load: what the server rendered stays
+    if (stored || !el.dataset.typed) { el.value = stored; delete el.dataset.typed; }
+  }
+  function syncPositionMeta(onLoad) {
     const opt = posSel && posSel.selectedOptions && posSel.selectedOptions[0];
-    const nkpd = (opt && opt.dataset && opt.dataset.nkpd) || '';
-    const cls = (opt && opt.dataset && opt.dataset.class) || '';
-    if (posNkpd && (!preserveTyped || !posNkpd.value.trim())) posNkpd.value = nkpd;
-    if (posClass && (!preserveTyped || !posClass.value.trim())) posClass.value = cls;
+    putMeta(posNkpd, (opt && opt.dataset && opt.dataset.nkpd) || '', onLoad);
+    putMeta(posClass, (opt && opt.dataset && opt.dataset.class) || '', onLoad);
   }
   function filterByEmployer(init) {
     ['f-workplace_address', 'f-position_id'].forEach(function (id) {

@@ -727,7 +727,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         """Attachment chips for the grid: {worker_id: {category: [original_name]}}."""
         out = {}
         for a in d.execute("SELECT owner_id, category, original_name FROM attachment"
-                           " WHERE owner_type='worker' ORDER BY uploaded_at, id"):
+                           " WHERE owner_type='worker' AND case_id IS NULL ORDER BY uploaded_at, id"):
             out.setdefault(a["owner_id"], {}).setdefault(a["category"], []).append(a["original_name"])
         return out
 
@@ -961,6 +961,75 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         d.commit()
         return True
 
+    # ------------------------------------------------------------ a returning worker: one season per case
+    # Client, 16.12.2026: a worker who worked a season (contract ended) comes back the next year and gets a new
+    # case. The worker's status, the График fields and the files of a season live on the worker, so before this a
+    # new case overwrote the old season and staff deleted its files by hand. Now the old season is closed into a
+    # case first: it keeps the status, Входящ номер, the dates and the files; the worker starts clean. Only the
+    # passport + criminal record files and Контакт go on to the new season.
+    SEASON_KEEP_CATEGORIES = ("passport",)        # „Паспорт и свидетелство за съдимост“
+    CLOSED_STATUS = "Приключил договор"
+
+    def _season_summary(cid):
+        """What the worker's current season holds, for the „close the previous season“ box on a new case."""
+        d = get_db()
+        w = d.execute("SELECT * FROM candidate WHERE id=?", (cid or 0,)).fetchone()
+        if w is None:
+            return None
+        marks = ",".join("?" * len(SEASON_KEEP_CATEGORIES))
+        files = d.execute("SELECT count(*) FROM attachment WHERE owner_type='worker' AND owner_id=? AND case_id IS NULL"
+                          f" AND category NOT IN ({marks})", (cid, *SEASON_KEEP_CATEGORIES)).fetchone()[0]
+        dates = sum(1 for k, _ in sched.date_fields() if w[k])
+        status = w["status"] or ""
+        return {"status": status, "in_no": (w["in_no"] or "").strip(), "dates": dates, "files": files,
+                "has": status not in ("", "Нов") or bool((w["in_no"] or "").strip()) or dates > 0 or files > 0}
+
+    def _close_season(cid, fallback_employer_id, fallback_case_type_id):
+        """Close the worker's current season into a case (the latest open one, or a new one when the season never
+        had a case, e.g. it came from Airtable). No commit: the caller saves the new case in the same transaction.
+        Every change is written to the history under the person who saves, so the Airtable read keeps them."""
+        d = get_db()
+        w = d.execute("SELECT * FROM candidate WHERE id=?", (cid,)).fetchone()
+        old = d.execute('SELECT * FROM "case" WHERE candidate_id=? AND season_closed_at IS NULL'
+                        " ORDER BY created_at DESC, id DESC LIMIT 1", (cid,)).fetchone()
+        if old is None:
+            visa = w["visa_type"] or ""
+            ct = d.execute("SELECT id FROM case_type WHERE (?='Удължаване' AND is_extension=1)"
+                           " OR (?<>'Удължаване' AND is_extension=0 AND residence_period=?)"
+                           " ORDER BY sort_order LIMIT 1", (visa,) * 3).fetchone() if visa else None
+            employer_id = w["employer_id"] or fallback_employer_id
+            vals = {**CASE_DEFAULTS, **case_pipeline.case_defaults(visa),
+                    "candidate_id": cid, "employer_id": employer_id,
+                    "position_id": w["position_id"] if w["employer_id"] == employer_id else None,
+                    "case_type_id": ct["id"] if ct else fallback_case_type_id,
+                    "notes": "Предишен сезон – записан автоматично, когато е отворен нов случай за работника.",
+                    # the season began with its filing; without one, when the worker came into the program
+                    "created_at": w["filed_date"] or w["created_at"]}
+            cur = d.execute(f'INSERT INTO "case" ({", ".join(vals)}) VALUES ({", ".join("?" * len(vals))})',
+                            list(vals.values()))
+            old = d.execute('SELECT * FROM "case" WHERE id=?', (cur.lastrowid,)).fetchone()
+            auth.log("create", "case", old["id"], auth.record_label("case", old))
+        status = w["status"] or ""
+        season = {"status": status if status in sched.EXTRA_STATUSES else CLOSED_STATUS, "last_status": status,
+                  "visa_type": w["visa_type"] or "", "in_no": w["in_no"] or "", "contact": w["contact"] or "",
+                  "dates": {k: w[k] for k, _ in sched.date_fields() if w[k]}}
+        closed_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        d.execute('UPDATE "case" SET season=?, season_closed_at=? WHERE id=?',
+                  (json.dumps(season, ensure_ascii=False), closed_at, old["id"]))
+        auth.log("update", "case", old["id"], auth.record_label("case", old), "season_closed_at", "", closed_at)
+        marks = ",".join("?" * len(SEASON_KEEP_CATEGORIES))
+        for a in d.execute("SELECT * FROM attachment WHERE owner_type='worker' AND owner_id=? AND case_id IS NULL"
+                           f" AND category NOT IN ({marks})", (cid, *SEASON_KEEP_CATEGORIES)).fetchall():
+            d.execute("UPDATE attachment SET case_id=? WHERE id=?", (old["id"], a["id"]))
+            auth.log("update", "attachment", a["id"], _owner_label("worker", cid),
+                     attach_categories["worker"].get(a["category"], a["category"]), a["original_name"],
+                     f"{a['original_name']} → случай №{old['id']}")
+        clear = {"in_no": "", **{k: None for k, _ in sched.date_fields()}}
+        d.execute(f"UPDATE candidate SET {', '.join(f'{k}=?' for k in clear)}, updated_at=datetime('now','localtime')"
+                  " WHERE id=?", [*clear.values(), cid])
+        auth.log_changes("candidate", cid, w, clear)
+        return old["id"]
+
     THUMB_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".pdf"}
 
     @app.get("/schedule/<int:cid>/card")
@@ -972,7 +1041,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                  " LEFT JOIN position p ON p.id=ca.position_id WHERE ca.id=?", cid)
         files = {}
         for a in d.execute("SELECT id, category, original_name FROM attachment WHERE owner_type='worker'"
-                           " AND owner_id=? ORDER BY uploaded_at, id", (cid,)):
+                           " AND owner_id=? AND case_id IS NULL ORDER BY uploaded_at, id", (cid,)):
             files.setdefault(a["category"], []).append(
                 {"id": a["id"], "original_name": a["original_name"],
                  "thumb": Path(a["original_name"]).suffix.lower() in THUMB_EXT})
@@ -1236,7 +1305,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                  " LEFT JOIN country co ON co.id=ca.citizenship_id WHERE ca.id=?", cid)
         pos = d.execute("SELECT * FROM position WHERE id=?", (w["position_id"],)).fetchone() if w["position_id"] else None
         cats = {r["category"] for r in d.execute("SELECT DISTINCT category FROM attachment WHERE owner_type='worker'"
-                                                 " AND owner_id=?", (cid,))}
+                                                 " AND owner_id=? AND case_id IS NULL", (cid,))}
         # REP-1: the same per-worker path family as the dashboard's „Без движение“ list
         family = pipeline.family_for(w["status"], w["visa_type"])
         nxt = pipeline.next_status(w["status"], w["visa_type"], family)
@@ -1622,7 +1691,8 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
     # ------------------------------------------------------------ attachments
     def _attachments(owner_type, owner_id):
         out = {}
-        for a in get_db().execute("SELECT * FROM attachment WHERE owner_type=? AND owner_id=?"
+        # a closed season's files belong to its case (_close_season) and are listed there
+        for a in get_db().execute("SELECT * FROM attachment WHERE owner_type=? AND owner_id=? AND case_id IS NULL"
                                   " ORDER BY uploaded_at, id", (owner_type, owner_id)):
             out.setdefault(a["category"], []).append(a)
         return out
@@ -1999,6 +2069,12 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 else:
                     if copy_id:
                         data["copied_from_id"] = copy_id
+                    closed_id = None
+                    if case_pipeline.family_of(new_ct) != pipeline.FAMILY_SM and request.form.get("close_season") == "1":
+                        season = _season_summary(links["candidate_id"])
+                        if season and season["has"]:
+                            # the old season goes into its case first; _insert below commits both together
+                            closed_id = _close_season(links["candidate_id"], links["employer_id"], links["case_type_id"])
                     case_id = _insert("case", data)
                     ct = d.execute("SELECT * FROM case_type WHERE id=?", (links["case_type_id"],)).fetchone()
                     if ct and case_pipeline.family_of(ct) == pipeline.FAMILY_SM:
@@ -2008,6 +2084,9 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                         # client, 03.12.2026: a new case starts the worker's process again (written to the status
                         # history under this person, so the Airtable read keeps it)
                         msg += " Работникът е в статус „Нов“."
+                    if closed_id:
+                        msg += (f" Предишният сезон е приключен в случай №{closed_id}: статусът, датите от графика и "
+                                "файловете му са там; паспортът, свидетелството за съдимост и контактът остават.")
                 flash(msg, "ok")
                 for w in warnings:
                     flash("Проверете: " + w, "warn")
@@ -2017,9 +2096,14 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 if locked:
                     values.update(candidate_id=locked["id"], employer_id=locked["employer_id"],
                                   position_id=locked["position_id"])
+        # a new case outside Стаф Мениджмънт may close the worker's previous season (_close_season)
+        season_box = None
+        if not row and portal.instance_key() != sched.SM_INSTANCE:
+            season_box = {"summary": _season_summary(values.get("candidate_id")),
+                          "checked": request.method != "POST" or request.form.get("close_season") == "1"}
         return render_template(
             "case_edit.html", row=row, values=values, errors=errors, fields=forms.CASE, copy_id=copy_id, locked=locked,
-            case_worker=case_worker,
+            case_worker=case_worker, season_box=season_box,
             candidates=d.execute("SELECT id, name_cyr, name_lat, passport_no FROM candidate ORDER BY name_cyr").fetchall(),
             employers=d.execute("SELECT id, name FROM employer ORDER BY name").fetchall(),
             positions=d.execute("SELECT id, employer_id, title, nkpd FROM position ORDER BY title").fetchall(),
@@ -2054,7 +2138,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         c, _ct, _candidate, w = _sm_case_parts(case_id)
         d = get_db()
         attachments = {r["category"] for r in d.execute(
-            "SELECT DISTINCT category FROM attachment WHERE owner_type='worker' AND owner_id=?",
+            "SELECT DISTINCT category FROM attachment WHERE owner_type='worker' AND owner_id=? AND case_id IS NULL",
             (c["candidate_id"],))}
         position = d.execute("SELECT * FROM position WHERE id=?", (c["position_id"],)).fetchone() \
             if c["position_id"] else None
@@ -2072,6 +2156,10 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                  ' JOIN employer e ON e.id=c.employer_id'
                  " LEFT JOIN position p ON p.id=c.position_id JOIN case_type ct ON ct.id=c.case_type_id"
                  " WHERE c.id=?", case_id)
+        # a closed season (_close_season): its own status, График values and files, not the worker's current ones
+        season = json.loads(c["season"]) if c["season_closed_at"] and c["season"] else None
+        season_files = d.execute("SELECT * FROM attachment WHERE case_id=? ORDER BY uploaded_at, id",
+                                 (case_id,)).fetchall()
         ctx = build_context(d, case_id)
         salary_info = (str(ctx["case"]["salary"]), str(ctx["case"]["currency"] or ""),
                        str(ctx["case"]["salary_source"] or ""))
@@ -2118,7 +2206,7 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
                 "date_fields": [(k, dict(sched.DATE_FIELDS).get(k, k)) for k in case_pipeline.DATE_FIELDS],
             }
         case_route = None
-        if not sm:
+        if not sm and not season:
             w_step, _ = worker_step(c["candidate_id"])
             w_info = sched.addition_info(_info_row(c["candidate_id"]))
             w_hist = d.execute(
@@ -2129,7 +2217,9 @@ def _register(app: Flask) -> None:  # noqa: C901  (one place for all routes keep
         cand_addr = d.execute("SELECT workplace_address FROM candidate WHERE id=?", (c["candidate_id"],)).fetchone()
         return render_template("case_view.html", c=c, tpls=tpls, gens=gens, files=files,
                                pdf=render.converter_name(), sm=sm, case_route=case_route,
-                               salary_info=salary_info,
+                               salary_info=salary_info, season=season, season_files=season_files,
+                               season_dates=dict(sched.DATE_FIELDS + sched.SM_DATE_FIELDS),
+                               attach_labels=dict(dbm.WORKER_ATTACHMENTS),
                                stale_workplace=_stale_workplace(cand_addr["workplace_address"], c["employer_id"]))
 
     @app.post("/cases/<int:case_id>/next-step")
