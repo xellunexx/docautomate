@@ -179,13 +179,31 @@ def test_search_ignores_letter_case_in_cyrillic(client, app):
     assert "Алимбекова Тест" in client.get("/candidates?q=алимбекова").get_data(as_text=True)
 
 
-def test_housing_declaration_lists_citizenship_birth_date_and_passport(client, app):
+def test_housing_declaration_lists_citizenship_birth_date_and_passport(client, app, tmp_path):
     from docautomate.context import housing_workers
     eid, other, pid, first, cid, ct = _setup(client, app)
     c = _db(app)
     w = c.execute("SELECT * FROM candidate WHERE id=?", (cid,)).fetchone()
-    assert housing_workers(c, w) == ["Алимбекова Тест/ Alymbekova Test, гражданка на Киргизка република, "
-                                     "дата на раждане 05.06.1990, номер паспорт AC0000002"]
+    workers = housing_workers(c, w)
+    assert workers == [{"name": "Алимбекова Тест/ Alymbekova Test", "grazhdanin": "гражданка",
+                        "country": "Киргизка република", "birth_date": "05.06.1990", "passport": "AC0000002"}]
+    # filled into the master: her line, her formatting (Times New Roman 12; name, country, passport bold)
+    import docx
+    from docautomate import render
+    from docautomate.app import MASTERS_DIR
+    from docautomate.context import sample_context
+    ctx = sample_context()
+    ctx["housing_workers"] = workers + [dict(workers[0], name="Втори/ Second", birth_date="")]
+    out = render.fill_docx(MASTERS_DIR / "deklaracia-zhilishte-chl28.docx", ctx, tmp_path / "d.docx")
+    lines = [p for p in docx.Document(str(out)).paragraphs if p.text.startswith("- ")]
+    assert [p.text for p in lines] == [
+        "- Алимбекова Тест/ Alymbekova Test, гражданка на Киргизка република, дата на раждане 05.06.1990,"
+        " номер паспорт AC0000002",
+        "- Втори/ Second, гражданка на Киргизка република, номер паспорт AC0000002"]     # no empty part
+    for p in lines:
+        runs = [r for r in p.runs if r.text]
+        assert {(r.font.name, r.font.size.pt) for r in runs} == {("Times New Roman", 12.0)}
+        assert [r.text for r in runs if r.bold] == [p.text[2:p.text.index(",")], "Киргизка република", "AC0000002"]
 
 
 def test_the_90_day_bg_ru_contract_has_no_egn_line_and_no_salary_in_words():
@@ -197,3 +215,8 @@ def test_the_90_day_bg_ru_contract_has_no_egn_line_and_no_salary_in_words():
     assert "г., номер на паспорт {{ candidate.passport_no }}, {{ candidate.grazhdanin }}" in text
     assert "г., номер паспорта {{ candidate.passport_no }}, {{ candidate.ru_grazhdanin }}" in text
     assert "в размер на {{ case.salary }} {{ case.currency }}." in text
+    # her copy (16.12.2026): in the BG column the worker's name, birth date, passport number and the workplace bold
+    bold = {r.text for p in d.tables[0].columns[0].cells for q in p.paragraphs for r in q.runs if r.bold}
+    for tag in ("{{ candidate.names }}", "{{ candidate.birth_date }}", "{{ candidate.passport_no }}",
+                "{{ position.workplace }}"):
+        assert tag in bold, tag

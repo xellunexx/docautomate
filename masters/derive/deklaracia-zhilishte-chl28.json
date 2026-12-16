@@ -1,15 +1,16 @@
 {
  "master": "deklaracia-zhilishte-chl28.docx",
- "about": "Декларация по чл. 28 ЗТМТМ (сезонни работници), made from the client's own blank form (ХХХ / XXX = data). Patterns hold no personal data; the three sample worker lines become a loop over the workers at the address.",
+ "about": "Декларация по чл. 28 ЗТМТМ (сезонни работници), made from the client's own corrected copy of a filled declaration (16.12.2026): her formatting throughout (Times New Roman 12, data bold). Patterns hold no personal data. Her one worker line is repeated, one paragraph per worker at the address, with her line's formatting; a part without data is left out, never printed empty.",
+ "repeat": [{"index": 7, "for": "w in housing_workers"}],
  "paragraphs": [
   {
    "index": 3,
-   "pattern": "(?P<dol>Долуподписаният), (?P<rep>.+?) ЕГН (?P<egn>[XХ]+), в качеството си на (?P<role>\\S+) и представляващ (?P<emp>[XХ]+ ЕООД), ЕИК (?P<eik>[XХ]+), със седалище и адрес на управление: (?P<addr>.+)",
+   "pattern": "(?P<dol>Долуподписаният) (?P<rep>.+?) ЕГН (?P<egn>\\S+), в качеството си на (?P<role>.+?) и представляващ (?P<emp>.+?), ЕИК (?P<eik>\\S+), със седалище и адрес на управление: (?P<addr>.+)",
    "fields": {
-    "dol": "employer.rep_dolupodpisan",
+    "dol": {"text": "{{ employer.rep_dolupodpisan }}", "word": true},
     "rep": "employer.rep_name",
     "egn": "employer.rep_egn",
-    "role": "employer.rep_role",
+    "role": {"text": "{{ employer.rep_role }}", "word": true},
     "emp": "employer.name",
     "eik": "employer.eik",
     "addr": "employer.address"
@@ -17,48 +18,34 @@
   },
   {
    "index": 7,
-   "pattern": "(?P<v>- [XХ]+ [XХ]+)",
+   "pattern": "- (?P<n>.+?)(?P<b> ?, гражданин на )(?P<c>.+?,)(?P<d> дата на раждане )(?P<bd>\\S+)(?P<e> ?, номер паспорт )(?P<p>\\S+)",
    "fields": {
-    "v": {
-     "text": "{%p for w in housing_workers %}"
-    }
-   }
-  },
-  {
-   "index": 8,
-   "pattern": "- (?P<v>[XХ]+ [XХ]+)",
-   "fields": {
-    "v": {
-     "text": "{{ w }}"
-    }
+    "n": {"text": "{{ w.name }}"},
+    "b": {"text": "{% if w.country %}, {{ w.grazhdanin }} на ", "word": true},
+    "c": {"text": "{{ w.country }}{% endif %}"},
+    "d": {"text": "{% if w.birth_date %}, дата на раждане ", "word": true},
+    "bd": {"text": "{{ w.birth_date }}{% endif %}"},
+    "e": {"text": "{% if w.passport %}, номер паспорт ", "word": true},
+    "p": {"text": "{{ w.passport }}{% endif %}"}
    }
   },
   {
    "index": 9,
-   "pattern": "(?P<v>- [XХ]+ [XХ]+)",
-   "fields": {
-    "v": {
-     "text": "{%p endfor %}"
-    }
-   }
-  },
-  {
-   "index": 11,
-   "pattern": "е осигурено подходящо, отговарящо на всички изисквания за безопасност и здраве, жилище до изтичане на срока на договора, на адрес (?P<addr>.+?)\\.",
+   "pattern": "е осигурено подходящо, отговарящо на всички изисквания за безопасност и здраве, жилище до изтичане на срока на договора, на адрес (?P<addr>.+)\\.",
    "fields": {
     "addr": "candidate.residence_address"
    }
   },
   {
-   "index": 17,
-   "pattern": "(?P<d>\\d\\d\\.\\d\\d\\.\\d{4}) год\\..*",
+   "index": 16,
+   "pattern": "(?P<d>\\S+) год\\..*",
    "fields": {
     "d": "case.doc_date"
    }
   },
   {
-   "index": 18,
-   "pattern": "Гр\\. (?P<c>София).*",
+   "index": 17,
+   "pattern": "Гр\\. (?P<c>\\S+).*",
    "fields": {
     "c": "case.doc_city"
    }

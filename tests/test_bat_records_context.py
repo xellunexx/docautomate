@@ -69,7 +69,7 @@ def test_the_case_employer_decides_the_place_of_work_and_the_housing_list(app):
     ctx = build_context(c, case_id)
     assert ctx["employer"]["name"] == "А ЕООД"
     assert ctx["position"]["workplace"] == "гр. Варна, ул. А 1"          # not employer Б's site
-    assert ctx["housing_workers"] == ["Работник Един", "Съсед А"]
+    assert [w["name"] for w in ctx["housing_workers"]] == ["Работник Един", "Съсед А"]
     # the worker's own address still counts when the case is with the worker's employer
     c.execute('UPDATE "case" SET employer_id=? WHERE id=?', (b, case_id))
     c.commit()

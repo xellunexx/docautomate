@@ -46,8 +46,12 @@
    "spacing": {},
    "runs": [
     "24",
-    "",
-    "24"
+    "B24",
+    "24",
+    "B",
+    "B24",
+    "24",
+    "B24"
    ]
   },
   {
@@ -124,7 +128,12 @@
     "line": "240"
    },
    "runs": [
-    "24"
+    "24",
+    "B24",
+    "24",
+    "B24",
+    "24",
+    "B24"
    ]
   },
   {
@@ -173,6 +182,33 @@
     "line": "360"
    },
    "runs": [
+    "24",
+    "B24"
+   ]
+  },
+  {
+   "jc": "both",
+   "list": true,
+   "ind": {},
+   "spacing": {
+    "before": null,
+    "after": null,
+    "line": "360"
+   },
+   "runs": [
+    "24"
+   ]
+  },
+  {
+   "jc": "both",
+   "list": true,
+   "ind": {},
+   "spacing": {
+    "before": null,
+    "after": null,
+    "line": "360"
+   },
+   "runs": [
     "24"
    ]
   },
@@ -199,36 +235,15 @@
     "line": "360"
    },
    "runs": [
-    "20",
     "24"
    ]
   },
   {
    "jc": "both",
-   "list": true,
+   "list": false,
    "ind": {},
-   "spacing": {
-    "before": null,
-    "after": null,
-    "line": "360"
-   },
-   "runs": [
-    "20",
-    "24"
-   ]
-  },
-  {
-   "jc": "both",
-   "list": true,
-   "ind": {},
-   "spacing": {
-    "before": null,
-    "after": null,
-    "line": "360"
-   },
-   "runs": [
-    "24"
-   ]
+   "spacing": {},
+   "runs": []
   },
   {
    "jc": "both",

@@ -440,7 +440,9 @@ def build_housing_seasonal():
                   "а именно:")
     _para(d, "p", "На сезонните работници:")
     _para(d, "p", "{%p for w in housing_workers %}")
-    _para(d, "p", "- {{ w }}")
+    _para(d, "p", "- {{ w.name }}{% if w.country %}, {{ w.grazhdanin }} на {{ w.country }}{% endif %}"
+                  "{% if w.birth_date %}, дата на раждане {{ w.birth_date }}{% endif %}"
+                  "{% if w.passport %}, номер паспорт {{ w.passport }}{% endif %}")
     _para(d, "p", "{%p endfor %}")
     _para(d, "p", "е осигурено подходящо, отговарящо на всички изисквания за безопасност и здраве, жилище до изтичане "
                   "на срока на договора, на адрес {{ candidate.residence_address }}.")

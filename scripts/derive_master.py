@@ -370,8 +370,23 @@ def derive(spec_path: Path, reference: Path) -> Path:
             if not word:
                 removed_values.append(text[a:b].strip())
             replace_span(p, a, b, tag)
-            if bold:
-                make_bold(p, tag.strip())
+            if bold:        # the data is bold, never the fixed words a literal field carries around it
+                for t in re.findall(r"\{\{.*?\}\}", tag) or [tag.strip()]:
+                    make_bold(p, t)
+    # "repeat": her one sample paragraph (a worker line) becomes one paragraph per item, between {%p %} loop
+    # paragraphs that vanish when the master is filled (the layout gate leaves them out)
+    for slot in spec.get("repeat", []):
+        p = paragraphs[slot["index"]]._p
+        first_run = next((r for r in _runs(paragraphs[slot["index"]]) if _run_text(r)), None)
+        for tag, put in (("{%p for " + slot["for"] + " %}", p.addprevious), ("{%p endfor %}", p.addnext)):
+            loop_p = copy.deepcopy(p)
+            for child in list(loop_p):
+                if child.tag != qn("w:pPr"):
+                    loop_p.remove(child)
+            r = copy.deepcopy(first_run) if first_run is not None else loop_p.makeelement(qn("w:r"), {})
+            _set_run_text(r, tag)
+            loop_p.append(r)
+            put(loop_p)
     # "align_left": paragraphs whose alignment is changed on purpose (signature lines that wrap in a half-width
     # column would be stretched by justification); the layout gate skips only their alignment
     for idx in spec.get("align_left", []):
@@ -402,6 +417,10 @@ def derive(spec_path: Path, reference: Path) -> Path:
         # (two-column master: her paragraphs are the left column, so only those are compared with her file;
         # "align_left" paragraphs may differ in alignment only)
         mine = layout_signature(Document(str(staged)), left_only=True) if "translations" in spec else sig
+        if spec.get("repeat"):          # the {%p %} loop paragraphs are not in her file and vanish on filling
+            loops = [i for i, p in enumerate(all_paragraphs(Document(str(staged))))
+                     if re.fullmatch(r"\{%p .*%\}", "".join(_run_text(r) for r in _runs(p)))]
+            mine = {**mine, "paragraphs": [p for i, p in enumerate(mine["paragraphs"]) if i not in loops]}
         free = set(spec.get("align_left", []))
         strip = lambda s: [{k: v for k, v in p.items() if k != "runs" and not (k == "jc" and i in free)}
                            for i, p in enumerate(s["paragraphs"])]

@@ -1,6 +1,6 @@
 {
  "master": "trudov-dogovor-90-bg-ru.docx",
- "about": "Her blank 90-day form (BG) in the left column, keeping its formatting; the translation in the right column, one row per paragraph. Signature rows: employer left, worker right, each label in both languages. Generic patterns only, no personal data. Decisions: paragraph 16 takes the position's place of work instead of her one restaurant; the 20 /двадесет/ days stay as in her form. Client, 16.12.2026 (her edited copy of a filled contract): no ЕГН/ЛНЧ - the passport number follows the birth date; no salary-in-words blank.",
+ "about": "Her blank 90-day form (BG) in the left column, keeping its formatting; the translation in the right column, one row per paragraph. Signature rows: employer left, worker right, each label in both languages. Generic patterns only, no personal data. Decisions: paragraph 16 takes the position's place of work instead of her one restaurant; the 20 /двадесет/ days stay as in her form. Client, 16.12.2026 (her edited copy of a filled contract): no ЕГН/ЛНЧ - the passport number follows the birth date; no salary-in-words blank. Client, 16.12.2026 (same copy): the worker's name, birth date and passport number and the place of work bold in the BG column.",
  "paragraphs": [
   {
    "index": 2,
@@ -52,17 +52,20 @@
    "pattern": "2\\. (?P<n>_+), (?P<rod>роден) на (?P<bd>_+) г\\.(?P<l> ЕГН/ЛНЧ _+), (?P<gr>гражданин) на (?P<c>Република _+)(?P<p>, документ за самоличност _+), издаден на (?P<i>_+) г\\. валиден до (?P<x>_+) г\\. от (?P<by>Република _+), (?P<nar>наричан) за краткост .*",
    "fields": {
     "n": {
-     "text": "{{ candidate.names }}"
+     "text": "{{ candidate.names }}",
+     "bold": true
     },
     "rod": {
      "text": "{{ candidate.roden }}",
      "word": true
     },
     "bd": {
-     "text": "{{ candidate.birth_date }}"
+     "text": "{{ candidate.birth_date }}",
+     "bold": true
     },
     "l": {
-     "text": ", номер на паспорт {{ candidate.passport_no }}"
+     "text": ", номер на паспорт {{ candidate.passport_no }}",
+     "bold": true
     },
     "gr": {
      "text": "{{ candidate.grazhdanin }}",
@@ -106,7 +109,8 @@
    "pattern": "2\\. Месторабота(?P<w> в ресторант _+ гр\\.\\xa0_+, ул\\. _+)\\.",
    "fields": {
     "w": {
-     "text": ": {{ position.workplace }}"
+     "text": ": {{ position.workplace }}",
+     "bold": true
     }
    }
   },
