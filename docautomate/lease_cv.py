@@ -307,7 +307,7 @@ def generate_worker_cv(
     if p6.get("other_skills"):
         skill_list.append(str(p6["other_skills"]).strip())
     if skill_list:
-        draw_para(f"<b>Verified practical skills:</b> {_esc(', '.join(skill_list))}")
+        draw_para(f"<b>Verified practical skills:</b> {_esc('; '.join(skill_list))}")
 
     lang_parts = []
     if p6.get("english_level"):

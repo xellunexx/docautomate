@@ -1,5 +1,6 @@
 """Item 2: Email worker intake questionnaire (all 7 sections) -> office@staffconsulting-bg.com + branded CV PDF."""
 import io
+import json
 import re
 
 from PIL import Image
@@ -36,6 +37,12 @@ def test_intake_full_submission_cv_generation_privacy_and_office_approve(lapp, s
     csrf = re.search(r'name="csrf" value="([^"]+)"', html_get).group(1)
     assert "What monthly salary do you expect (EUR, net)?" in html_get
     assert "+ Add another employer" in html_get
+    # 19.12.2026: the client's positions and skill lists; the home address is no longer asked
+    for gone in ("Cook", "Steel fixer", "Electrician", "Plumber", "Welder", "Painter", "Forklift operator", "Driver"):
+        assert f'name="positions" value="{gone}"' not in html_get
+    assert 'name="home_address"' not in html_get
+    assert "Running an industrial dishwasher: loading, choosing the right cycle" in html_get
+    assert 'data-skill-pos="General worker"' not in html_get and 'data-skill-pos="Other"' not in html_get
 
     # Submit all 7 sections including 2 repeatable '+' employers, driving licence photo, 2 recommendation PDFs
     pdf_doc = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
@@ -43,7 +50,7 @@ def test_intake_full_submission_cv_generation_privacy_and_office_approve(lapp, s
         f"/intake/{tok}",
         data={
             "csrf": csrf,
-            "positions": ["Cook", "Kitchen helper"],
+            "positions": ["Kitchen helper", "Dishwasher"],
             "salary_eur_net": "9876",
             "overtime_weekends": "yes",
             "first_name": "Suman",
@@ -55,7 +62,7 @@ def test_intake_full_submission_cv_generation_privacy_and_office_approve(lapp, s
             "weight_kg": "68",
             "shoe_size": "42",
             "clothing_size": "M",
-            "home_address": "Lalitpur Ward 9 SecretStreet",
+            "home_address": "Lalitpur Ward 9 SecretStreet",  # an old form or a hand-made post: not stored
             "whatsapp": "+9779800001234",
             "email": "suman.private@example.com",
             "passport_photo": (io.BytesIO(_fake_jpg()), "passport.jpg"),
@@ -73,7 +80,7 @@ def test_intake_full_submission_cv_generation_privacy_and_office_approve(lapp, s
             "job_still": ["0"],
             "job_duties": ["Hot station & prep", "Chopping & inventory"],
             "visa_refused_eu": "no",
-            "matched_skills": ["Hot & cold line cooking", "Food prep & knife skills"],
+            "matched_skills": ["Washing, peeling, cutting and chopping vegetables, fruit and meat", "Dishwashing by hand and by machine"],
             "other_skills": "Tandoor oven",
             "english_level": "Good",
             "hindi_level": "Fluent",
@@ -108,6 +115,7 @@ def test_intake_full_submission_cv_generation_privacy_and_office_approve(lapp, s
     conn = db(lapp)
     row = conn.execute("SELECT * FROM a3_worker_intake WHERE id=?", (iid,)).fetchone()
     assert row["status"] == "submitted" and row["generated_cv_file"]
+    assert "home_address" not in json.loads(row["answers_json"])["personal"]
     files = conn.execute("SELECT kind FROM a3_worker_intake_file WHERE intake_id=?", (iid,)).fetchall()
     kinds = sorted(f[0] for f in files)
     assert kinds == ["certificate", "licence_back", "licence_front", "photo", "recommendation", "recommendation"]
@@ -183,6 +191,8 @@ def test_intake_full_submission_cv_generation_privacy_and_office_approve(lapp, s
     dossier = staff.get(f"/leasing/intake/{iid}")
     assert dossier.status_code == 200
     assert "9876" in dossier.get_data(as_text=True)
+    # skills contain commas, so the office page separates them with "; "
+    assert "Washing, peeling, cutting and chopping vegetables, fruit and meat; Dishwashing by hand and by machine" in dossier.get_data(as_text=True)
 
     app_res = staff.post(f"/leasing/intake/{iid}/approve")
     assert app_res.status_code == 302
@@ -249,7 +259,7 @@ def test_intake_blocks_years_after_current_and_invalid_ranges(lapp):  # noqa: F8
         f"/intake/{tok}",
         data={
             "csrf": csrf,
-            "positions": ["Cook"],
+            "positions": ["Kitchen helper"],
             "first_name": "Test",
             "surname": "User",
             "year_finished": bad_year,
@@ -326,3 +336,12 @@ def test_portal_proxy_streams_206_range_without_full_buffer(tmp_path, monkeypatc
     assert res.data == b"0123456789"
     assert res.headers.get("Content-Range") == "bytes 0-9/100"
     assert fake_up.closed is True
+
+
+def test_skill_lists_belong_to_offered_positions_and_never_repeat():
+    """A skill text is the checkbox value: a list for a position the form no longer offers would never show, and
+    the same text in two lists would tick both boxes when the form comes back with an error."""
+    assert set(lease_intake.POSITION_SKILLS) <= set(lease_intake.POSITIONS)
+    every = [sk for lst in lease_intake.POSITION_SKILLS.values() for sk in lst]
+    assert len(every) == len(set(every))
+    assert all(sk == sk.strip() and sk for sk in every)

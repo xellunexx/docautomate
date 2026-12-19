@@ -30,7 +30,7 @@
   <h2>2. Лични данни (контактите остават само за офиса)</h2>
   <p><strong>Дата на раждане:</strong> {{ answers.get('personal', {}).get('date_of_birth') or '—' }} · <strong>Пол:</strong> {{ answers.get('personal', {}).get('gender') or '—' }} · <strong>Националност:</strong> {{ answers.get('personal', {}).get('nationality') or '—' }}<br>
   <strong>Ръст/Тегло/Обувки/Дрехи:</strong> {{ answers.get('personal', {}).get('height_cm') }} см / {{ answers.get('personal', {}).get('weight_kg') }} кг / {{ answers.get('personal', {}).get('shoe_size') }} / {{ answers.get('personal', {}).get('clothing_size') }}<br>
-  <strong>Адрес:</strong> {{ answers.get('personal', {}).get('home_address') or '—' }} · <strong>Чат телефон:</strong> {{ answers.get('personal', {}).get('whatsapp') or '—' }} · <strong>Имейл:</strong> {{ answers.get('personal', {}).get('email') or '—' }}</p>
+  {% if answers.get('personal', {}).get('home_address') %}<strong>Адрес:</strong> {{ answers.personal.home_address }} · {% endif %}<strong>Чат телефон:</strong> {{ answers.get('personal', {}).get('whatsapp') or '—' }} · <strong>Имейл:</strong> {{ answers.get('personal', {}).get('email') or '—' }}</p>
 </section>
 
 <section class="panel">
@@ -45,7 +45,7 @@
 
 <section class="panel">
   <h2>6 &amp; 7. Умения, езици, файлове и съгласие</h2>
-  <p><strong>Умения:</strong> {{ (answers.get('skills', {}).get('matched_skills') or [])|join(', ') }} {{ answers.get('skills', {}).get('other_skills', '') }}<br>
+  <p><strong>Умения:</strong> {{ (answers.get('skills', {}).get('matched_skills') or [])|join('; ') }} {{ answers.get('skills', {}).get('other_skills', '') }}<br>
   <strong>Езици:</strong> Английски: {{ answers.get('skills', {}).get('english_level') }}, Хинди: {{ answers.get('skills', {}).get('hindi_level') }} {{ answers.get('skills', {}).get('other_languages', '') }}<br>
   <strong>Шофьорска книжка:</strong> {{ ('Да (' ~ answers.get('skills', {}).get('driving_category', '') ~ ')') if answers.get('skills', {}).get('driving_licence') else 'Не' }} · <strong>Здрав и годен:</strong> {{ 'Да' if answers.get('skills', {}).get('healthy_fit') else 'Не' }}</p>
   <p><strong>За кандидата:</strong> {{ answers.get('skills', {}).get('bio') or '—' }}</p>

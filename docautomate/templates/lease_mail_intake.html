@@ -5,7 +5,7 @@
 <p><strong>Name:</strong> {{ answers.personal.first_name }} {{ answers.personal.surname }}<br>
 <strong>Positions:</strong> {{ answers.desired_job.positions|join(', ') }}{% if answers.desired_job.position_other %} ({{ answers.desired_job.position_other }}){% endif %}<br>
 <strong>Expected Net Salary (EUR):</strong> {{ answers.desired_job.salary_eur_net or '—' }} · <strong>Overtime/Weekends:</strong> {{ 'Yes' if answers.desired_job.overtime_weekends else 'No' }}</p>
-<p><strong>WhatsApp:</strong> {{ answers.personal.whatsapp or '—' }} · <strong>Email:</strong> {{ answers.personal.email or '—' }} · <strong>Address:</strong> {{ answers.personal.home_address or '—' }}<br>
+<p><strong>WhatsApp:</strong> {{ answers.personal.whatsapp or '—' }} · <strong>Email:</strong> {{ answers.personal.email or '—' }}{% if answers.personal.home_address %} · <strong>Address:</strong> {{ answers.personal.home_address }}{% endif %}<br>
 <strong>DOB:</strong> {{ answers.personal.date_of_birth or '—' }} · <strong>Nationality:</strong> {{ answers.personal.nationality or '—' }} · <strong>Size:</strong> {{ answers.personal.height_cm }}cm / {{ answers.personal.weight_kg }}kg / Shoe {{ answers.personal.shoe_size }} / {{ answers.personal.clothing_size }}</p>
 <p><strong>Education:</strong> {{ answers.education.highest_education or '—' }} — {{ answers.education.school_name }} ({{ answers.education.year_finished }})<br>
 <strong>Courses:</strong> {{ answers.education.courses or '—' }}</p>
@@ -14,7 +14,7 @@
 <ul>{% for j in answers.work_experience %}
   <li><strong>{{ j.job_title }}</strong> at {{ j.company }} ({{ j.country }}, {{ j.from_date }} – {{ j.to_date }}): {{ j.duties }}</li>
 {% else %}<li>None entered</li>{% endfor %}</ul>
-<p><strong>Skills:</strong> {{ answers.skills.matched_skills|join(', ') }} {{ answers.skills.other_skills }}<br>
+<p><strong>Skills:</strong> {{ answers.skills.matched_skills|join('; ') }} {{ answers.skills.other_skills }}<br>
 <strong>Languages:</strong> English {{ answers.skills.english_level }}, Hindi {{ answers.skills.hindi_level }}{% if answers.skills.other_languages %}, {{ answers.skills.other_languages }}{% endif %}<br>
 <strong>Driving Licence:</strong> {{ ('Yes (' ~ answers.skills.driving_category ~ ')') if answers.skills.driving_licence else 'No' }} · <strong>Physical Fit:</strong> {{ 'Yes' if answers.skills.healthy_fit else 'No' }} · <strong>Recommendations uploaded:</strong> {{ rec_count }}</p>
 <p><strong>About:</strong> {{ answers.skills.bio or '—' }}</p>
