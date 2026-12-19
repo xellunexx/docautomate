@@ -2,7 +2,9 @@
 import io
 import json
 import re
+from pathlib import Path
 
+from flask import render_template
 from PIL import Image
 
 from docautomate import lease_intake
@@ -66,9 +68,9 @@ def test_intake_full_submission_cv_generation_privacy_and_office_approve(lapp, s
             "whatsapp": "+9779800001234",
             "email": "suman.private@example.com",
             "passport_photo": (io.BytesIO(_fake_jpg()), "passport.jpg"),
-            "highest_education": "Vocational training",
-            "school_name": "Kathmandu Culinary Academy",
-            "year_finished": "2016",
+            "highest_education": ["Vocational training", "", "Secondary school"],
+            "school_name": ["Kathmandu Culinary Academy", "", "Lalitpur High School"],
+            "year_finished": ["2016", "", "2012"],
             "has_courses": "yes",
             "course_desc": ["Food Hygiene Level 2", "HACCP Safety"],
             "course_cert_file": [(io.BytesIO(pdf_doc), "hygiene.pdf")],
@@ -116,6 +118,12 @@ def test_intake_full_submission_cv_generation_privacy_and_office_approve(lapp, s
     row = conn.execute("SELECT * FROM a3_worker_intake WHERE id=?", (iid,)).fetchone()
     assert row["status"] == "submitted" and row["generated_cv_file"]
     assert "home_address" not in json.loads(row["answers_json"])["personal"]
+    edu = json.loads(row["answers_json"])["education"]
+    assert (edu["highest_education"], edu["school_name"], edu["year_finished"]) == ("Vocational training", "Kathmandu Culinary Academy", "2016")
+    assert edu["more_education"] == [{"highest_education": "Secondary school", "school_name": "Lalitpur High School", "year_finished": "2012"}]
+    with lapp.test_request_context():
+        assert "Lalitpur High School" in render_template("lease_mail_intake.html", **sent_emails[0]["ctx"])
+    assert "Application Received" in pub.get(f"/intake/{tok}").get_data(as_text=True)   # one person's link closes
     files = conn.execute("SELECT kind FROM a3_worker_intake_file WHERE intake_id=?", (iid,)).fetchall()
     kinds = sorted(f[0] for f in files)
     assert kinds == ["certificate", "licence_back", "licence_front", "photo", "recommendation", "recommendation"]
@@ -180,7 +188,7 @@ def test_intake_full_submission_cv_generation_privacy_and_office_approve(lapp, s
     assert "9876" not in pdf_txt
     assert "+9779800001234" not in pdf_txt
     assert "SecretStreet" not in pdf_txt
-    assert "Kathmandu Culinary Academy" in pdf_txt
+    assert "Kathmandu Culinary Academy" in pdf_txt and "Lalitpur High School" in pdf_txt
     assert "Everest Grill" in pdf_txt
     assert "Himalaya Bistro" in pdf_txt
     assert "Tandoor oven" in pdf_txt
@@ -190,7 +198,7 @@ def test_intake_full_submission_cv_generation_privacy_and_office_approve(lapp, s
     # Office views dossier (includes private salary + all files) and approves into candidate + a3_worker
     dossier = staff.get(f"/leasing/intake/{iid}")
     assert dossier.status_code == 200
-    assert "9876" in dossier.get_data(as_text=True)
+    assert "9876" in dossier.get_data(as_text=True) and "Lalitpur High School" in dossier.get_data(as_text=True)
     # skills contain commas, so the office page separates them with "; "
     assert "Washing, peeling, cutting and chopping vegetables, fruit and meat; Dishwashing by hand and by machine" in dossier.get_data(as_text=True)
 
@@ -262,7 +270,8 @@ def test_intake_blocks_years_after_current_and_invalid_ranges(lapp):  # noqa: F8
             "positions": ["Kitchen helper"],
             "first_name": "Test",
             "surname": "User",
-            "year_finished": bad_year,
+            "school_name": ["A", "B"],
+            "year_finished": ["2016", bad_year],
             "job_title": ["Cook"],
             "job_company": ["Kitchen"],
             "job_country": ["Nepal"],
@@ -275,6 +284,8 @@ def test_intake_blocks_years_after_current_and_invalid_ranges(lapp):  # noqa: F8
     assert r_bad.status_code == 200
     body = r_bad.get_data(as_text=True)
     assert f"after {date.today().year}" in body
+    assert "Education #2" in body and "Education #1" not in body
+    assert f'value="{bad_year}"' in body.split("data-edu-list")[1].split("data-edu-tpl")[0]   # the added row is not lost
     ns_conn = db(lapp)
     assert ns_conn.execute("SELECT status FROM a3_worker_intake WHERE id=?", (iid,)).fetchone()[0] == "pending"
     ns_conn.close()
@@ -345,3 +356,48 @@ def test_skill_lists_belong_to_offered_positions_and_never_repeat():
     every = [sk for lst in lease_intake.POSITION_SKILLS.values() for sk in lst]
     assert len(every) == len(set(every))
     assert all(sk == sk.strip() and sk for sk in every)
+
+
+def test_shared_link_takes_many_questionnaires_until_it_expires(lapp, staff, monkeypatch):  # noqa: F811
+    """A link for no worker and no email stays open: every submit is its own questionnaire, the same page sent twice is one."""
+    mails = []
+    monkeypatch.setattr("docautomate.lease_notify.send_later", lambda subj, tpl, to, kind, ref, **kw: mails.append(ref) or True)
+    conn = db(lapp)
+    invite, tok = lease_intake.create_invite(conn, created_by="Admin")
+    conn.commit()
+
+    def open_form():
+        html = lapp.test_client().get(f"/intake/{tok}").get_data(as_text=True)
+        return {k: re.search(rf'name="{k}" value="([^"]+)"', html).group(1) for k in ("csrf", "form_id")}
+
+    def send(page, name):
+        r = lapp.test_client().post(f"/intake/{tok}", content_type="multipart/form-data", data={
+            **page, "positions": ["Waiter"], "first_name": name, "surname": "Thapa", "confirm_agreed": "1",
+            "passport_photo": (io.BytesIO(_fake_jpg()), "p.jpg")})
+        assert r.status_code == 200 and "Application Received" in r.get_data(as_text=True)
+
+    first = open_form()
+    send(first, "Asha")
+    send(open_form(), "Bikram")
+    send(first, "Asha")                                            # a double click or a refresh of the first page
+    send({"csrf": first["csrf"]}, "Chandra")                       # a page opened before the form had form_id
+
+    rows = conn.execute("SELECT * FROM a3_worker_intake WHERE id<>? ORDER BY id", (invite,)).fetchall()
+    assert [json.loads(r["answers_json"])["personal"]["first_name"] for r in rows] == ["Asha", "Bikram", "Chandra"]
+    assert {r["status"] for r in rows} == {"submitted"} and len({r["generated_cv_file"] for r in rows}) == 3
+    assert mails == [f"intake-{r['id']}" for r in rows]
+    files = conn.execute("SELECT intake_id, stored_name FROM a3_worker_intake_file ORDER BY intake_id").fetchall()
+    assert [f["intake_id"] for f in files] == [r["id"] for r in rows]
+    on_disk = {f"intake/{p.name}" for p in (Path(lapp.config["DATA_DIR"]) / "lease" / "intake").iterdir()}
+    assert on_disk == {f["stored_name"] for f in files}            # the repeated photo is not left behind
+
+    assert staff.post(f"/leasing/intake/{rows[0]['id']}/approve").status_code == 302
+    assert "Общ линк" in staff.get("/leasing/intake").get_data(as_text=True)
+    link = conn.execute("SELECT status, answers_json FROM a3_worker_intake WHERE id=?", (invite,)).fetchone()
+    assert tuple(link) == ("pending", "{}")
+    open_form()                                                    # still the empty form after an approval
+
+    conn.execute("UPDATE a3_worker_intake SET expires_at='2020-01-01 00:00:00' WHERE id=?", (invite,))
+    conn.commit()
+    conn.close()
+    assert lapp.test_client().get(f"/intake/{tok}").status_code == 410

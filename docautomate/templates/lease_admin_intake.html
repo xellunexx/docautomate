@@ -16,7 +16,7 @@
       <input id="in-email" type="email" name="invite_email" placeholder="име@домейн.бг" data-help="in-email"></div>
     <div class="field"><label for="in-days">Валиден (дни)</label>
       <input id="in-days" type="number" name="valid_days" value="14" min="1" max="90" data-help="in-days"></div>
-    <div class="form-actions"><button class="btn primary" data-help="in-create" title="Създава личен линк за анкетата на кандидата">Създай линк</button></div>
+    <div class="form-actions"><button class="btn primary" data-help="in-create" title="С избран работник или имейл линкът е личен и се затваря след попълване; без тях е общ и може да се попълва многократно до изтичането му">Създай линк</button></div>
   </form>
   {% if created_url %}
   <div class="flash ok" style="margin-top:12px;">Готов линк за кандидата (копирайте и пратете): <br><code>{{ created_url }}</code></div>
@@ -26,7 +26,7 @@
   <thead><tr><th>#</th><th>Кандидат</th><th>Статус</th><th>Създадена / Попълнена</th><th>Автобиография / Файлове</th><th>Имейл ({{ notify_email }})</th><th></th></tr></thead>
   <tbody>{% for r in rows %}
     <tr><td>{{ r.id }}</td>
-      <td>{{ r.full_name or r.invite_email or 'Нов кандидат' }}{% if r.candidate_id %}<br><span class="muted small">№ {{ r.candidate_id }}</span>{% endif %}</td>
+      <td>{{ r.full_name or r.invite_email or ('Общ линк' if r.status == 'pending' and not r.candidate_id else 'Нов кандидат') }}{% if r.candidate_id %}<br><span class="muted small">№ {{ r.candidate_id }}</span>{% endif %}</td>
       <td>{{ r.status }}</td>
       <td>{{ r.submitted_at or r.created_at }}</td>
       <td>{% if r.generated_cv_file %}<a href="{{ url_for('lease_admin.intake_file', iid=r.id, kind='cv') }}" data-help="in-cv" title="Изтегля генерираната автобиография">Автобиография (PDF)</a>{% else %}—{% endif %} · {{ r.file_count }} ф.</td>

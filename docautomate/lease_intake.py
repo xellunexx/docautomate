@@ -15,6 +15,7 @@ import json
 import re
 import secrets
 from datetime import date, datetime, timedelta
+from itertools import zip_longest
 from pathlib import Path
 
 from flask import (Blueprint, abort, current_app, make_response, render_template, request, send_from_directory)
@@ -28,6 +29,7 @@ DEFAULT_NOTIFY_EMAIL = "office@staffconsulting-bg.com"
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_PDF_BYTES = 10 * 1024 * 1024
 MAX_RECOMMENDATIONS = 10
+EDUCATION_FIELDS = ("highest_education", "school_name", "year_finished")
 
 POSITIONS = [
     "Kitchen helper", "Dishwasher", "Waiter", "Housekeeping", "Cleaner",
@@ -261,6 +263,11 @@ def _parse_work_experience(form) -> list[dict]:
     return jobs
 
 
+def _parse_education(form) -> list[dict]:
+    rows = zip_longest(*(form.getlist(k) for k in EDUCATION_FIELDS), fillvalue="")
+    return [e for e in (dict(zip(EDUCATION_FIELDS, (v.strip() for v in r))) for r in rows) if any(e.values())]
+
+
 def _parse_ym(raw: str) -> tuple[int, int] | None:
     s = (raw or "").strip()
     if not s:
@@ -311,9 +318,9 @@ def build_answers_from_request(form) -> tuple[dict, list[str]]:
     if not agreed:
         errors.append("Section 7: Please confirm that the information is true and agree to CV sharing.")
 
-    year_fin = (form.get("year_finished") or "").strip()
-    if year_fin:
-        _ym_fin, err_fin = _validate_date_str(year_fin, "Section 3 (Year finished)", max_year)
+    education = _parse_education(form)
+    for idx, edu in enumerate(education, start=1):
+        _ym_fin, err_fin = _validate_date_str(edu["year_finished"], f"Section 3 (Education #{idx}, Year finished)", max_year)
         if err_fin:
             errors.append(err_fin)
 
@@ -366,9 +373,8 @@ def build_answers_from_request(form) -> tuple[dict, list[str]]:
             "email": email,
         },
         "education": {
-            "highest_education": (form.get("highest_education") or "").strip(),
-            "school_name": (form.get("school_name") or "").strip(),
-            "year_finished": year_fin,
+            **(education[0] if education else dict.fromkeys(EDUCATION_FIELDS, "")),
+            "more_education": education[1:],
             "has_courses": has_courses,
             "courses_list": courses_list,
             "courses": courses_joined,
@@ -547,6 +553,8 @@ def form(token):
         return render_template("lease_intake.html", expired=False, done=True, row=row,
                                notify_to=notify_email_address(db))
 
+    # a link made for one person (a worker or an email) closes after its submit; a shared one is open until it expires
+    shared = row["candidate_id"] is None and not row["invite_email"]
     expected_csrf = _csrf_token(th)
     errors: list[str] = []
     form_data: dict = {}
@@ -605,29 +613,43 @@ def form(token):
                     errors.append(str(exc))
 
         if not errors:
+            iid = row["id"]
+            if shared:
+                # every submit is a questionnaire of its own; the same page sent twice (double click, refresh) counts once
+                form_id = request.form.get("form_id") or secrets.token_hex(16)
+                cur = db.execute(
+                    "INSERT OR IGNORE INTO a3_worker_intake (token_hash, token_tail, expires_at, created_by) VALUES (?,?,?,?)",
+                    (sha(f"{th}:{form_id}"), row["token_tail"], row["expires_at"], row["created_by"]),
+                )
+                if not cur.rowcount:
+                    for _kind, rel, *_rest in files_saved:
+                        lease_video.delete_stored(_files_dir(), rel)
+                    return render_template("lease_intake.html", expired=False, done=True, row=row,
+                                           notify_to=notify_email_address(db))
+                iid = cur.lastrowid
             for kind, rel, orig, mime, sz, digest in files_saved:
                 db.execute(
                     "INSERT INTO a3_worker_intake_file (intake_id, kind, stored_name, original_name, mime, size, sha256)"
                     " VALUES (?,?,?,?,?,?,?)",
-                    (row["id"], kind, rel, orig[:160], mime, sz, digest),
+                    (iid, kind, rel, orig[:160], mime, sz, digest),
                 )
             db.execute(
                 "UPDATE a3_worker_intake SET answers_json=?, status='submitted',"
                 " submitted_at=datetime('now','localtime'), updated_at=datetime('now','localtime') WHERE id=?",
-                (json.dumps(answers, ensure_ascii=False), row["id"]),
+                (json.dumps(answers, ensure_ascii=False), iid),
             )
-            _rel_cv, cv_bytes = generate_cv_for_intake(db, row["id"], answers, _files_dir())
+            _rel_cv, cv_bytes = generate_cv_for_intake(db, iid, answers, _files_dir())
             db.commit()
 
             to_addr = notify_email_address(db)
             full_name = f"{answers['personal']['first_name']} {answers['personal']['surname']}".strip()
-            cv_filename = f"CV-StaffManagement-{row['id']}.pdf"
+            cv_filename = f"CV-StaffManagement-{iid}.pdf"
 
             def _on_mail(conn, ok):
                 if ok:
-                    conn.execute("UPDATE a3_worker_intake SET notify_sent_at=datetime('now','localtime'), notify_error='' WHERE id=?", (row["id"],))
+                    conn.execute("UPDATE a3_worker_intake SET notify_sent_at=datetime('now','localtime'), notify_error='' WHERE id=?", (iid,))
                 else:
-                    conn.execute("UPDATE a3_worker_intake SET notify_error='delivery-failed' WHERE id=?", (row["id"],))
+                    conn.execute("UPDATE a3_worker_intake SET notify_error='delivery-failed' WHERE id=?", (iid,))
                 conn.commit()
 
             sent = lease_notify.send_later(
@@ -635,18 +657,17 @@ def form(token):
                 "lease_mail_intake.html",
                 [to_addr],
                 "lease_intake",
-                f"intake-{row['id']}",
+                f"intake-{iid}",
                 on_result=_on_mail,
                 attachments=[(cv_filename, cv_bytes, "application/pdf")],
                 answers=answers,
-                intake_id=row["id"],
+                intake_id=iid,
                 rec_count=sum(1 for f in files_saved if f[0] == "recommendation"),
             )
             if not sent:
-                db.execute("UPDATE a3_worker_intake SET notify_error=? WHERE id=?", (f"queued-for:{to_addr}", row["id"]))
+                db.execute("UPDATE a3_worker_intake SET notify_error=? WHERE id=?", (f"queued-for:{to_addr}", iid))
                 db.commit()
 
-            row = db.execute("SELECT * FROM a3_worker_intake WHERE id=?", (row["id"],)).fetchone()
             return render_template("lease_intake.html", expired=False, done=True, row=row, notify_to=to_addr)
 
     return render_template(
@@ -655,6 +676,8 @@ def form(token):
         done=False,
         row=row,
         csrf=expected_csrf,
+        form_id=secrets.token_hex(16),
+        js_version=sha((Path(__file__).resolve().parent / "static" / "lease-intake.js").read_text("utf-8"))[:12],
         errors=errors,
         form_data=form_data,
         positions=POSITIONS,

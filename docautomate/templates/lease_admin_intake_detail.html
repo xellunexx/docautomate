@@ -36,6 +36,7 @@
 <section class="panel">
   <h2>3 &amp; 4. Образование и трудов стаж</h2>
   <p><strong>Образование:</strong> {{ answers.get('education', {}).get('highest_education') or '—' }} — {{ answers.get('education', {}).get('school_name') }} ({{ answers.get('education', {}).get('year_finished') }})<br>
+  {% for e in answers.get('education', {}).get('more_education') or [] %}<strong>Още образование:</strong> {{ e.highest_education or '—' }} — {{ e.school_name }} ({{ e.year_finished }})<br>{% endfor %}
   <strong>Курсове/сертификати:</strong> {{ answers.get('education', {}).get('courses') or '—' }}<br>
   <strong>Отказвана виза за Европа:</strong> {{ ('Да: ' ~ answers.get('visa_refused_note', '')) if answers.get('visa_refused_eu') else 'Не' }}</p>
   <ul>{% for j in (answers.get('work_experience') or []) %}

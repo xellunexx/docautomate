@@ -267,14 +267,15 @@ def generate_worker_cv(
 
     # Section 3: Education
     section_heading("3. Education & Certifications")
-    edu_line = []
-    if p3.get("highest_education"):
-        edu_line.append(f"<b>Level:</b> {_esc(p3['highest_education'])}")
-    if p3.get("school_name"):
-        edu_line.append(f"<b>Institution:</b> {_esc(p3['school_name'])}")
-    if p3.get("year_finished"):
-        edu_line.append(f"<b>Year:</b> {_esc(p3['year_finished'])}")
-    draw_para(" &nbsp;·&nbsp; ".join(edu_line) if edu_line else "No formal education specified.")
+    for edu in [p3, *(p3.get("more_education") or [])]:
+        edu_line = []
+        if edu.get("highest_education"):
+            edu_line.append(f"<b>Level:</b> {_esc(edu['highest_education'])}")
+        if edu.get("school_name"):
+            edu_line.append(f"<b>Institution:</b> {_esc(edu['school_name'])}")
+        if edu.get("year_finished"):
+            edu_line.append(f"<b>Year:</b> {_esc(edu['year_finished'])}")
+        draw_para(" &nbsp;·&nbsp; ".join(edu_line) if edu_line else "No formal education specified.")
     if p3.get("courses"):
         extra_c = f" (verified certificates on file: {certificate_count})" if certificate_count else ""
         draw_para(f"<b>Courses &amp; certificates:</b> {_esc(p3['courses'])}{_esc(extra_c)}", style_muted)

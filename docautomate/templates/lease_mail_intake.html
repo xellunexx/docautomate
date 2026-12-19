@@ -8,6 +8,7 @@
 <p><strong>WhatsApp:</strong> {{ answers.personal.whatsapp or '—' }} · <strong>Email:</strong> {{ answers.personal.email or '—' }}{% if answers.personal.home_address %} · <strong>Address:</strong> {{ answers.personal.home_address }}{% endif %}<br>
 <strong>DOB:</strong> {{ answers.personal.date_of_birth or '—' }} · <strong>Nationality:</strong> {{ answers.personal.nationality or '—' }} · <strong>Size:</strong> {{ answers.personal.height_cm }}cm / {{ answers.personal.weight_kg }}kg / Shoe {{ answers.personal.shoe_size }} / {{ answers.personal.clothing_size }}</p>
 <p><strong>Education:</strong> {{ answers.education.highest_education or '—' }} — {{ answers.education.school_name }} ({{ answers.education.year_finished }})<br>
+{% for e in answers.education.more_education or [] %}<strong>More education:</strong> {{ e.highest_education or '—' }} — {{ e.school_name }} ({{ e.year_finished }})<br>{% endfor %}
 <strong>Courses:</strong> {{ answers.education.courses or '—' }}</p>
 <p><strong>EU Visa Refused:</strong> {{ 'Yes — ' ~ answers.visa_refused_note if answers.visa_refused_eu else 'No' }}</p>
 <h3>Work Experience ({{ answers.work_experience|length }})</h3>

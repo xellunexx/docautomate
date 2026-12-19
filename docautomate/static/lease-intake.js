@@ -88,7 +88,10 @@
   };
   if (crsList && addCrsBtn && crsTpl) {
     addCrsBtn.addEventListener("click", function () {
-      crsList.appendChild(crsTpl.content.cloneNode(true));
+      var yes = form.querySelector("input[name='has_courses'][value='yes']");
+      // the first '+' answers Yes and opens the card that is already there
+      if (yes.checked) crsList.appendChild(crsTpl.content.cloneNode(true));
+      yes.checked = true;
       syncCourses();
     });
     crsList.addEventListener("click", function (ev) {
@@ -103,6 +106,16 @@
   }
   crsRadios.forEach(function (r) { r.addEventListener("change", syncCourses); });
   syncCourses();
+
+  // Section 3 Education: '+' adds one more school, Remove deletes it
+  var eduList = form.querySelector("[data-edu-list]");
+  form.querySelector("[data-add-edu]").addEventListener("click", function () {
+    eduList.appendChild(form.querySelector("[data-edu-tpl]").content.cloneNode(true));
+  });
+  eduList.addEventListener("click", function (ev) {
+    var btn = ev.target.closest("[data-remove-edu]");
+    if (btn) btn.closest("[data-edu-card]").remove();
+  });
 
   // 5. Block years after current maxYear (2026) on Education & Work experience
   var maxYear = parseInt(form.getAttribute("data-max-year") || String(new Date().getFullYear()), 10);
